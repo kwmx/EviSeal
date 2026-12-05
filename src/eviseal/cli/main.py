@@ -4,7 +4,8 @@ Commands:
     eviseal verify <zip> --policy <file> --signing-key <file> --store <dir>
                    [--checkpoint <file>]                              task SAE-3
     eviseal check-receipt <receipt> --zip <zip> --report <report>
-                          --receiver-key <file>                       task FAI-9
+                          --receiver-key <file> [--case-id <id>]
+                          [--transfer-id <id>]                        task FAI-9
     eviseal keys generate --key-id <id> --out <file> --public-out <file>
 
 verify signs the receipt with the receiving team's private key (--signing-key)
@@ -16,6 +17,8 @@ shell history and process list.
 Exit codes come from eviseal.core.results.ExitCode: 0 Accept, 3 Hold, 4 Reject,
 1 when signing or storage fails (or a command is not built yet), 2 for a missing,
 unreadable or oversized input. argparse also exits with 2 on bad arguments.
+check-receipt uses 0 for a valid receipt and 4 for an invalid one
+(eviseal.cli.check_receipt).
 
 Owner: Saeed Alzahrani (@salza93)
 Design: A4 section 3.5, view 05
@@ -27,6 +30,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from eviseal.cli import verifier
+from eviseal.cli.check_receipt import run_check_receipt
 from eviseal.core.errors import EvisealError, NotBuiltError, UnsafeInputError
 from eviseal.core.keys import KeyRole, create_key_files, read_passphrase
 from eviseal.core.results import ExitCode
@@ -83,7 +87,9 @@ def build_parser() -> argparse.ArgumentParser:
     receipt.add_argument(
         "--receiver-key", type=Path, required=True, help="Pinned receiver public key file."
     )
-    receipt.set_defaults(handler=_not_built("FAI-9", "eviseal check-receipt"))
+    receipt.add_argument("--case-id", help="Also require the receipt to name this case.")
+    receipt.add_argument("--transfer-id", help="Also require the receipt to name this transfer.")
+    receipt.set_defaults(handler=_check_receipt)
 
     keys = commands.add_parser("keys", help="Key management.").add_subparsers(
         required=True, metavar="action"
@@ -112,21 +118,24 @@ def _verify(args: argparse.Namespace) -> ExitCode:
     )
 
 
+def _check_receipt(args: argparse.Namespace) -> ExitCode:
+    """Check a detached receipt against a ZIP and report."""
+    return run_check_receipt(
+        args.receipt,
+        zip_path=args.zip,
+        report_path=args.report,
+        receiver_key_path=args.receiver_key,
+        case_id=args.case_id,
+        transfer_id=args.transfer_id,
+    )
+
+
 def _keys_generate(args: argparse.Namespace) -> int:
     """Create the receiver key pair and say where it went."""
     passphrase = read_passphrase(args.passphrase_file, confirm=True)
     key = create_key_files(args.key_id, KeyRole.RECEIVER, args.out, args.public_out, passphrase)
     print(f"Created receiver key {key.key_id}: private {args.out}, public {args.public_out}.")
     return 0
-
-
-def _not_built(task_id: str, what: str) -> Handler:
-    """Return a handler that reports an unfinished command."""
-
-    def handler(_args: argparse.Namespace) -> int:
-        raise NotBuiltError(task_id, what)
-
-    return handler
 
 
 if __name__ == "__main__":

@@ -17,7 +17,8 @@ import os
 from pathlib import Path
 from typing import Final
 
-from eviseal.core.errors import InvalidRequestError
+from eviseal.core.errors import InvalidRequestError, TooLargeError, UnsafeInputError
+from eviseal.core.files import read_limited
 
 # Longest secret file read, so a wrong path such as /dev/zero cannot hang.
 MAX_SECRET_FILE_BYTES: Final = 4096
@@ -47,12 +48,11 @@ def read_secret(
     """
     if source_file is not None:
         try:
-            with source_file.open("rb") as handle:
-                raw = handle.read(MAX_SECRET_FILE_BYTES + 1)
-        except OSError as exc:
+            raw = read_limited(source_file, MAX_SECRET_FILE_BYTES)
+        except TooLargeError as exc:
+            raise InvalidRequestError(f"{source_file} is too large to be a {label} file.") from exc
+        except UnsafeInputError as exc:
             raise InvalidRequestError(f"Could not read the {label} file {source_file}.") from exc
-        if len(raw) > MAX_SECRET_FILE_BYTES:
-            raise InvalidRequestError(f"{source_file} is too large to be a {label} file.")
         value = raw.removesuffix(b"\n").removesuffix(b"\r")
     elif env_var is not None and os.environ.get(env_var):
         value = os.environ[env_var].encode()

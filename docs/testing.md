@@ -49,6 +49,10 @@ A scenario that cannot run yet is marked Not run in the results, never left out 
 
 Most scenarios start from the valid transfer N1 and change one condition (A4 Appendix B.2). The sender side (Faisal) provides a helper that builds a valid, signed N1 transfer through the real server code. Scenario tests then apply one mutation each, so a mutation never hides a second difference. Approval scenarios A1 to A7 and A3r need signed grants with deliberate faults; the helper accepts those as options.
 
+Receipt scenarios R0 to R3 start from `tests/support/receipts.py` instead: `write_receipt_case(folder)` writes a valid receipt, its report, a ZIP and the receiver's public key file, and `case.cli_args()` gives the `eviseal check-receipt` command line for them.
+
+Scenario tests read their expected outcome with `support.scenarios.expected_outcome("<id>")` rather than writing it into the test.
+
 ## Controls
 
 A4 section 5.3 pairs each addition with a control run that switches off one check. Controls run only in isolated test runs and can never authorize a real release. Implement them as test parameters or flags inside test code, never as a setting a deployed server reads.

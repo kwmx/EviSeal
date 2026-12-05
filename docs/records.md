@@ -123,6 +123,22 @@ The ZIP has no directory entries, links or encrypted members. After the ZIP is f
 
 The receipt binds the archive's SHA-256 and length, the report digest, the decision, the reasons and the policy version the receiver applied. `case_id` and `transfer_id` hold authenticated values only, or `null` when the receiver could not authenticate them. A failed receipt check never changes the earlier transfer decision (A4 Appendix B.5).
 
+`receipt.sign_receipt` copies the archive, decision, reasons and policy version from the report, so a receipt cannot say something its report does not. It refuses a report whose own `report_sha256` no longer matches its contents.
+
+`receipt.verify_binding` checks, in this order, and returns the first failure:
+
+| Check | Failure reason | Scenario |
+| --- | --- | --- |
+| Signed by the pinned receiver key | `T3` (changed field or substituted key with the same ID), `T4` (another signer), `T5`, `unsigned` | R1, R2 |
+| Names the archive given | `archive_mismatch` | R3 |
+| The report still matches its own `report_sha256` | `report_altered` | |
+| Names the report given | `report_mismatch` | |
+| The report describes the archive given | `report_archive_mismatch` | |
+| Decision, reasons and policy version match the report | `decision_mismatch` | |
+| Names the expected case or transfer, when the caller gives one | `case_mismatch`, `transfer_mismatch` | H5 |
+
+An unknown signer fails rather than staying inconclusive: only the pinned receiver key may sign a receipt.
+
 ## Key files
 
 `eviseal-server keys generate` and `eviseal keys generate` write two JSON files per key with `core.keys.create_key_files`. Neither command overwrites an existing file.

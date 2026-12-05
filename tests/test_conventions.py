@@ -11,7 +11,6 @@ Design: docs/conventions.md (file headers), docs/testing.md (scenario catalogue)
 """
 
 import ast
-import csv
 import re
 import shutil
 import subprocess
@@ -19,6 +18,8 @@ from collections import Counter
 from pathlib import Path
 
 import pytest
+
+from support.scenarios import scenario_rows
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -88,15 +89,8 @@ def test_config_file_starts_with_comment(path: Path) -> None:
     assert first_line.startswith("#"), "Start the file with a comment that says what it is."
 
 
-def _scenario_rows() -> list[dict[str, str]]:
-    """Rows of evaluation/expected/scenarios.csv, skipping comment lines."""
-    path = REPO_ROOT / "evaluation" / "expected" / "scenarios.csv"
-    lines = [line for line in path.read_text(encoding="utf-8").splitlines() if line[:1] != "#"]
-    return list(csv.DictReader(lines))
-
-
 def test_scenario_catalogue_matches_a4_counts() -> None:
-    rows = _scenario_rows()
+    rows = scenario_rows()
     ids = [row["id"] for row in rows]
     assert len(ids) == 51, "A4 Appendix B defines 51 scenarios."
     assert len(set(ids)) == 51, "Scenario IDs must be unique."
@@ -115,7 +109,7 @@ def test_scenario_catalogue_matches_a4_counts() -> None:
 
 def test_scenario_catalogue_requirements_are_known() -> None:
     known = {f"RQ{number}" for number in range(1, 15)}
-    for row in _scenario_rows():
+    for row in scenario_rows():
         requirements = set(row["requirements"].split())
         assert requirements, f"{row['id']} must map to at least one requirement."
         assert requirements <= known, f"{row['id']} names an unknown requirement."
