@@ -86,10 +86,26 @@ class UnsafeInputError(EvisealError):
     """
 
 
+class TooLargeError(UnsafeInputError):
+    """Input is larger than a configured limit: an upload, a chunk or a body.
+
+    The HTTP API answers 413. Kept apart from other unsafe input so clients can
+    tell that a smaller request would be accepted.
+    """
+
+
 class StorageError(EvisealError):
     """A durable write or commit did not complete.
 
     The caller must not publish a decision or receipt (A4 view 05).
+    """
+
+
+class InsufficientStorageError(StorageError):
+    """There is not enough free disk space to accept the request safely.
+
+    The HTTP API answers 507, so a client knows to wait or ask an operator
+    rather than retry at once.
     """
 
 

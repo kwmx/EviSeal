@@ -8,6 +8,7 @@ Owner: Faisal Alhisan (@kwmx)
 Design: docs/architecture.md (HTTP API), docs/uploads.md
 """
 
+import re
 from typing import Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
@@ -18,6 +19,13 @@ API_VERSION: Final = "v1"
 # Every business endpoint lives under this prefix. /health sits outside it so
 # container health checks never need a session.
 API_PREFIX: Final = f"/api/{API_VERSION}"
+
+# Resumable uploads speak tus 1.0.0 under this path (docs/uploads.md). Upload
+# IDs are random URL-safe strings; anything else is refused before it reaches
+# a file path or a database lookup.
+UPLOADS_PATH: Final = f"{API_PREFIX}/uploads"
+TUS_VERSION: Final = "1.0.0"
+UPLOAD_ID_PATTERN: Final = re.compile(r"^[A-Za-z0-9_-]{16,64}$")
 
 
 class ApiModel(BaseModel):

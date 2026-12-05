@@ -9,6 +9,7 @@ Commands:
     cases assign    give a user a role on a case
     cases unassign  take a role on a case away from a user
     checkpoints issue  sign a checkpoint for a case and write it to a file
+    uploads cleanup    delete expired upload sessions and their staged bytes
 
 Admin commands call the same services as the API, so they follow the same
 rules. They act as "cli-operator", an administrator: anyone who can run
@@ -39,7 +40,7 @@ from eviseal.core.secret_input import read_secret
 from eviseal.server.config import get_settings
 from eviseal.server.db.session import Database
 from eviseal.server.services import cases as case_service
-from eviseal.server.services import checkpoints, identity
+from eviseal.server.services import checkpoints, identity, uploads
 from eviseal.server.services.cases import ASSIGNABLE_ROLES
 from eviseal.server.services.context import Actor, RequestContext
 
@@ -146,6 +147,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--out", type=Path, required=True, help="File to write; deliver it apart from the ZIP."
     )
     issue.set_defaults(handler=_checkpoints_issue)
+
+    upload_commands = commands.add_parser("uploads", help="Resumable uploads.").add_subparsers(
+        required=True, metavar="action"
+    )
+    upload_commands.add_parser(
+        "cleanup", help="Delete expired upload sessions and their staged bytes."
+    ).set_defaults(handler=_uploads_cleanup)
     return parser
 
 
@@ -261,6 +269,15 @@ def _checkpoints_issue(args: argparse.Namespace) -> int:
         f"Wrote the checkpoint for case {signed.case_id} at entry {signed.entry_number} "
         f"to {args.out}."
     )
+    return 0
+
+
+def _uploads_cleanup(_args: argparse.Namespace) -> int:
+    """Delete expired upload sessions; safe to run from cron at any time."""
+    settings = get_settings()
+    with _database() as database:
+        removed = uploads.purge_expired(database, settings, SystemClock())
+    print(f"Removed {removed} expired upload session(s).")
     return 0
 
 

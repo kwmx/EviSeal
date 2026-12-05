@@ -32,10 +32,12 @@ from eviseal.core.errors import (
     AuthorizationError,
     ConflictError,
     EvisealError,
+    InsufficientStorageError,
     InvalidRequestError,
     NotBuiltError,
     NotFoundError,
     RecordFormatError,
+    TooLargeError,
     UnsafeInputError,
 )
 from eviseal.server.api.security import SECURITY_HEADERS
@@ -49,16 +51,23 @@ STATUS_BY_ERROR: tuple[tuple[type[EvisealError], int, str], ...] = (
     (NotFoundError, 404, "not_found"),
     (ConflictError, 409, "conflict"),
     (InvalidRequestError, 422, "invalid_request"),
+    (TooLargeError, 413, "payload_too_large"),
     (UnsafeInputError, 422, "unsafe_input"),
+    (InsufficientStorageError, 507, "insufficient_storage"),
     (RecordFormatError, 422, "invalid_record"),
     (NotBuiltError, 501, "not_built"),
 )
 
 CODE_BY_HTTP_STATUS = {
+    400: "bad_request",
     401: "unauthenticated",
     403: "forbidden",
     404: "not_found",
     405: "method_not_allowed",
+    411: "length_required",
+    412: "precondition_failed",
+    413: "payload_too_large",
+    415: "unsupported_media_type",
 }
 
 GENERIC_FAILURE = "The server could not complete the request."
@@ -96,13 +105,21 @@ async def _handle_eviseal_error(request: Request, exc: Exception) -> JSONRespons
 
 
 async def _handle_http_error(_request: Request, exc: Exception) -> JSONResponse:
-    """Replace Starlette's routing errors (404, 405 and others) with ErrorResponse."""
+    """Replace HTTPException replies (routing errors, tus checks) with ErrorResponse.
+
+    Starlette's own errors carry the bare status phrase, which becomes the
+    message. A route that raises HTTPException with a full sentence as its
+    detail, such as the tus header checks, gets that sentence instead. Never
+    put request input in such a detail.
+    """
     http_error = cast(StarletteHTTPException, exc)  # Registered for this type only.
     code = CODE_BY_HTTP_STATUS.get(http_error.status_code, "http_error")
     try:
-        message = f"{HTTPStatus(http_error.status_code).phrase}."
+        phrase = HTTPStatus(http_error.status_code).phrase
     except ValueError:  # A status Python does not know, such as 499.
-        message = "Request failed."
+        phrase = "Request failed"
+    detail = http_error.detail
+    message = detail if isinstance(detail, str) and detail.endswith(".") else f"{phrase}."
     return _reply(http_error.status_code, code, message, **(http_error.headers or {}))
 
 

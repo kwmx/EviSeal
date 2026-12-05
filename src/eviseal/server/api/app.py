@@ -23,18 +23,19 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from eviseal import __version__
-from eviseal.contracts.api import API_PREFIX
+from eviseal.contracts.api import UPLOADS_PATH
 from eviseal.core.clock import Clock, SystemClock
 from eviseal.server.api.errors import register_error_handlers
-from eviseal.server.api.routes import cases, health, sessions
+from eviseal.server.api.routes import cases, health, sessions, uploads
 from eviseal.server.api.security import BodySizeLimitMiddleware, SecurityHeadersMiddleware
+from eviseal.server.api.tus import TusResumableHeaderMiddleware
 from eviseal.server.config import Settings, get_settings
 from eviseal.server.db.session import Database
 from eviseal.server.services import identity
 
 # The resumable upload API checks each chunk against its own, larger limit. The
 # trailing slash keeps lookalike paths such as /api/v1/uploads-report under the cap.
-BODY_LIMIT_EXEMPT_PREFIXES = (f"{API_PREFIX}/uploads/",)
+BODY_LIMIT_EXEMPT_PREFIXES = (f"{UPLOADS_PATH}/",)
 
 
 def create_app(
@@ -80,12 +81,31 @@ def create_app(
         max_bytes=settings.request_max_bytes,
         exempt_prefixes=BODY_LIMIT_EXEMPT_PREFIXES,
     )
+    app.add_middleware(TusResumableHeaderMiddleware, path_prefix=UPLOADS_PATH)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.allowed_origins,
         allow_credentials=False,
-        allow_methods=["GET", "POST", "DELETE"],
-        allow_headers=["Authorization", "Content-Type"],
+        # PATCH, HEAD and the Upload-* headers let a browser tus client send
+        # evidence straight to the backend (docs/uploads.md).
+        allow_methods=["GET", "POST", "PATCH", "HEAD", "DELETE"],
+        allow_headers=[
+            "Authorization",
+            "Content-Type",
+            "Tus-Resumable",
+            "Upload-Length",
+            "Upload-Offset",
+            "Upload-Metadata",
+        ],
+        expose_headers=[
+            "Location",
+            "Upload-Offset",
+            "Upload-Length",
+            "Tus-Resumable",
+            "Tus-Version",
+            "Tus-Extension",
+            "Tus-Max-Size",
+        ],
     )
     app.add_middleware(SecurityHeadersMiddleware)
     register_error_handlers(app)
@@ -93,4 +113,5 @@ def create_app(
     app.include_router(health.router)
     app.include_router(sessions.router)
     app.include_router(cases.router)
+    app.include_router(uploads.router)
     return app

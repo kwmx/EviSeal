@@ -1,14 +1,502 @@
-"""Resumable upload sessions for large evidence files (planned).
+"""Resumable upload sessions for large evidence files.
 
-Planned responsibilities (task FAI-4, protocol in docs/uploads.md):
-    Open an upload session for an authenticated officer on an assigned case.
-    Append chunks only at the current offset, flush each chunk to disk before
-    confirming the new offset, and let the client resume after a break.
-    Enforce upload_max_bytes and upload_chunk_max_bytes.
-    Expire idle sessions and delete their staged bytes.
-    Hand a completed upload to intake (eviseal.server.services.intake), which
-    hashes, stores and certifies it.
+A seizing officer opens a session for one case, sends the file in chunks, and
+can resume from the last confirmed byte after a break. Intake then claims the
+finished upload (task ADL-2). docs/uploads.md is the protocol contract; the
+HTTP layer is eviseal.server.api.routes.uploads.
+
+Rules this module enforces:
+    Only a seizing officer assigned to the case may open a session, and only the
+    session's owner may send to it, check it or cancel it. Anyone else gets
+    NotFoundError, so a session's existence is not revealed.
+    A chunk must start exactly at the confirmed offset, fit within
+    EVISEAL_UPLOAD_CHUNK_MAX_BYTES and not run past the declared length.
+    A chunk is flushed to disk before its new offset is recorded, so a
+    confirmed byte survives a restart.
+    Bytes are staged under Settings.upload_dir in a file named after the
+    random upload ID, never after the uploaded file's name.
+    A new session is refused unless the disk keeps
+    EVISEAL_UPLOAD_FREE_SPACE_MARGIN_BYTES free after every open upload
+    finishes. Two sessions opened at the same instant can both pass; the
+    margin absorbs that.
+    Idle sessions expire after EVISEAL_UPLOAD_SESSION_TTL_SECONDS and their
+    bytes are deleted.
+
+One writer per upload: a process-wide registry refuses a second chunk for an
+upload while one is being written. The pilot runs one backend process; the
+offset check in the final UPDATE is the backstop if that ever changes.
+
+Upload sessions are operational state, not evidence, so they write no custody
+entries. The custody chain starts when intake registers the item.
 
 Owner: Faisal Alhisan (@kwmx), task FAI-4
-Design: docs/uploads.md, docs/security.md (uploads)
+Design: docs/uploads.md, docs/security.md (uploads and evidence storage)
 """
+
+import logging
+import os
+import re
+import secrets
+import shutil
+import threading
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from enum import StrEnum
+from pathlib import Path
+from typing import Any, BinaryIO, Final, cast
+
+from sqlalchemy import CursorResult, func, select, update
+from sqlalchemy.orm import Session
+
+from eviseal.contracts.api import UPLOAD_ID_PATTERN
+from eviseal.core.clock import Clock
+from eviseal.core.errors import (
+    AuthorizationError,
+    ConflictError,
+    InsufficientStorageError,
+    InvalidRequestError,
+    NotFoundError,
+    StorageError,
+    TooLargeError,
+)
+from eviseal.core.files import write_new_file
+from eviseal.core.records import IDENTIFIER_RULE, Role, is_identifier
+from eviseal.server.config import Settings
+from eviseal.server.db.models.uploads import UploadSession
+from eviseal.server.db.session import Database
+from eviseal.server.services.cases import roles_on_case
+from eviseal.server.services.context import RequestContext
+
+logger = logging.getLogger(__name__)
+
+# token_urlsafe(24) gives 32 characters from A-Z, a-z, 0-9, '-' and '_'.
+UPLOAD_ID_BYTES: Final = 24
+FILE_NAME_MAX_LENGTH: Final = 255
+SHA256_PATTERN: Final = re.compile(r"^[0-9a-f]{64}$")
+NOT_FOUND_MESSAGE: Final = "No such upload."
+
+
+class UploadStatus(StrEnum):
+    """Where an upload is in its life. It only ever moves forward."""
+
+    RECEIVING = "receiving"
+    COMPLETE = "complete"
+    CONSUMED = "consumed"
+
+
+@dataclass(frozen=True)
+class UploadView:
+    """What a caller may know about an upload."""
+
+    upload_id: str
+    case_id: str
+    file_name: str
+    length: int
+    received_bytes: int
+    status: UploadStatus
+    expires_at: datetime
+
+
+@dataclass(frozen=True)
+class CompletedUpload:
+    """A finished upload handed to intake, which moves the staged file away."""
+
+    upload_id: str
+    case_id: str
+    owner: str
+    file_name: str
+    length: int
+    declared_sha256: str | None
+    staged_path: Path
+
+
+# ---------------------------------------------------------------------------
+# Opening, checking and cancelling
+# ---------------------------------------------------------------------------
+
+
+def create_upload(
+    db: Database,
+    ctx: RequestContext,
+    settings: Settings,
+    *,
+    case_id: str,
+    file_name: str,
+    length: int,
+    declared_sha256: str | None,
+) -> UploadView:
+    """Open an upload session for a seizing officer on an assigned case.
+
+    Raises:
+        InvalidRequestError: If the case ID, file name, length or digest breaks a rule.
+        TooLargeError: If the length is over EVISEAL_UPLOAD_MAX_BYTES.
+        AuthorizationError: If the caller is not a seizing officer on the case.
+        InsufficientStorageError: If accepting it could fill the disk.
+    """
+    if not is_identifier(case_id):
+        raise InvalidRequestError(f"Case IDs use {IDENTIFIER_RULE}.")
+    _check_file_name(file_name)
+    if length < 0:
+        raise InvalidRequestError("The upload length cannot be negative.")
+    if length > settings.upload_max_bytes:
+        raise TooLargeError(
+            f"The file is larger than the {settings.upload_max_bytes}-byte upload limit."
+        )
+    if declared_sha256 is not None and not SHA256_PATTERN.fullmatch(declared_sha256):
+        raise InvalidRequestError("A declared SHA-256 must be 64 lowercase hex characters.")
+
+    now = ctx.clock.now()
+    upload_dir = _ensure_upload_dir(settings)
+    upload_id = secrets.token_urlsafe(UPLOAD_ID_BYTES)
+    staged = staged_path(settings, upload_id)
+    try:
+        with db.scope() as session:
+            if Role.SEIZING_OFFICER not in roles_on_case(session, ctx.actor.username, case_id):
+                # Same reply whether or not the case exists, so the reply reveals nothing.
+                logger.warning(
+                    "Refused: %s tried to upload to case %s without the seizing officer role.",
+                    ctx.actor.username,
+                    case_id,
+                )
+                raise AuthorizationError(
+                    f"Only a seizing officer assigned to case {case_id} can upload evidence to it."
+                )
+            expired_files = _purge_expired(session, settings, now)
+            _check_free_space(session, upload_dir, settings, length)
+            write_new_file(staged, b"", mode=0o600)
+            row = UploadSession(
+                upload_id=upload_id,
+                owner=ctx.actor.username,
+                case_id=case_id,
+                file_name=file_name,
+                declared_sha256=declared_sha256,
+                length=length,
+                received_bytes=0,
+                status=UploadStatus.COMPLETE if length == 0 else UploadStatus.RECEIVING,
+                created_at=now,
+                updated_at=now,
+                expires_at=now + timedelta(seconds=settings.upload_session_ttl_seconds),
+            )
+            session.add(row)
+            view = _view(row)
+    except BaseException:
+        # The row was rolled back, so a staging file made for it must go too.
+        staged.unlink(missing_ok=True)
+        raise
+    # Expired files go only once their rows are deleted for good.
+    _delete_staged_files(expired_files)
+    logger.info("Upload %s opened by %s for case %s.", upload_id, ctx.actor.username, case_id)
+    return view
+
+
+def get_upload(db: Database, ctx: RequestContext, upload_id: str) -> UploadView:
+    """Return the caller's own upload, for resuming.
+
+    Raises:
+        NotFoundError: If there is no such live upload owned by the caller.
+    """
+    with db.scope() as session:
+        return _view(_owned_row(session, ctx, upload_id))
+
+
+def cancel_upload(db: Database, ctx: RequestContext, settings: Settings, upload_id: str) -> None:
+    """Delete the caller's unfinished or unclaimed upload and its staged bytes.
+
+    Raises:
+        NotFoundError: If there is no such upload, or intake already claimed it.
+    """
+    with db.scope() as session:
+        row = _owned_row(session, ctx, upload_id)
+        if row.status == UploadStatus.CONSUMED:
+            raise NotFoundError(NOT_FOUND_MESSAGE)
+        session.delete(row)
+    staged_path(settings, upload_id).unlink(missing_ok=True)
+    logger.info("Upload %s cancelled by %s.", upload_id, ctx.actor.username)
+
+
+# ---------------------------------------------------------------------------
+# Receiving chunks
+# ---------------------------------------------------------------------------
+
+
+class ChunkWriter:
+    """Writes one chunk at a fixed offset. Made by open_chunk.
+
+    Call ``write`` for each piece of the request body, then ``finish`` exactly
+    once, even if writing failed or the client went away: ``finish`` keeps the
+    bytes that arrived so the client can resume after them.
+    """
+
+    def __init__(
+        self, upload_id: str, handle: BinaryIO, start: int, max_bytes: int, length: int
+    ) -> None:
+        """Hold an open staging file positioned at ``start``. Use open_chunk instead."""
+        self.upload_id = upload_id
+        self._handle = handle
+        self._start = start
+        self._max_bytes = max_bytes
+        self._length = length
+        self._written = 0
+        self._finished = False
+
+    def write(self, data: bytes) -> None:
+        """Append ``data`` to the staging file.
+
+        Raises:
+            TooLargeError: If the chunk grows past what was declared for it.
+        """
+        if self._written + len(data) > self._max_bytes:
+            raise TooLargeError("The chunk is longer than its declared Content-Length.")
+        self._handle.write(data)
+        self._written += len(data)
+
+    def finish(self, db: Database, clock: Clock, settings: Settings) -> int:
+        """Flush to disk, record the new offset and release the upload. Returns the offset.
+
+        Raises:
+            ConflictError: If the stored offset moved while this chunk was written.
+            StorageError: If the bytes cannot be flushed to disk.
+        """
+        if self._finished:
+            raise RuntimeError("finish was already called for this chunk.")
+        self._finished = True
+        try:
+            try:
+                self._handle.flush()
+                os.fsync(self._handle.fileno())
+            finally:
+                self._handle.close()
+            new_offset = self._start + self._written
+            now = clock.now()
+            with db.scope() as session:
+                result = session.execute(
+                    update(UploadSession)
+                    .where(
+                        UploadSession.upload_id == self.upload_id,
+                        UploadSession.received_bytes == self._start,
+                    )
+                    .values(
+                        received_bytes=new_offset,
+                        status=(
+                            UploadStatus.COMPLETE
+                            if new_offset == self._length
+                            else UploadStatus.RECEIVING
+                        ),
+                        updated_at=now,
+                        expires_at=now + timedelta(seconds=settings.upload_session_ttl_seconds),
+                    )
+                    .execution_options(synchronize_session=False)
+                )
+                # An UPDATE returns a CursorResult, which reports matched rows.
+                changed = cast(CursorResult[Any], result).rowcount
+            if changed != 1:
+                raise ConflictError("The upload offset changed while this chunk was written.")
+            return new_offset
+        finally:
+            _release_writer(self.upload_id)
+
+
+def open_chunk(
+    db: Database,
+    ctx: RequestContext,
+    settings: Settings,
+    upload_id: str,
+    *,
+    offset: int,
+    content_length: int,
+) -> ChunkWriter:
+    """Check a chunk against the session and open the staging file at ``offset``.
+
+    Raises:
+        NotFoundError: If there is no such live upload owned by the caller.
+        ConflictError: If another chunk is being written, the offset is not the
+            confirmed one, or the upload is already complete.
+        TooLargeError: If the chunk is over the chunk limit or runs past the
+            declared length.
+    """
+    if content_length > settings.upload_chunk_max_bytes:
+        raise TooLargeError(f"Send chunks of at most {settings.upload_chunk_max_bytes} bytes.")
+    if not UPLOAD_ID_PATTERN.fullmatch(upload_id):
+        raise NotFoundError(NOT_FOUND_MESSAGE)
+    # Claim the upload before reading its offset, so no other chunk can move the
+    # offset between this check and the write.
+    if not _claim_writer(upload_id):
+        raise ConflictError("Another chunk for this upload is being written. Try again shortly.")
+    try:
+        with db.scope() as session:
+            row = _owned_row(session, ctx, upload_id)
+            if row.status != UploadStatus.RECEIVING:
+                raise ConflictError("This upload is already complete.")
+            if offset != row.received_bytes:
+                raise ConflictError(
+                    f"The upload continues at byte {row.received_bytes}, not {offset}."
+                )
+            if offset + content_length > row.length:
+                raise TooLargeError("The chunk runs past the declared length of the upload.")
+            length = row.length
+        handle = staged_path(settings, upload_id).open("r+b")
+        # Drop any bytes past the confirmed offset, left by a write that stopped
+        # before its offset was recorded.
+        handle.truncate(offset)
+        handle.seek(offset)
+    except BaseException:
+        _release_writer(upload_id)
+        raise
+    return ChunkWriter(upload_id, handle, offset, content_length, length)
+
+
+# ---------------------------------------------------------------------------
+# Handing over to intake, and cleaning up
+# ---------------------------------------------------------------------------
+
+
+def claim_completed_upload(
+    session: Session, ctx: RequestContext, settings: Settings, upload_id: str
+) -> CompletedUpload:
+    """Mark the caller's finished upload as taken by intake and describe it.
+
+    Call this inside intake's unit of work. If intake fails and the unit of
+    work rolls back, the upload is complete and unclaimed again. Move the
+    staged file only after everything else in that unit of work has succeeded.
+
+    Raises:
+        NotFoundError: If there is no such live upload owned by the caller.
+        ConflictError: If the upload is still receiving or already claimed.
+    """
+    if not UPLOAD_ID_PATTERN.fullmatch(upload_id):
+        raise NotFoundError(NOT_FOUND_MESSAGE)
+    row = session.get(UploadSession, upload_id, with_for_update=True, populate_existing=True)
+    if row is None or row.owner != ctx.actor.username or row.expires_at <= ctx.clock.now():
+        raise NotFoundError(NOT_FOUND_MESSAGE)
+    if row.status != UploadStatus.COMPLETE:
+        raise ConflictError(f"Upload {upload_id} is {row.status}, not complete.")
+    row.status = UploadStatus.CONSUMED
+    row.updated_at = ctx.clock.now()
+    return CompletedUpload(
+        upload_id=row.upload_id,
+        case_id=row.case_id,
+        owner=row.owner,
+        file_name=row.file_name,
+        length=row.length,
+        declared_sha256=row.declared_sha256,
+        staged_path=staged_path(settings, row.upload_id),
+    )
+
+
+def purge_expired(db: Database, settings: Settings, clock: Clock) -> int:
+    """Delete expired, unclaimed uploads and their staged bytes. Returns how many."""
+    with db.scope() as session:
+        expired_files = _purge_expired(session, settings, clock.now())
+    _delete_staged_files(expired_files)
+    return len(expired_files)
+
+
+def staged_path(settings: Settings, upload_id: str) -> Path:
+    """Return the staging file of an upload. Built only from the random upload ID."""
+    return settings.upload_dir / f"{upload_id}.part"
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+# Upload IDs with a chunk being written right now, in this process.
+_writers: set[str] = set()
+_writers_guard = threading.Lock()
+
+
+def _claim_writer(upload_id: str) -> bool:
+    """Reserve an upload for one chunk writer. False if it is already reserved."""
+    with _writers_guard:
+        if upload_id in _writers:
+            return False
+        _writers.add(upload_id)
+        return True
+
+
+def _release_writer(upload_id: str) -> None:
+    """Release an upload reserved by _claim_writer."""
+    with _writers_guard:
+        _writers.discard(upload_id)
+
+
+def _owned_row(session: Session, ctx: RequestContext, upload_id: str) -> UploadSession:
+    """Return a live upload owned by the caller, or raise NotFoundError."""
+    row = session.get(UploadSession, upload_id) if UPLOAD_ID_PATTERN.fullmatch(upload_id) else None
+    if row is None or row.owner != ctx.actor.username or row.expires_at <= ctx.clock.now():
+        raise NotFoundError(NOT_FOUND_MESSAGE)
+    return row
+
+
+def _check_file_name(file_name: str) -> None:
+    """Refuse an empty, overlong or control-character file name."""
+    if not 1 <= len(file_name) <= FILE_NAME_MAX_LENGTH:
+        raise InvalidRequestError(f"Use a file name of 1 to {FILE_NAME_MAX_LENGTH} characters.")
+    if any(ord(character) < 32 or ord(character) == 127 for character in file_name):
+        raise InvalidRequestError("The file name contains control characters.")
+
+
+def _ensure_upload_dir(settings: Settings) -> Path:
+    """Create the staging folder, private to the server, if it is missing."""
+    try:
+        settings.upload_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    except OSError as exc:
+        raise StorageError("The upload staging folder cannot be created.") from exc
+    return settings.upload_dir
+
+
+def _check_free_space(session: Session, upload_dir: Path, settings: Settings, length: int) -> None:
+    """Refuse a new upload if finishing every open upload could fill the disk."""
+    still_expected = session.scalar(
+        select(
+            func.coalesce(func.sum(UploadSession.length - UploadSession.received_bytes), 0)
+        ).where(UploadSession.status == UploadStatus.RECEIVING)
+    )
+    free = shutil.disk_usage(upload_dir).free
+    if free - int(still_expected or 0) - length < settings.upload_free_space_margin_bytes:
+        raise InsufficientStorageError(
+            "The server does not have enough free space for this upload. Try again later."
+        )
+
+
+def _purge_expired(session: Session, settings: Settings, now: datetime) -> list[Path]:
+    """Delete expired, unclaimed sessions inside ``session``; return their staging files.
+
+    The caller deletes the files once ``session`` commits, so a rollback never
+    leaves a row whose bytes are already gone.
+    """
+    expired = session.scalars(
+        select(UploadSession).where(
+            UploadSession.expires_at <= now, UploadSession.status != UploadStatus.CONSUMED
+        )
+    ).all()
+    files: list[Path] = []
+    for row in expired:
+        with _writers_guard:
+            if row.upload_id in _writers:
+                # A chunk is arriving right now; its finish() extends the expiry.
+                continue
+        session.delete(row)
+        files.append(staged_path(settings, row.upload_id))
+    if files:
+        logger.info("Removed %d expired upload sessions.", len(files))
+    return files
+
+
+def _delete_staged_files(files: list[Path]) -> None:
+    """Delete staging files whose sessions are gone. Missing files are fine."""
+    for path in files:
+        path.unlink(missing_ok=True)
+
+
+def _view(row: UploadSession) -> UploadView:
+    """Copy the shareable fields of an upload row."""
+    return UploadView(
+        upload_id=row.upload_id,
+        case_id=row.case_id,
+        file_name=row.file_name,
+        length=row.length,
+        received_bytes=row.received_bytes,
+        status=UploadStatus(row.status),
+        expires_at=row.expires_at,
+    )
