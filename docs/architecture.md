@@ -34,7 +34,7 @@ flowchart LR
 | `eviseal.frontend` | Basic Streamlit frontend (A1 objective O4) | Adel |
 | `eviseal.cli` | Archive screen, core verifier, +3 receiver decision, report, receiver store | Saeed |
 
-`.github/CODEOWNERS` routes reviews by the same split.
+Faisal reviews every pull request whatever the area; `.github/CODEOWNERS` requests his review.
 
 ## Layers and import rules
 

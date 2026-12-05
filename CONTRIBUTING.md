@@ -8,8 +8,8 @@ This page describes how the team moves a change from a task to `main`. Read [doc
 2. Create a branch from an up-to-date `main`, named `<your-first-name>/<task-id>-<short-description>` in lowercase, such as `faisal/fai-1-record-codec`.
 3. Make small commits as you go. Run `pytest`, `ruff check .`, `mypy` and `lint-imports` before you push; the pre-commit hooks run some of these for you.
 4. Push the branch and open a pull request. Fill in the template completely.
-5. CI must pass and at least one other team member must approve. `.github/CODEOWNERS` requests a review from the owners of the files you changed.
-6. The author merges with Squash and merge once the pull request is approved, then deletes the branch.
+5. CI must pass and Faisal must approve. Faisal reviews every pull request, and `.github/CODEOWNERS` requests his review automatically.
+6. Once Faisal approves, the author merges with Squash and merge and deletes the branch. Faisal merges his own pull requests after reviewing them himself.
 
 Keep one task per pull request. If a task is large, split it into several pull requests that each leave `main` working, and say in each description which part of the task it covers.
 
@@ -34,7 +34,9 @@ A pull request is ready for review when:
 
 ## Reviews
 
-Reviewers check correctness first, then security, then readability. In particular:
+Faisal is the reviewer for every pull request: the only reviewer for his own work and the main reviewer for Adel's and Saeed's. His approval is the one that allows a merge. GitHub does not let an author approve their own pull request, so for his own pull requests Faisal reviews the change against the checklist below and merges it as the repository admin.
+
+The review checks correctness first, then security, then readability. In particular:
 
 - Does the change follow the A4 design and docs/records.md? If it departs from them, is the reason written down?
 - Are permission checks in the service layer, denying by default and logging denials?
@@ -45,13 +47,14 @@ Leave comments that say what should change and why. Approve when the pull reques
 
 ## Changing shared contracts
 
-Changes to `src/eviseal/core/records.py`, `constants.py` or `docs/records.md` affect everyone, and CODEOWNERS asks all three members to review them. Before the 6 December freeze, the owner listed in docs/records.md decides. After the freeze, both other members must approve, and the schema version changes. GitHub only enforces one code-owner approval, so the author waits for the second approval before merging. See "Changing the format" in docs/records.md.
+Changes to `src/eviseal/core/records.py`, `constants.py` or `docs/records.md` affect everyone. Before the 6 December freeze, the owner listed in docs/records.md decides. After the freeze, Faisal approves the change and the schema version changes. The pull request says whose code the change affects, so they can update it. See "Changing the format" in docs/records.md.
 
 ## Recommended repository settings
 
 The repository admin should protect `main` in GitHub settings:
 
-- Require a pull request before merging, with one approval and review from Code Owners.
+- Require a pull request before merging, with one approval and review from Code Owners. With Faisal as the only code owner, every pull request from Adel or Saeed needs his approval.
+- Let the repository admin (Faisal) bypass the approval rule, so he can merge his own pull requests after reviewing them. In a ruleset, add the admin role to the bypass list; with classic branch protection, leave "Do not allow bypassing the above settings" unchecked.
 - Require the CI checks to pass.
 - Block force pushes and branch deletion.
 - Allow squash merging only, and delete head branches automatically.
