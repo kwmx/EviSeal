@@ -110,7 +110,7 @@ The receiving team creates its own key with `eviseal keys generate --key-id <rec
 ## Running the full stack in Docker
 
 1. Copy `.env.example` to `.env` and set `POSTGRES_PASSWORD` to the output of `python -c "import secrets; print(secrets.token_hex(32))"`.
-2. Create the server keys as described above. Compose mounts `var/keys/system.key`, `var/keys/checkpoint.key` and `var/keys/server-keys.passphrase` as secrets, and refuses to start without them. On a Linux host the container user (UID 10001) must be able to read them: run `sudo chgrp 10001 var/keys/system.key var/keys/checkpoint.key var/keys/server-keys.passphrase` and `chmod 640` on the same files.
+2. Create the server keys as described above. Compose mounts `var/keys/system.key`, `var/keys/checkpoint.key` and `var/keys/server-keys.passphrase` as secrets, and refuses to start without them. On a Linux host the container user (UID 10001) must be able to read them, so give it the files and keep them private: run `sudo chown 10001:10001 var/keys/system.key var/keys/checkpoint.key var/keys/server-keys.passphrase` and leave the mode at 600. Your own user can no longer read them after that; to run the backend outside Docker on the same machine, create a separate set of keys for it.
 3. Build and start the containers.
 
    ```bash

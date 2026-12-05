@@ -204,10 +204,19 @@ def verify(record: SignedRecord, key: VerificationKey) -> CheckResult:
 def verify_with_ring(record: SignedRecord, ring: KeyRing) -> CheckResult:
     """Look up the signer in a trusted key ring, then verify.
 
-    A signer that the ring does not hold gives Inconclusive (T4): without a
-    trusted key the signature cannot be checked, which is missing proof rather
-    than a proven failure. Everything else follows ``verify``.
+    A record with no signature fails first (P5), whatever signer ID it names:
+    a missing signature is a proven failure, and changing the ID must not turn
+    it into missing proof. A signer that the ring does not hold gives
+    Inconclusive (T4): without a trusted key the signature cannot be checked,
+    which is missing proof rather than a proven failure. Everything else
+    follows ``verify``.
     """
+    if record.signature is None:
+        return CheckResult.failed(
+            SIGNATURE_CHECK,
+            "unsigned",
+            f"The {record.record_type} signed by {record.signer_key_id} has no signature.",
+        )
     key = ring.get(record.signer_key_id)
     if key is None:
         return CheckResult.inconclusive(

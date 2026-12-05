@@ -19,7 +19,7 @@ Status: proposed for the 6 December 2026 freeze (A1 objective O3). Task FAI-1 se
 | IDs and account names | 1 to 128 characters: ASCII letters, digits, `.`, `_` and `-`, starting and ending with a letter or digit. Windows device names such as `CON` or `NUL` are refused, because IDs become file names. |
 | Optional fields | Always present, as `null` when empty, so every record of one type has the same keys. |
 | JSON names | Taken from the model aliases, for example `type` and `schema`. Input is accepted under these names only. |
-| Parsing | JSON from outside the process (ZIP members, checkpoint files) is read only with `codec.parse_record`. It refuses duplicate keys, floats, NaN, Infinity and invalid UTF-8 before validating, and its error messages name fields but never repeat values. |
+| Parsing | JSON from outside the process (ZIP members, checkpoint files) is read only with `codec.parse_record`. It refuses duplicate keys, floats, NaN, Infinity, integers too long for the safe range and invalid UTF-8 before validating, and its error messages name fields but never repeat values. |
 
 Only JSON records are canonicalized. Evidence bytes are hashed exactly as received, with no change to encoding or line endings (A1 Appendix B).
 

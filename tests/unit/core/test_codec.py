@@ -26,6 +26,7 @@ from eviseal.core.records import (
     VerificationReport,
 )
 from eviseal.core.results import CheckResult, CheckStatus, Decision
+from eviseal.core.strict_json import loads_strict
 
 DIGEST = "a" * 64
 
@@ -219,6 +220,13 @@ def test_sign_refuses_unsigned_record_type() -> None:
         codec.sign(report, generate_signing_key("system-test", KeyRole.SYSTEM))  # type: ignore[type-var]
 
 
+def test_unsigned_record_fails_even_with_unknown_signer() -> None:
+    # P5: changing the signer ID to one the ring lacks must not turn a missing
+    # signature into missing proof (T4).
+    result = codec.verify_with_ring(custody_entry(signer_key_id="not-in-ring"), {})
+    assert (result.status, result.reason) == (CheckStatus.FAILED, "unsigned")
+
+
 def test_verify_with_ring_unknown_signer_is_inconclusive(system_key: SigningKey) -> None:
     signed = codec.sign(custody_entry(), system_key)
     result = codec.verify_with_ring(signed, {})
@@ -285,3 +293,24 @@ def test_parse_error_never_echoes_values() -> None:
         codec.parse_record(entry_json(actor="Secret Value With Spaces"), CustodyEntry)
     assert "Secret Value" not in str(caught.value)
     assert "actor" in str(caught.value)
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        b'{"a": ' + b"9" * 5000 + b"}",  # past Python's digit limit
+        b'{"a": 123456789012345678}',  # 18 digits, longer than any safe integer
+        b'{"a": -12345678901234567}',  # 17 digits after the sign
+    ],
+)
+def test_oversized_integers_are_format_errors(raw: bytes) -> None:
+    with pytest.raises(RecordFormatError, match="integer"):
+        loads_strict(raw)
+
+
+def test_safe_integer_limits_still_parse() -> None:
+    assert loads_strict(b"[9007199254740991, -9007199254740991, 0]") == [
+        9007199254740991,
+        -9007199254740991,
+        0,
+    ]

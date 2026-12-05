@@ -194,13 +194,13 @@ def create_key_files(
 def load_signing_key(path: Path, passphrase: bytes) -> SigningKey:
     """Read and decrypt a signing key written by save_signing_key.
 
-    Refuses a key file that belongs to the current user and that other users
-    can read, the way ssh does. Files mounted into a container, which belong to
-    another user, are not checked.
+    Refuses a key file that belongs to the current user and that the group or
+    other users can access, the way ssh does. Files mounted into a container,
+    which belong to another user, are not checked.
 
     Raises:
-        KeyMaterialError: If the file is missing, unreadable, readable by other
-            users, malformed, not Ed25519, or the passphrase is wrong.
+        KeyMaterialError: If the file is missing, unreadable, open to the group
+            or other users, malformed, not Ed25519, or the passphrase is wrong.
     """
     _refuse_exposed_private_key(path)
     record = _read_key_file(path, SigningKeyFile)
@@ -319,14 +319,14 @@ def _read_key_file[T: Record](path: Path, model: type[T]) -> T:
 
 
 def _refuse_exposed_private_key(path: Path) -> None:
-    """Refuse a private key file the current user owns and others can read."""
+    """Refuse a private key file the current user owns and the group or others can access."""
     if os.name == "nt":
         return
     try:
         info = path.stat()
     except OSError as exc:
         raise KeyMaterialError(f"Could not read the key file {path}.") from exc
-    if info.st_uid == os.getuid() and info.st_mode & stat.S_IRWXO:
+    if info.st_uid == os.getuid() and info.st_mode & (stat.S_IRWXG | stat.S_IRWXO):
         raise KeyMaterialError(
-            f"{path} can be read by other users. Run 'chmod 600 {path}' and try again."
+            f"{path} is open to other users. Run 'chmod 600 {path}' and try again."
         )

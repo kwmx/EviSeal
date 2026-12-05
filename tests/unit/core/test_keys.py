@@ -98,9 +98,10 @@ def test_wrong_passphrase_is_refused(tmp_path: Path) -> None:
 
 
 @POSIX_ONLY
-def test_readable_by_others_is_refused(tmp_path: Path) -> None:
+@pytest.mark.parametrize("mode", [0o644, 0o640, 0o660, 0o604])
+def test_open_to_group_or_others_is_refused(tmp_path: Path, mode: int) -> None:
     private, _ = make_pair(tmp_path)
-    private.chmod(0o644)
+    private.chmod(mode)
     with pytest.raises(KeyMaterialError, match="chmod 600"):
         load_signing_key(private, PASSPHRASE)
 
