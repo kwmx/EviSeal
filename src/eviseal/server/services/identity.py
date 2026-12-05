@@ -11,7 +11,10 @@ Sign-in:
     all get the same message, and all take one scrypt computation, so neither
     the reply nor its timing tells an attacker which usernames exist. After
     EVISEAL_LOGIN_MAX_FAILURES wrong passwords in a row the account is locked
-    for EVISEAL_LOGIN_LOCKOUT_SECONDS.
+    for EVISEAL_LOGIN_LOCKOUT_SECONDS. Failures are counted by one UPDATE in
+    the database, so parallel wrong guesses cannot overwrite each other's
+    count, and a correct password is refused if the account was locked while
+    it was being checked.
 
 Sessions:
     A successful sign-in returns a random 32-byte bearer token. Only its
@@ -36,8 +39,9 @@ from datetime import datetime, timedelta
 from functools import lru_cache
 from typing import Final
 
-from sqlalchemy import delete, or_
+from sqlalchemy import case, delete, literal, or_, select, update
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
 
 from eviseal.core.clock import Clock
 from eviseal.core.errors import (
@@ -48,6 +52,7 @@ from eviseal.core.errors import (
 )
 from eviseal.core.records import IDENTIFIER_RULE, is_identifier
 from eviseal.server.config import Settings
+from eviseal.server.db.base import UtcDateTime
 from eviseal.server.db.models.identity import User, UserSession
 from eviseal.server.db.session import Database
 from eviseal.server.services.context import Actor, RequestContext, require_admin
@@ -216,8 +221,12 @@ def authenticate(
             verify_password(password, _decoy_hash(settings.password_hash_cost))
             refusal = "account locked"
         elif not verify_password(password, user.password_hash):
-            _record_failure(user, now, settings)
+            _record_failure(session, user.username, now, settings)
             refusal = "wrong password"
+        elif _locked_or_disabled_since_read(session, user, now):
+            # Parallel wrong guesses locked the account while this one was being
+            # checked. The lock wins, even over a correct password.
+            refusal = "account locked during the check"
         else:
             user.failed_logins = 0
             user.locked_until = None
@@ -279,13 +288,39 @@ def revoke_session(db: Database, clock: Clock, token: str) -> None:
             row.revoked_at = clock.now()
 
 
-def _record_failure(user: User, now: datetime, settings: Settings) -> None:
-    """Count a wrong password and lock the account once the limit is reached."""
-    user.failed_logins += 1
-    if user.failed_logins >= settings.login_max_failures:
-        user.locked_until = now + timedelta(seconds=settings.login_lockout_seconds)
-        user.failed_logins = 0
-        logger.warning("Account %s locked after repeated wrong passwords.", user.username)
+def _record_failure(session: Session, username: str, now: datetime, settings: Settings) -> None:
+    """Count a wrong password and lock the account once the limit is reached.
+
+    One UPDATE does both, using the count stored in the database rather than
+    the copy this request read earlier. The database applies concurrent UPDATEs
+    to the same row one after another, so no failure is lost. SQL evaluates
+    every right-hand side against the row before the update, so both CASE
+    expressions see the same old count.
+    """
+    reaches_limit = User.failed_logins + 1 >= settings.login_max_failures
+    locked_until = now + timedelta(seconds=settings.login_lockout_seconds)
+    # Typed as UtcDateTime so the value is stored as naive UTC like every other
+    # timestamp; a bare datetime inside CASE would skip that conversion.
+    lock_value = literal(locked_until, UtcDateTime())
+    session.execute(
+        update(User)
+        .where(User.username == username)
+        .values(
+            failed_logins=case((reaches_limit, 0), else_=User.failed_logins + 1),
+            locked_until=case((reaches_limit, lock_value), else_=User.locked_until),
+        )
+        .execution_options(synchronize_session=False)
+    )
+    stored_lock = session.scalar(select(User.locked_until).where(User.username == username))
+    if stored_lock == locked_until:
+        logger.warning("Account %s locked after repeated wrong passwords.", username)
+
+
+def _locked_or_disabled_since_read(session: Session, user: User, now: datetime) -> bool:
+    """Read the account's lock and status again, after the slow password check."""
+    session.refresh(user, attribute_names=["locked_until", "is_active"])
+    locked = user.locked_until is not None and now < user.locked_until
+    return locked or not user.is_active
 
 
 def _token_hash(token: str) -> str:

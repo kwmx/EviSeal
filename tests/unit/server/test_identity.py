@@ -5,10 +5,11 @@ Design: A4 section 3.3, docs/security.md (authentication)
 """
 
 import hashlib
+from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 from pydantic import ValidationError
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from eviseal.core.clock import FixedClock
 from eviseal.core.errors import (
@@ -260,3 +261,95 @@ def test_password_checks_run_a_few_at_a_time() -> None:
 def test_cost_setting_is_capped() -> None:
     with pytest.raises(ValidationError):
         Settings(password_hash_cost=19)
+
+
+# ---------------------------------------------------------------------------
+# Parallel sign-in attempts
+#
+# Two units of work stand in for two requests: each reads the account first, as
+# a request does before its slow password check, and then both record a result.
+# ---------------------------------------------------------------------------
+
+
+def stored_user(database: Database, username: str) -> User:
+    with database.scope() as session:
+        user = session.get(User, username)
+        assert user is not None
+        return user
+
+
+def test_parallel_failures_are_all_counted(
+    database: Database, server_settings: Settings, fixed_clock: FixedClock, create_user: CreateUser
+) -> None:
+    create_user("investigator.one")
+    now = fixed_clock.now()
+    with database.scope() as first:
+        first.get(User, "investigator.one")  # first request reads failed_logins = 0
+        with database.scope() as second:
+            second.get(User, "investigator.one")  # second request also reads 0
+            identity._record_failure(second, "investigator.one", now, server_settings)
+        identity._record_failure(first, "investigator.one", now, server_settings)
+    # Copying the count read earlier would have stored 1 and lost a guess.
+    assert stored_user(database, "investigator.one").failed_logins == 2
+
+
+def test_parallel_failures_reaching_the_limit_lock_the_account(
+    database: Database, server_settings: Settings, fixed_clock: FixedClock, create_user: CreateUser
+) -> None:
+    create_user("investigator.one")
+    now = fixed_clock.now()
+    for _ in range(server_settings.login_max_failures - 2):
+        with database.scope() as session:
+            identity._record_failure(session, "investigator.one", now, server_settings)
+    with database.scope() as first:
+        first.get(User, "investigator.one")
+        with database.scope() as second:
+            second.get(User, "investigator.one")
+            identity._record_failure(second, "investigator.one", now, server_settings)
+        identity._record_failure(first, "investigator.one", now, server_settings)
+    user = stored_user(database, "investigator.one")
+    assert user.locked_until is not None and user.locked_until > now
+    assert user.failed_logins == 0
+
+
+def test_lock_set_during_the_check_beats_a_correct_password(
+    database: Database,
+    server_settings: Settings,
+    fixed_clock: FixedClock,
+    create_user: CreateUser,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    create_user("investigator.one")
+    real_verify = identity.verify_password
+
+    def verify_while_another_request_locks(password: str, stored: str) -> bool:
+        # While this request checks its password, parallel guesses lock the account.
+        with database.scope() as other:
+            user = other.get(User, "investigator.one")
+            assert user is not None
+            user.locked_until = fixed_clock.now() + timedelta(minutes=10)
+        return real_verify(password, stored)
+
+    monkeypatch.setattr(identity, "verify_password", verify_while_another_request_locks)
+    with pytest.raises(AuthenticationError, match="incorrect"):
+        sign_in(database, server_settings, fixed_clock, "investigator.one", TEST_PASSWORD)
+    with database.scope() as session:
+        assert session.scalars(select(UserSession)).all() == []
+
+
+def test_lock_time_is_stored_as_utc(
+    database: Database, server_settings: Settings, create_user: CreateUser
+) -> None:
+    create_user("investigator.one")
+    riyadh = timezone(timedelta(hours=3))
+    now = datetime(2026, 12, 12, 12, 30, tzinfo=riyadh)  # 09:30 UTC
+    for _ in range(server_settings.login_max_failures):
+        with database.scope() as session:
+            identity._record_failure(session, "investigator.one", now, server_settings)
+    expected = datetime(2026, 12, 12, 9, 30, tzinfo=UTC) + timedelta(
+        seconds=server_settings.login_lockout_seconds
+    )
+    assert stored_user(database, "investigator.one").locked_until == expected
+    with database.engine.connect() as connection:
+        raw = connection.execute(text("SELECT locked_until FROM users")).scalar()
+    assert str(raw).startswith("2026-12-12 09:40")
