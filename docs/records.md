@@ -4,7 +4,7 @@ This page describes schema `eviseal-0.1`: how records are encoded, signed, linke
 
 The models in `src/eviseal/core/records.py` are the authoritative field definitions. This page explains them and records the choices behind them.
 
-Status: draft. The team freezes the schema on 6 December 2026 (A1 objective O3, task FAI-1), together with the trust and receipt policies, the ZIP limits and the ext4 profile. The open items at the end of this page must be settled before then. After the freeze, any change needs a new schema version and agreement from all three members in the pull request.
+Status: draft. The team freezes the schema on 6 December 2026 (A1 objective O3, task FAI-1), together with the trust and receipt policies, the ZIP limits and the ext4 profile. The open items at the end of this page must be settled before then. After the freeze, any change needs a new schema version and Faisal's approval in the pull request.
 
 ## Encoding
 
@@ -139,5 +139,5 @@ The receipt binds the archive's SHA-256 and length, the report digest, the decis
 
 1. Open a pull request that changes `records.py`, `constants.py` and this page together.
 2. Before the freeze, any member can propose a change; the owner listed above decides.
-3. After the freeze, bump `SCHEMA_VERSION`, explain the change in the pull request and get approval from both other members. Regenerate the JSON Schema files in `schemas/`.
+3. After the freeze, bump `SCHEMA_VERSION`, explain the change in the pull request and get Faisal's approval. Say in the pull request which members' code the change affects, so they can update it. Regenerate the JSON Schema files in `schemas/`.
 4. Rerun the 8 December integration fixture to confirm that both ends still produce the same canonical bytes (A4 Appendix D, integration risk).
