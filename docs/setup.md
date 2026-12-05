@@ -159,6 +159,12 @@ To give a receiving team a checkpoint by hand, sign one for the current tip of a
 eviseal-server checkpoints issue --case-id <case ID> --out <file to create>
 ```
 
+Expired upload sessions are deleted whenever someone opens a new upload. To delete them and their staged bytes on a schedule as well, run this from cron or a systemd timer:
+
+```bash
+eviseal-server uploads cleanup
+```
+
 ## Environment variables
 
 The backend reads these settings (`src/eviseal/server/config.py`):
@@ -179,6 +185,7 @@ The backend reads these settings (`src/eviseal/server/config.py`):
 | `EVISEAL_UPLOAD_MAX_BYTES` | 64 GiB | Largest single upload |
 | `EVISEAL_UPLOAD_CHUNK_MAX_BYTES` | 64 MiB | Largest upload chunk |
 | `EVISEAL_UPLOAD_SESSION_TTL_SECONDS` | 86,400 | Idle time before an upload session expires |
+| `EVISEAL_UPLOAD_FREE_SPACE_MARGIN_BYTES` | 1 GiB | Disk space that must stay free once every open upload finishes |
 | `EVISEAL_REQUEST_MAX_BYTES` | 1 MiB | Largest request body outside the upload API |
 | `EVISEAL_ALLOWED_ORIGINS` | `["http://localhost:8501"]` | Browser origins allowed to call the API (JSON list) |
 | `EVISEAL_API_DOCS_ENABLED` | `true` | Serve interactive docs at `/docs` |

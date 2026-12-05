@@ -2,7 +2,7 @@
 
 Alembic imports this package to discover every table, so each new model module
 must be imported below once it exists. Modules and their owners (identity,
-cases and custody exist; the rest are planned):
+cases, custody and uploads exist; the rest are planned):
 
     identity.py   users, password hashes, sessions, roles      Faisal, FAI-3
     cases.py      cases and team assignments                   Faisal, FAI-3
@@ -16,6 +16,6 @@ Owner: Faisal Alhisan (@kwmx)
 Design: docs/architecture.md (storage)
 """
 
-from eviseal.server.db.models import cases, custody, identity
+from eviseal.server.db.models import cases, custody, identity, uploads
 
-__all__ = ["cases", "custody", "identity"]
+__all__ = ["cases", "custody", "identity", "uploads"]

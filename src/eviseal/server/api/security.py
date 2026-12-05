@@ -19,7 +19,7 @@ from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from eviseal.contracts.api import ErrorResponse
-from eviseal.core.errors import UnsafeInputError
+from eviseal.core.errors import TooLargeError
 
 SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff",
@@ -65,7 +65,7 @@ class BodySizeLimitMiddleware:
     A body must declare its length: a chunked body with no Content-Length gets
     411, an unreadable length gets 400, and a length over the limit gets 413,
     all before the route runs. The body is still counted as it arrives, as a
-    second line of defence; going over the limit then raises UnsafeInputError
+    second line of defence; going over the limit then raises TooLargeError
     inside the route.
     """
 
@@ -107,7 +107,7 @@ class BodySizeLimitMiddleware:
             if message["type"] == "http.request":
                 received += len(message.get("body", b""))
                 if received > self.max_bytes:
-                    raise UnsafeInputError(TOO_LARGE_MESSAGE)
+                    raise TooLargeError(TOO_LARGE_MESSAGE)
             return message
 
         await self.app(scope, counted_receive, send)

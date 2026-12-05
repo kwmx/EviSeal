@@ -59,6 +59,9 @@ class Settings(BaseSettings):
     upload_max_bytes: int = Field(default=64 * GIB, gt=0)
     upload_chunk_max_bytes: int = Field(default=64 * MIB, gt=0)
     upload_session_ttl_seconds: int = Field(default=24 * 3600, gt=0)
+    # Disk space that must stay free after every accepted upload is written in
+    # full, so uploads can never fill the disk the database also uses.
+    upload_free_space_margin_bytes: int = Field(default=1 * GIB, ge=0)
 
     # Largest request body any other endpoint accepts. Upload chunks use the
     # limit above instead.

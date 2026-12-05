@@ -181,3 +181,10 @@ def test_checkpoints_issue_writes_a_signed_file(
     # The file is never replaced.
     assert main(["checkpoints", "issue", "--case-id", "case-001", "--out", str(out)]) == 1
     assert "never overwritten" in capsys.readouterr().err
+
+
+def test_uploads_cleanup_reports_how_many_were_removed(
+    migrated: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main(["uploads", "cleanup"]) == 0
+    assert "Removed 0 expired upload session(s)." in capsys.readouterr().out

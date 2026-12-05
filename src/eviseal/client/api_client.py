@@ -15,18 +15,31 @@ request; logout ends the session and forgets the token. The client never logs
 the token or the password. A frontend that keeps the token between page loads
 can pass it back in with ``token=`` when it creates the client.
 
+upload_file sends a file with the tus resumable protocol (docs/uploads.md). It
+asks the server how many bytes arrived before each chunk, so a dropped
+connection costs at most one chunk. To resume after the program itself
+restarts or gives up, save the upload ID that the on_created callback receives
+and pass it back in as upload_id.
+
 Owner: Faisal Alhisan (@kwmx)
 Design: docs/architecture.md (HTTP API)
 """
 
+import base64
+import time
+from collections.abc import Callable, Mapping
+from pathlib import Path
 from types import TracebackType
-from typing import Self
+from typing import Final, Self
 
 import httpx
 from pydantic import BaseModel, ValidationError
 
 from eviseal.contracts.api import (
     API_PREFIX,
+    TUS_VERSION,
+    UPLOAD_ID_PATTERN,
+    UPLOADS_PATH,
     CaseListResponse,
     CaseSummary,
     ErrorResponse,
@@ -35,6 +48,13 @@ from eviseal.contracts.api import (
     UserInfo,
 )
 from eviseal.core.errors import EvisealError
+
+MIB: Final = 1024 * 1024
+DEFAULT_CHUNK_BYTES: Final = 8 * MIB
+# A chunk can take far longer than an ordinary request on a slow link.
+UPLOAD_TIMEOUT_SECONDS: Final = 300.0
+# The longest pause between upload retries; the pause doubles up to this.
+MAX_RETRY_WAIT_SECONDS: Final = 30.0
 
 
 class BackendUnavailableError(EvisealError):
@@ -54,6 +74,14 @@ class ApiError(EvisealError):
         super().__init__(message)
         self.status_code = status_code
         self.error = error
+
+
+class UploadError(EvisealError):
+    """An upload could not finish for a reason retrying will not fix.
+
+    For example, the local file changed size, or the upload ID being resumed
+    belongs to a file of a different length.
+    """
 
 
 class EvisealClient:
@@ -127,6 +155,157 @@ class EvisealClient:
         """List the cases the signed-in user is assigned to."""
         return self._request("GET", f"{API_PREFIX}/cases", CaseListResponse).cases
 
+    def upload_file(
+        self,
+        path: Path,
+        case_id: str,
+        *,
+        file_name: str | None = None,
+        declared_sha256: str | None = None,
+        upload_id: str | None = None,
+        chunk_bytes: int = DEFAULT_CHUNK_BYTES,
+        max_retries: int = 3,
+        retry_wait_seconds: float = 1.0,
+        on_created: Callable[[str], None] | None = None,
+    ) -> str:
+        """Upload a file in resumable chunks and return its upload ID.
+
+        To survive a crash or a give-up, pass ``on_created`` and save the ID it
+        receives. Call upload_file again with ``upload_id=`` set to that ID to
+        carry on from the last confirmed byte, or cancel_upload to discard it.
+
+        Args:
+            path: The local file to send. It must not change during the upload.
+            case_id: The case the evidence belongs to. The signed-in user must
+                be a seizing officer on it.
+            file_name: The name to record; defaults to the file's own name.
+            declared_sha256: Optional SHA-256 (lowercase hex) for intake to check.
+            upload_id: An earlier upload of the same file to resume.
+            chunk_bytes: Bytes per request. Keep it at or under the server's
+                EVISEAL_UPLOAD_CHUNK_MAX_BYTES.
+            max_retries: Failed attempts allowed in a row before giving up. A
+                chunk that gets through resets the count.
+            retry_wait_seconds: Pause before the first retry. Each further
+                retry in a row waits twice as long, up to 30 seconds, so a short
+                network drop does not use up every retry at once.
+            on_created: Called with the new upload ID as soon as the backend
+                creates the upload, before any bytes are sent. Not called when
+                ``upload_id`` is given. An exception it raises stops the upload
+                and reaches the caller; the upload then stays open until it
+                expires or is cancelled.
+
+        Raises:
+            BackendUnavailableError: If the backend stayed unreachable.
+            ApiError: If the backend refused the upload.
+            UploadError: If the file changed or does not match ``upload_id``.
+            OSError: If the local file cannot be read.
+        """
+        if chunk_bytes <= 0 or max_retries < 0 or retry_wait_seconds < 0:
+            raise ValueError(
+                "chunk_bytes must be positive; max_retries and retry_wait_seconds not negative."
+            )
+        size = path.stat().st_size
+        if upload_id is None:
+            upload_id = self._create_upload(
+                size,
+                {
+                    "case_id": case_id,
+                    "filename": file_name if file_name is not None else path.name,
+                    **({"sha256": declared_sha256} if declared_sha256 else {}),
+                },
+            )
+            if on_created is not None:
+                on_created(upload_id)
+        elif not UPLOAD_ID_PATTERN.fullmatch(upload_id):
+            raise UploadError("That is not an upload ID this backend issues.")
+
+        failures = 0
+        with path.open("rb") as source:
+            while True:
+                try:
+                    offset = self._upload_offset(upload_id, size)
+                    if offset == size:
+                        return upload_id
+                    source.seek(offset)
+                    chunk = source.read(min(chunk_bytes, size - offset))
+                    if not chunk:
+                        raise UploadError("The file got shorter while it was being uploaded.")
+                    self._send_chunk(upload_id, offset, chunk)
+                    failures = 0
+                except BackendUnavailableError:
+                    failures += 1
+                    if failures > max_retries:
+                        raise
+                    _wait_before_retry(retry_wait_seconds, failures)
+                except ApiError as exc:
+                    # 409: the server holds a different offset, for example after
+                    # an earlier attempt landed but its reply was lost, or it is
+                    # still writing that attempt. Wait, then ask again.
+                    failures += 1
+                    if exc.status_code != 409 or failures > max_retries:
+                        raise
+                    _wait_before_retry(retry_wait_seconds, failures)
+
+    def cancel_upload(self, upload_id: str) -> None:
+        """Cancel an upload and have the server delete its bytes."""
+        self._send("DELETE", self._upload_path(upload_id), headers={"Tus-Resumable": TUS_VERSION})
+
+    def _create_upload(self, size: int, metadata: Mapping[str, str]) -> str:
+        """Open an upload session and return the ID from its Location header."""
+        encoded = ",".join(
+            f"{key} {base64.b64encode(value.encode('utf-8')).decode('ascii')}"
+            for key, value in metadata.items()
+        )
+        response = self._send(
+            "POST",
+            UPLOADS_PATH,
+            headers={
+                "Tus-Resumable": TUS_VERSION,
+                "Upload-Length": str(size),
+                "Upload-Metadata": encoded,
+            },
+        )
+        location = str(response.headers.get("Location", ""))
+        upload_id = location.rstrip("/").rpartition("/")[2]
+        if not UPLOAD_ID_PATTERN.fullmatch(upload_id):
+            raise ApiError(
+                response.status_code,
+                "unexpected_response",
+                "The backend did not return a usable upload address.",
+            )
+        return upload_id
+
+    def _upload_offset(self, upload_id: str, size: int) -> int:
+        """Ask how many bytes of the upload have arrived."""
+        response = self._send(
+            "HEAD", self._upload_path(upload_id), headers={"Tus-Resumable": TUS_VERSION}
+        )
+        offset = _header_int(response, "Upload-Offset")
+        if _header_int(response, "Upload-Length") != size or offset > size:
+            raise UploadError("The upload being resumed is for a file of a different size.")
+        return offset
+
+    def _send_chunk(self, upload_id: str, offset: int, chunk: bytes) -> None:
+        """Send one chunk starting at ``offset``."""
+        self._send(
+            "PATCH",
+            self._upload_path(upload_id),
+            content=chunk,
+            headers={
+                "Tus-Resumable": TUS_VERSION,
+                "Upload-Offset": str(offset),
+                "Content-Type": "application/offset+octet-stream",
+            },
+            timeout=UPLOAD_TIMEOUT_SECONDS,
+        )
+
+    @staticmethod
+    def _upload_path(upload_id: str) -> str:
+        """Return the address of one upload, refusing IDs that could alter the path."""
+        if not UPLOAD_ID_PATTERN.fullmatch(upload_id):
+            raise UploadError("That is not an upload ID this backend issues.")
+        return f"{UPLOADS_PATH}/{upload_id}"
+
     def _request[T: BaseModel](
         self, method: str, path: str, reply_model: type[T], *, json: object | None = None
     ) -> T:
@@ -150,15 +329,33 @@ class EvisealClient:
                 "The backend sent a reply this client does not understand.",
             ) from exc
 
-    def _send(self, method: str, path: str, *, json: object | None = None) -> httpx.Response:
+    def _send(
+        self,
+        method: str,
+        path: str,
+        *,
+        json: object | None = None,
+        content: bytes | None = None,
+        headers: Mapping[str, str] | None = None,
+        timeout: float | None = None,
+    ) -> httpx.Response:
         """Send one request and return the successful response.
+
+        ``timeout`` replaces the client's default for this request only.
 
         Raises:
             BackendUnavailableError: If the request could not be completed.
             ApiError: If the backend replied with an error status.
         """
         try:
-            response = self._http.request(method, path, json=json)
+            response = self._http.request(
+                method,
+                path,
+                json=json,
+                content=content,
+                headers=headers,
+                timeout=timeout if timeout is not None else httpx.USE_CLIENT_DEFAULT,
+            )
         except httpx.TransportError as exc:
             raise BackendUnavailableError(
                 f"Could not reach the eviSeal backend at {self._http.base_url}."
@@ -166,6 +363,23 @@ class EvisealClient:
         if response.is_error:
             raise _api_error_from(response)
         return response
+
+
+def _wait_before_retry(first_wait: float, failures: int) -> None:
+    """Sleep before retry number ``failures``: first_wait, then doubling, capped."""
+    time.sleep(min(first_wait * 2 ** (failures - 1), MAX_RETRY_WAIT_SECONDS))
+
+
+def _header_int(response: httpx.Response, name: str) -> int:
+    """Read a byte-count header from a tus reply."""
+    value = str(response.headers.get(name, ""))
+    if not (value.isascii() and value.isdigit()):
+        raise ApiError(
+            response.status_code,
+            "unexpected_response",
+            f"The backend's reply has no usable {name} header.",
+        )
+    return int(value)
 
 
 def _api_error_from(response: httpx.Response) -> ApiError:
