@@ -9,7 +9,8 @@ A4 judges the pilot on whether every mandatory scenario gives its expected outco
 | `tests/unit/<package>/` | Fast tests of one module or function, mirroring `src/eviseal/` | Yes |
 | `tests/integration/` | Tests that cross layers: API with database, intake with storage, server export read by the CLI | Yes |
 | `tests/scenarios/` | One test per A4 Appendix B scenario, built from fixtures | Yes, except tests marked slow |
-| `tests/test_conventions.py` | Repository rules: file headers, scenario catalogue counts | Yes |
+| `tests/support/` | Helpers several test folders share, imported as `from support.<module> import ...` | Used by the tests above |
+| `tests/test_conventions.py` | Repository rules: file headers, scenario catalogue counts, and that migrations match the models | Yes |
 | `evaluation/` | Paired runs against ProofTrail, repetitions, timings and raw results | No, run by hand (owner: Saeed) |
 
 Run everything with `pytest`. Run one area with `pytest tests/unit/core`. CI runs `pytest -m "not slow"`. The suite uses `--import-mode=importlib`, so test folders need no `__init__.py` and test file names may repeat across folders.

@@ -125,6 +125,34 @@ The receiving team creates its own key with `eviseal keys generate --key-id <rec
 
 Ports bind to 127.0.0.1 only. Data persists in the `db-data` and `evidence-data` volumes; `docker compose down -v` deletes them.
 
+## Creating accounts and a case
+
+Accounts, cases and case roles are set up with admin commands. Run `eviseal-server db upgrade` first. Each `users create` asks for the password twice; `--password-file` reads it from a file instead. Passwords are 12 to 256 characters.
+
+1. Create an administrator account, then the pilot's team.
+
+   ```bash
+   eviseal-server users create --username <admin username> --display-name "<full name>" --admin
+   ```
+
+   ```bash
+   eviseal-server users create --username <username> --display-name "<full name>"
+   ```
+
+2. Create the case.
+
+   ```bash
+   eviseal-server cases create --case-id <case ID> --title "<case title>"
+   ```
+
+3. Give each team member their role on the case: `seizing_officer`, `investigator` or `leader`. A user can hold more than one role.
+
+   ```bash
+   eviseal-server cases assign --case-id <case ID> --username <username> --role investigator
+   ```
+
+`cases unassign` takes the same options and removes a role at once. In Docker, prefix each command with `docker compose exec backend`.
+
 ## Environment variables
 
 The backend reads these settings (`src/eviseal/server/config.py`):
@@ -138,6 +166,9 @@ The backend reads these settings (`src/eviseal/server/config.py`):
 | `EVISEAL_KEY_PASSPHRASE_FILE` | unset | File holding the passphrase for both server keys |
 | `EVISEAL_LOG_LEVEL` | `INFO` | DEBUG, INFO, WARNING or ERROR |
 | `EVISEAL_SESSION_TTL_SECONDS` | 28,800 | Session lifetime |
+| `EVISEAL_PASSWORD_HASH_COST` | 17 | scrypt cost as a power of two (10 to 18) |
+| `EVISEAL_LOGIN_MAX_FAILURES` | 5 | Wrong passwords in a row before an account locks |
+| `EVISEAL_LOGIN_LOCKOUT_SECONDS` | 900 | How long a locked account stays locked |
 | `EVISEAL_UPLOAD_MAX_BYTES` | 64 GiB | Largest single upload |
 | `EVISEAL_UPLOAD_CHUNK_MAX_BYTES` | 64 MiB | Largest upload chunk |
 | `EVISEAL_UPLOAD_SESSION_TTL_SECONDS` | 86,400 | Idle time before an upload session expires |

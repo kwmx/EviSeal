@@ -4,11 +4,15 @@ Commands:
     serve           run the HTTP API with uvicorn
     db upgrade      apply database migrations
     keys generate   create the system or checkpoint signing key
-    users create    add a pilot user account             (task FAI-3)
-    cases create    add a case and assign its team       (task FAI-3)
+    users create    add a user account
+    cases create    add a case
+    cases assign    give a user a role on a case
+    cases unassign  take a role on a case away from a user
 
-Admin commands call the same services as the API, so they cannot skip a
-permission check. Unfinished commands exit with code 1 and name their task.
+Admin commands call the same services as the API, so they follow the same
+rules. They act as "cli-operator", an administrator: anyone who can run
+commands on the server already controls it. Passwords are read from a file or a
+prompt, never from the command line. Run ``eviseal-server db upgrade`` first.
 
 The server binds to 127.0.0.1 by default. Docker passes --host 0.0.0.0 inside
 the container, and Compose publishes the port on 127.0.0.1 only.
@@ -20,12 +24,23 @@ Design: docs/architecture.md (admin commands), docs/setup.md
 import argparse
 import logging
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from pathlib import Path
 
-from eviseal.core.errors import EvisealError, NotBuiltError
+from eviseal.core.errors import EvisealError, InvalidRequestError, NotBuiltError
 from eviseal.core.keys import KeyRole, create_key_files, read_passphrase
+from eviseal.core.records import Role
+from eviseal.core.secret_input import read_secret
 from eviseal.server.config import get_settings
+from eviseal.server.db.session import Database
+from eviseal.server.services import cases as case_service
+from eviseal.server.services import identity
+from eviseal.server.services.cases import ASSIGNABLE_ROLES
+from eviseal.server.services.context import Actor, RequestContext
+
+# The actor recorded for admin commands. See the module docstring.
+OPERATOR = Actor(username="cli-operator", is_admin=True)
 
 Handler = Callable[[argparse.Namespace], int]
 
@@ -86,16 +101,35 @@ def build_parser() -> argparse.ArgumentParser:
     users = commands.add_parser("users", help="User accounts.").add_subparsers(
         required=True, metavar="action"
     )
-    users.add_parser("create", help="Add a pilot user.").set_defaults(
-        handler=_not_built("FAI-3", "eviseal-server users create")
+    create_user = users.add_parser("create", help="Add a user account.")
+    create_user.add_argument("--username", required=True, help="Sign-in name.")
+    create_user.add_argument("--display-name", required=True, help="Name shown in the app.")
+    create_user.add_argument(
+        "--admin", action="store_true", help="Let this account manage users and cases."
     )
+    create_user.add_argument(
+        "--password-file", type=Path, help="Read the password from this file instead of asking."
+    )
+    create_user.set_defaults(handler=_users_create)
 
-    cases = commands.add_parser("cases", help="Cases and teams.").add_subparsers(
+    cases = commands.add_parser("cases", help="Cases and team roles.").add_subparsers(
         required=True, metavar="action"
     )
-    cases.add_parser("create", help="Add a case and assign its team.").set_defaults(
-        handler=_not_built("FAI-3", "eviseal-server cases create")
-    )
+    create_case = cases.add_parser("create", help="Add a case.")
+    create_case.add_argument("--case-id", required=True, help="Case ID.")
+    create_case.add_argument("--title", required=True, help="Case title.")
+    create_case.set_defaults(handler=_cases_create)
+
+    role_choices = sorted(role.value for role in ASSIGNABLE_ROLES)
+    for action, help_text, handler in (
+        ("assign", "Give a user a role on a case.", _cases_assign),
+        ("unassign", "Take a role on a case away from a user.", _cases_unassign),
+    ):
+        command = cases.add_parser(action, help=help_text)
+        command.add_argument("--case-id", required=True, help="Case ID.")
+        command.add_argument("--username", required=True, help="User to change.")
+        command.add_argument("--role", required=True, choices=role_choices, help="Case role.")
+        command.set_defaults(handler=handler)
     return parser
 
 
@@ -137,13 +171,80 @@ def _keys_generate(args: argparse.Namespace) -> int:
     return 0
 
 
-def _not_built(task_id: str, what: str) -> Handler:
-    """Return a handler that reports an unfinished command."""
+def _users_create(args: argparse.Namespace) -> int:
+    """Create a user account, asking for the password unless a file is given."""
+    settings = get_settings()
+    raw = read_secret(args.password_file, confirm=True, label=f"password for {args.username}")
+    try:
+        password = raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise InvalidRequestError("The password is not valid UTF-8 text.") from exc
+    with _database() as database:
+        user = identity.create_user(
+            database,
+            _operator_context(),
+            username=args.username,
+            display_name=args.display_name,
+            password=password,
+            is_admin=args.admin,
+            cost=settings.password_hash_cost,
+        )
+    kind = "administrator" if user.is_admin else "user"
+    print(f"Created {kind} {user.username}.")
+    return 0
 
-    def handler(_args: argparse.Namespace) -> int:
-        raise NotBuiltError(task_id, what)
 
-    return handler
+def _cases_create(args: argparse.Namespace) -> int:
+    """Create a case."""
+    with _database() as database:
+        case_service.create_case(
+            database, _operator_context(), case_id=args.case_id, title=args.title
+        )
+    print(f"Created case {args.case_id}.")
+    return 0
+
+
+def _cases_assign(args: argparse.Namespace) -> int:
+    """Give a user a role on a case."""
+    with _database() as database:
+        case_service.assign_role(
+            database,
+            _operator_context(),
+            case_id=args.case_id,
+            username=args.username,
+            role=Role(args.role),
+        )
+    print(f"{args.username} is now {args.role} on case {args.case_id}.")
+    return 0
+
+
+def _cases_unassign(args: argparse.Namespace) -> int:
+    """Take a role on a case away from a user."""
+    with _database() as database:
+        case_service.remove_role(
+            database,
+            _operator_context(),
+            case_id=args.case_id,
+            username=args.username,
+            role=Role(args.role),
+        )
+    print(f"{args.username} is no longer {args.role} on case {args.case_id}.")
+    return 0
+
+
+@contextmanager
+def _database() -> Iterator[Database]:
+    """Open the configured database for one command and close it afterwards."""
+    database = Database.from_settings(get_settings())
+    try:
+        yield database
+    finally:
+        database.dispose()
+
+
+def _operator_context() -> RequestContext:
+    """Return the context admin commands act under."""
+    return RequestContext(actor=OPERATOR)
 
 
 if __name__ == "__main__":

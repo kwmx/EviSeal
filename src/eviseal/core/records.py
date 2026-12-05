@@ -32,7 +32,7 @@ Design: A4 views 02 and 03, A4 Appendix A, docs/records.md
 """
 
 from enum import StrEnum
-from typing import Annotated, Literal, Self
+from typing import Annotated, Final, Literal, Self
 
 from pydantic import (
     AfterValidator,
@@ -41,6 +41,8 @@ from pydantic import (
     Field,
     Strict,
     StringConstraints,
+    TypeAdapter,
+    ValidationError,
     model_validator,
 )
 
@@ -89,6 +91,27 @@ Identifier = Annotated[
 ]
 """An ID or account name: ASCII letters, digits, '.', '_' and '-', starting and
 ending with a letter or digit. Safe to use as a file name on Windows and Linux."""
+
+_IDENTIFIER_ADAPTER: TypeAdapter[str] = TypeAdapter(Identifier)
+
+# The identifier rule in words, for error messages wherever an ID is refused.
+IDENTIFIER_RULE: Final = (
+    "letters, digits, '.', '_' and '-', starting and ending with a letter or digit"
+)
+
+
+def is_identifier(value: object) -> bool:
+    """Say whether ``value`` is a valid Identifier.
+
+    Code outside the models (key IDs, usernames, case IDs from admin commands)
+    checks IDs with this one function, so every ID follows the same rule.
+    """
+    try:
+        _IDENTIFIER_ADAPTER.validate_python(value)
+    except ValidationError:
+        return False
+    return True
+
 
 UtcTimestamp = Annotated[
     str,

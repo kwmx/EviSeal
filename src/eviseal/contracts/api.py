@@ -10,7 +10,9 @@ Design: docs/architecture.md (HTTP API), docs/uploads.md
 
 from typing import Final, Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field, SecretStr
+
+from eviseal.core.records import Role
 
 API_VERSION: Final = "v1"
 # Every business endpoint lives under this prefix. /health sits outside it so
@@ -41,3 +43,48 @@ class ErrorResponse(ApiModel):
 
     error: str
     message: str
+
+
+class LoginRequest(ApiModel):
+    """Body of POST /api/v1/sessions.
+
+    The password is a SecretStr, so printing or logging the parsed request
+    shows asterisks instead of the password.
+    """
+
+    username: str = Field(min_length=1, max_length=128)
+    password: SecretStr = Field(min_length=1, max_length=256)
+
+
+class UserInfo(ApiModel):
+    """A signed-in user's account details."""
+
+    username: str
+    display_name: str
+    is_admin: bool
+
+
+class SessionResponse(ApiModel):
+    """Reply from POST /api/v1/sessions.
+
+    ``token`` goes in the Authorization header of later requests as
+    "Bearer <token>". ``expires_at`` is a UTC record timestamp.
+    """
+
+    token: str
+    expires_at: str
+    user: UserInfo
+
+
+class CaseSummary(ApiModel):
+    """One case the caller is assigned to, with the caller's roles on it."""
+
+    case_id: str
+    title: str
+    roles: list[Role]
+
+
+class CaseListResponse(ApiModel):
+    """Reply from GET /api/v1/cases."""
+
+    cases: list[CaseSummary]

@@ -1,6 +1,9 @@
 """Database engine and session handling.
 
-Services open one session per unit of work with ``session_scope``: it commits
+A Database holds the engine and its session factory. The API creates one at
+start-up and hands it to the services; the admin commands create their own.
+
+Services open one session per unit of work with ``Database.scope()``: it commits
 when the block finishes and rolls back if anything raises, so a half-finished
 change never reaches the database.
 
@@ -9,14 +12,36 @@ Design: docs/conventions.md (database models)
 """
 
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, Self
 
 from sqlalchemy import Engine, create_engine, event, make_url
 from sqlalchemy.orm import Session, sessionmaker
 
 from eviseal.server.config import Settings
+
+
+class Database:
+    """The case database: one engine and the factory for its sessions."""
+
+    def __init__(self, engine: Engine) -> None:
+        """Wrap an engine that is already configured."""
+        self.engine = engine
+        self._factory = make_session_factory(engine)
+
+    @classmethod
+    def from_settings(cls, settings: Settings) -> Self:
+        """Connect to the database named by EVISEAL_DATABASE_URL."""
+        return cls(create_db_engine(settings))
+
+    def scope(self) -> AbstractContextManager[Session]:
+        """Open one unit of work. See ``session_scope``."""
+        return session_scope(self._factory)
+
+    def dispose(self) -> None:
+        """Close every pooled connection."""
+        self.engine.dispose()
 
 
 def create_db_engine(settings: Settings) -> Engine:

@@ -26,8 +26,13 @@ From A1 section 1.3 and A4 section 7:
 
 ## Authentication and authorization
 
-- Passwords are hashed with scrypt (A4 section 3.3) through Python's `hashlib.scrypt`, with a random salt per password. Only the hash is stored. FAI-3 fixes the cost parameters and records them with each hash so they can be raised later.
-- Session tokens come from `secrets.token_urlsafe`, expire after `EVISEAL_SESSION_TTL_SECONDS` and are stored only as hashes. Tokens travel in the `Authorization: Bearer` header, never in a URL.
+- Passwords are 12 to 256 characters and are hashed with scrypt (A4 section 3.3) through Python's `hashlib.scrypt`: a random 16-byte salt, r = 8, p = 1 and N = 2 to the power `EVISEAL_PASSWORD_HASH_COST` (default 17, OWASP's current minimum). Each stored hash records its own parameters, so the cost can rise later. Only the hash is stored, and it never leaves the identity service.
+- A wrong password, an unknown user, a disabled account and a locked account get the same message, and each costs one scrypt computation, so neither the reply nor its timing reveals which usernames exist.
+- After `EVISEAL_LOGIN_MAX_FAILURES` wrong passwords in a row (default 5), the account is locked for `EVISEAL_LOGIN_LOCKOUT_SECONDS` (default 15 minutes). Anyone who knows a username can trigger this lock on purpose. The team accepts that for the local pilot, where the server is reachable only from the machine running it; an affected user waits out the lockout.
+- At most four password checks run at once, so a burst of sign-in attempts cannot exhaust memory (each check takes about 128 MiB at the default cost). The cost setting is capped at 18.
+- Session tokens are 32 random bytes from `secrets.token_urlsafe`. Only their SHA-256 is stored, so a copy of the database cannot be used to sign in. Sessions expire after `EVISEAL_SESSION_TTL_SECONDS` (default 8 hours) and end at once on sign-out. Tokens travel in the `Authorization: Bearer` header, never in a URL.
+- A missing, unknown, expired or revoked token gets 401 with `WWW-Authenticate: Bearer`. A malformed sign-in request gets 422 naming the bad fields, never echoing the password.
+- Admin rights let an account manage users and cases, nothing more. Access to evidence comes only from case roles and approved grants. The `eviseal-server` admin commands act as an administrator, because anyone who can run them already controls the server.
 - Every permission decision happens in `eviseal.server.services`. Routes and the frontend never decide.
 - Deny by default. Check the actor's current role and case assignment on every request. Seeing an item in a list never grants access to its content.
 - Recheck grants at the moment of release, not only when they were issued.

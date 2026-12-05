@@ -107,6 +107,8 @@ warn_required_dynamic_aliases = true
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra --strict-markers --import-mode=importlib"
+# Lets tests import shared helpers as "from support.<module> import ...".
+pythonpath = ["tests"]
 markers = [
   "scenario(id): test for an A4 Appendix B scenario, for example scenario('T1')",
   "slow: takes more than a few seconds, such as large fixtures",

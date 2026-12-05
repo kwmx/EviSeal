@@ -16,25 +16,50 @@ Owner: Faisal Alhisan (@kwmx)
 Design: docs/architecture.md (HTTP API), docs/security.md (HTTP API)
 """
 
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from eviseal import __version__
 from eviseal.contracts.api import API_PREFIX
+from eviseal.core.clock import Clock, SystemClock
 from eviseal.server.api.errors import register_error_handlers
-from eviseal.server.api.routes import health
+from eviseal.server.api.routes import cases, health, sessions
 from eviseal.server.api.security import BodySizeLimitMiddleware, SecurityHeadersMiddleware
 from eviseal.server.config import Settings, get_settings
+from eviseal.server.db.session import Database
+from eviseal.server.services import identity
 
 # The resumable upload API checks each chunk against its own, larger limit. The
 # trailing slash keeps lookalike paths such as /api/v1/uploads-report under the cap.
 BODY_LIMIT_EXEMPT_PREFIXES = (f"{API_PREFIX}/uploads/",)
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
-    """Build the backend app. Uses the environment's settings when none are given."""
+def create_app(
+    settings: Settings | None = None,
+    *,
+    database: Database | None = None,
+    clock: Clock | None = None,
+) -> FastAPI:
+    """Build the backend app.
+
+    Args:
+        settings: Settings to use; read from the environment when None.
+        database: Database to use; connected from the settings when None.
+        clock: Clock for every request; the system clock when None. Tests pass
+            a FixedClock.
+    """
     settings = settings or get_settings()
+    database = database or Database.from_settings(settings)
     docs_on = settings.api_docs_enabled
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        identity.prepare(settings)
+        yield
+        database.dispose()
 
     app = FastAPI(
         title="eviSeal backend",
@@ -42,8 +67,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         docs_url="/docs" if docs_on else None,
         redoc_url=None,
         openapi_url="/openapi.json" if docs_on else None,
+        lifespan=lifespan,
     )
     app.state.settings = settings
+    app.state.database = database
+    app.state.clock = clock or SystemClock()
 
     # Starlette runs the middleware added last first. The order below means
     # security headers wrap everything, and CORS headers also reach 413 replies.
@@ -56,11 +84,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         CORSMiddleware,
         allow_origins=settings.allowed_origins,
         allow_credentials=False,
-        allow_methods=["GET", "POST"],
+        allow_methods=["GET", "POST", "DELETE"],
         allow_headers=["Authorization", "Content-Type"],
     )
     app.add_middleware(SecurityHeadersMiddleware)
     register_error_handlers(app)
 
     app.include_router(health.router)
+    app.include_router(sessions.router)
+    app.include_router(cases.router)
     return app

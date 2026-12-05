@@ -1,7 +1,8 @@
 """ORM models for the case database, one module per area.
 
 Alembic imports this package to discover every table, so each new model module
-must be imported below once it exists. Planned modules and their owners:
+must be imported below once it exists. Modules and their owners (identity and
+cases exist; the rest are planned):
 
     identity.py   users, password hashes, sessions, roles      Faisal, FAI-3
     cases.py      cases and team assignments                   Faisal, FAI-3
@@ -14,3 +15,7 @@ must be imported below once it exists. Planned modules and their owners:
 Owner: Faisal Alhisan (@kwmx)
 Design: docs/architecture.md (storage)
 """
+
+from eviseal.server.db.models import cases, identity
+
+__all__ = ["cases", "identity"]

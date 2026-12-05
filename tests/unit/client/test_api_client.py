@@ -78,3 +78,52 @@ def test_transport_failure_becomes_backend_unavailable() -> None:
     transport = httpx.MockTransport(handler)
     with client_with(transport) as client, pytest.raises(BackendUnavailableError):
         client.health()
+
+
+def test_login_then_logout_manages_the_token() -> None:
+    seen: list[tuple[str, str, str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((request.method, request.url.path, request.headers.get("Authorization", "")))
+        if request.url.path == "/api/v1/sessions":
+            return httpx.Response(
+                201,
+                json={
+                    "token": "issued-token",
+                    "expires_at": "2026-12-12T10:30:00Z",
+                    "user": {"username": "u1", "display_name": "U One", "is_admin": False},
+                },
+            )
+        if request.url.path == "/api/v1/cases":
+            return httpx.Response(
+                200, json={"cases": [{"case_id": "case-001", "title": "T", "roles": ["leader"]}]}
+            )
+        if request.url.path == "/health":
+            return httpx.Response(200, json={"status": "ok", "version": "0", "api_version": "v1"})
+        return httpx.Response(204)
+
+    with client_with(httpx.MockTransport(handler)) as client:
+        assert client.login("u1", "test password value").user.username == "u1"
+        assert client.cases()[0].case_id == "case-001"
+        client.logout()
+        client.health()
+    assert seen[1] == ("GET", "/api/v1/cases", "Bearer issued-token")
+    assert seen[2] == ("DELETE", "/api/v1/sessions/current", "Bearer issued-token")
+    assert seen[3] == ("GET", "/health", "")  # no token after logout
+
+
+def test_logout_forgets_the_token_even_when_the_call_fails() -> None:
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.headers.get("Authorization", ""))
+        if request.url.path == "/health":
+            return httpx.Response(200, json={"status": "ok", "version": "0", "api_version": "v1"})
+        return httpx.Response(401, json={"error": "unauthenticated", "message": "Sign in again."})
+
+    transport = httpx.MockTransport(handler)
+    with EvisealClient("http://backend.test", token="old-token", transport=transport) as client:
+        with pytest.raises(ApiError):
+            client.logout()
+        client.health()
+    assert seen == ["Bearer old-token", ""]
