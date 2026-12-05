@@ -5,7 +5,7 @@ Design: A4 section 3.2, docs/records.md (custody chain)
 """
 
 import pytest
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
 from eviseal.core import codec, custody
@@ -17,7 +17,7 @@ from eviseal.server.config import Settings
 from eviseal.server.db.models.cases import Case
 from eviseal.server.db.models.custody import CustodyRecord
 from eviseal.server.db.session import Database
-from eviseal.server.services import custody_log
+from eviseal.server.services import cases, custody_log
 from eviseal.server.services.context import Actor, RequestContext
 
 
@@ -171,3 +171,61 @@ def test_lock_is_taken_even_when_the_case_is_already_loaded(
         session.get(Case, case_with_team)  # the caller looked at the case first
         log_request(session, server_settings, ctx, case_with_team)
     assert {"with_for_update": True, "populate_existing": True} in calls
+
+
+# ---------------------------------------------------------------------------
+# Rows changed directly in the database. The case and number columns are not
+# signed, so read-back compares them with the signed entry and checks numbering.
+# ---------------------------------------------------------------------------
+
+
+def write_entries(
+    database: Database, settings: Settings, ctx: RequestContext, case_id: str, count: int
+) -> None:
+    with database.scope() as session:
+        for _ in range(count):
+            log_request(session, settings, ctx, case_id)
+
+
+def test_renumbered_row_stops_reads_and_appends(
+    database: Database, server_settings: Settings, ctx: RequestContext, case_with_team: str
+) -> None:
+    write_entries(database, server_settings, ctx, case_with_team, 2)
+    with database.scope() as session:
+        session.execute(
+            update(CustodyRecord).where(CustodyRecord.entry_number == 1).values(entry_number=3)
+        )
+    with pytest.raises(StorageError, match="holds entry 1"), database.scope() as session:
+        custody_log.log_tip(session, case_with_team)
+    with pytest.raises(StorageError, match="holds entry 1"), database.scope() as session:
+        custody_log.case_log(session, case_with_team)
+    # The append reports the corruption instead of a misleading timing conflict.
+    with pytest.raises(StorageError), database.scope() as session:
+        log_request(session, server_settings, ctx, case_with_team)
+
+
+def test_row_moved_to_another_case_is_caught(
+    database: Database,
+    server_settings: Settings,
+    ctx: RequestContext,
+    case_with_team: str,
+    admin_ctx: RequestContext,
+) -> None:
+    cases.create_case(database, admin_ctx, case_id="case-002", title="Other case")
+    write_entries(database, server_settings, ctx, case_with_team, 1)
+    with database.scope() as session:
+        session.execute(update(CustodyRecord).values(case_id="case-002"))
+    with pytest.raises(StorageError, match="of case case-001"), database.scope() as session:
+        custody_log.case_log(session, "case-002")
+
+
+def test_deleted_row_is_caught(
+    database: Database, server_settings: Settings, ctx: RequestContext, case_with_team: str
+) -> None:
+    write_entries(database, server_settings, ctx, case_with_team, 3)
+    with database.scope() as session:
+        session.execute(delete(CustodyRecord).where(CustodyRecord.entry_number == 2))
+    with pytest.raises(StorageError, match="jumps from entry 1 to entry 3"), database.scope() as s:
+        custody_log.case_log(s, case_with_team)
+    with pytest.raises(StorageError, match="entries are missing"), database.scope() as session:
+        custody_log.log_tip(session, case_with_team)

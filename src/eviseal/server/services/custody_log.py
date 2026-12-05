@@ -14,8 +14,14 @@ How an append stays in order:
     allows one writer at a time, which serializes appends in tests and local
     runs.
 
-Reading the log back checks each stored entry against its recorded hash, so a
-row edited directly in the database is caught before it is exported.
+Reading the log back checks each stored row three ways before it is used: its
+signed bytes match its recorded hash, its case and entry number columns match
+the case and number inside the signed entry, and the log's numbers run 1, 2, 3
+with no gaps. A row edited, renumbered, moved or deleted directly in the
+database therefore stops appends and exports with StorageError. Removing the
+newest rows cannot be seen this way; the separately published checkpoints are
+what catch that (A4 view 06). Checking every link and signature is
+custody.check_chain's job (task SAE-3).
 
 Owner: Faisal Alhisan (@kwmx), task FAI-2
 Design: A4 section 3.2, views 07 and 08, docs/records.md (custody chain)
@@ -23,7 +29,7 @@ Design: A4 section 3.2, views 07 and 08, docs/records.md (custody chain)
 
 from collections.abc import Mapping
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -112,7 +118,8 @@ def log_tip(session: Session, case_id: str) -> CustodyEntry | None:
     """Return the last entry of a case's log, or None if the log is empty.
 
     Raises:
-        StorageError: If the stored entry does not match its recorded hash.
+        StorageError: If the stored tip fails a check (see the module docstring),
+            or rows below it are missing.
     """
     row = session.scalars(
         select(CustodyRecord)
@@ -120,21 +127,40 @@ def log_tip(session: Session, case_id: str) -> CustodyEntry | None:
         .order_by(CustodyRecord.entry_number.desc())
         .limit(1)
     ).first()
-    return None if row is None else _from_row(row)
+    if row is None:
+        return None
+    tip = _from_row(row)
+    # With entries numbered from 1 and no gaps, the count equals the tip's number.
+    count = session.scalar(
+        select(func.count()).select_from(CustodyRecord).where(CustodyRecord.case_id == case_id)
+    )
+    if count != tip.entry_number:
+        raise StorageError(
+            f"The custody log of case {case_id} has {count} rows but its tip is entry "
+            f"{tip.entry_number}; entries are missing."
+        )
+    return tip
 
 
 def case_log(session: Session, case_id: str) -> list[CustodyEntry]:
     """Return a case's full log from entry 1, in order.
 
     Raises:
-        StorageError: If any stored entry does not match its recorded hash.
+        StorageError: If any stored row fails a check (see the module docstring).
     """
     rows = session.scalars(
         select(CustodyRecord)
         .where(CustodyRecord.case_id == case_id)
         .order_by(CustodyRecord.entry_number)
     )
-    return [_from_row(row) for row in rows]
+    entries = [_from_row(row) for row in rows]
+    for expected, entry in enumerate(entries, start=1):
+        if entry.entry_number != expected:
+            raise StorageError(
+                f"The custody log of case {case_id} jumps from entry {expected - 1} to entry "
+                f"{entry.entry_number}; entries are missing."
+            )
+    return entries
 
 
 def _to_row(entry: CustodyEntry) -> CustodyRecord:
@@ -155,10 +181,19 @@ def _to_row(entry: CustodyEntry) -> CustodyRecord:
 
 
 def _from_row(row: CustodyRecord) -> CustodyEntry:
-    """Parse a stored entry and confirm it still matches its recorded hash."""
+    """Parse a stored entry and confirm the row still agrees with it.
+
+    The case and number columns decide which log a row belongs to and where it
+    sits, but they are not signed. They must match the signed entry.
+    """
     entry = codec.parse_record(row.record_json.encode("utf-8"), CustodyEntry)
     if custody.entry_hash(entry) != row.entry_hash:
         raise StorageError(
             f"Custody entry {row.entry_number} of case {row.case_id} does not match its hash."
+        )
+    if (entry.case_id, entry.entry_number) != (row.case_id, row.entry_number):
+        raise StorageError(
+            f"The custody row stored as entry {row.entry_number} of case {row.case_id} holds "
+            f"entry {entry.entry_number} of case {entry.case_id}."
         )
     return entry
