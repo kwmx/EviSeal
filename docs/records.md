@@ -115,7 +115,13 @@ records/approvals/<approval_id>.json            Approval
 records/custody.jsonl                           full case log, one signed entry per line
 ```
 
-The ZIP has no directory entries, links or encrypted members. After the ZIP is finalized, the server hashes the whole file. That hash appears in the receipt, never inside the ZIP.
+Build member paths with `package.exhibit_path`, `certificate_path`, `inventory_path` and `approval_path`, never by hand.
+
+- Record members hold the record's canonical bytes. `records/custody.jsonl` holds one canonical signed entry per line, each followed by a newline, in log order; JCS escapes newlines inside strings, so a line is always one entry. Write and read it only with `package.encode_custody_log` and `package.parse_custody_log`.
+- An exhibit row takes `request_id` and `approval_id` from its export grant, and `approved_investigator` is that grant's requester. Rows for record members leave the item, request and grant fields `null`.
+- Members are written in package tree order with `manifest.json` last. Every member is stored without compression, with the timestamp 1980-01-01 00:00:00, Unix file mode 0644 and Unix as the creating system, so the same inputs give the same ZIP bytes on Linux and Windows.
+
+The ZIP has no directory entries, links or encrypted members. The builder copies each exhibit from the store and checks it against its intake certificate as it goes; a mismatch deletes the half-written ZIP. After the ZIP is finalized, the server hashes the whole file. That hash appears in the receipt, never inside the ZIP.
 
 ## Receiver records
 
@@ -162,7 +168,8 @@ Settled in FAI-1:
 | --- | --- |
 | Custody action list | intake, index, request, approve, refuse, release_copy, export. A denied attempt uses the action it tried, with result `denied`. |
 | Manifest signature | Embedded in `manifest.json`, so the manifest is the only member left out of the package tree. |
-| ZIP layout | As shown above. FAI-7 measures stored against deflate for the 64 KiB overhead budget and records the choice here; the compression method does not change any record. |
+| ZIP layout | As shown above. |
+| ZIP compression | Stored, decided in FAI-7. On N1 (one 1 KiB exhibit, four log entries) the overhead is 5,445 bytes stored and 2,058 with deflate level 6 (which also shrinks the patterned test exhibit), both far inside the 64 KiB budget. Each extra custody entry adds about 540 bytes. Stored wins because exhibits rarely compress, deflate slows export and verification, and a stored member gives the verifier no expansion ratio to police (S3). The method changes no record. |
 | Checkpoint key | A separate key with the checkpoint role. The receiver policy lists the checkpoint key IDs it trusts. |
 | Signature encoding | Lowercase hex. |
 | Key file format | As described under "Key files". |
