@@ -14,8 +14,42 @@ from eviseal.server.cli import main
 
 
 def test_unbuilt_command_names_its_task(capsys: pytest.CaptureFixture[str]) -> None:
-    assert main(["keys", "generate"]) == 1
-    assert "FAI-1" in capsys.readouterr().err
+    assert main(["users", "create"]) == 1
+    assert "FAI-3" in capsys.readouterr().err
+
+
+def test_keys_generate_creates_server_key_pair(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    passphrase = tmp_path / "passphrase"
+    passphrase.write_text("server cli test passphrase\n")
+    args = ["keys", "generate", "--role", "checkpoint", "--key-id", "checkpoint-2026"]
+    args += ["--out", str(tmp_path / "cp.key"), "--public-out", str(tmp_path / "cp.pub.json")]
+    args += ["--passphrase-file", str(passphrase)]
+    assert main(args) == 0
+    assert "checkpoint key checkpoint-2026" in capsys.readouterr().out
+
+    # Running it again must not replace the existing key.
+    assert main(args) == 1
+    assert "never overwritten" in capsys.readouterr().err
+
+
+def test_keys_generate_refuses_receiver_role(tmp_path: Path) -> None:
+    with pytest.raises(SystemExit):
+        main(
+            [
+                "keys",
+                "generate",
+                "--role",
+                "receiver",
+                "--key-id",
+                "r",
+                "--out",
+                "a",
+                "--public-out",
+                "b",
+            ]
+        )
 
 
 def test_db_upgrade_needs_alembic_ini(

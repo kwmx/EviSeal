@@ -1,0 +1,38 @@
+{
+  "$id": "urn:eviseal:eviseal-0.1:public-key-file",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "JSON layout of a public key file.",
+  "properties": {
+    "algorithm": {
+      "const": "Ed25519",
+      "title": "Algorithm",
+      "type": "string"
+    },
+    "format": {
+      "const": "eviseal-public-key-1",
+      "title": "Format",
+      "type": "string"
+    },
+    "key_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$",
+      "title": "Key Id",
+      "type": "string"
+    },
+    "public_key": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Public Key",
+      "type": "string"
+    }
+  },
+  "required": [
+    "format",
+    "key_id",
+    "algorithm",
+    "public_key"
+  ],
+  "title": "PublicKeyFile",
+  "type": "object"
+}

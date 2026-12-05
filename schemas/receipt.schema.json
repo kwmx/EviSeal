@@ -1,0 +1,149 @@
+{
+  "$defs": {
+    "Decision": {
+      "description": "The receiver's decision on an exported ZIP. Working copies get none.",
+      "enum": [
+        "Accept",
+        "Hold",
+        "Reject"
+      ],
+      "title": "Decision",
+      "type": "string"
+    }
+  },
+  "$id": "urn:eviseal:eviseal-0.1:receipt",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Detached receipt signed with the receiving team's key (A4 section 3.5).\n\ncase_id and transfer_id hold only authenticated values, or null when the\nreceiver could not authenticate them.",
+  "properties": {
+    "archive_length": {
+      "maximum": 9007199254740991,
+      "minimum": 0,
+      "title": "Archive Length",
+      "type": "integer"
+    },
+    "archive_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Archive Sha256",
+      "type": "string"
+    },
+    "case_id": {
+      "anyOf": [
+        {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Case Id"
+    },
+    "decision": {
+      "$ref": "#/$defs/Decision"
+    },
+    "policy_version": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$",
+      "title": "Policy Version",
+      "type": "string"
+    },
+    "reasons": {
+      "items": {
+        "maxLength": 1024,
+        "type": "string"
+      },
+      "title": "Reasons",
+      "type": "array"
+    },
+    "receipt_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$",
+      "title": "Receipt Id",
+      "type": "string"
+    },
+    "receiver_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$",
+      "title": "Receiver Id",
+      "type": "string"
+    },
+    "report_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Report Sha256",
+      "type": "string"
+    },
+    "schema": {
+      "const": "eviseal-0.1",
+      "default": "eviseal-0.1",
+      "title": "Schema",
+      "type": "string"
+    },
+    "signature": {
+      "anyOf": [
+        {
+          "pattern": "^[0-9a-f]{128}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Signature"
+    },
+    "signer_key_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$",
+      "title": "Signer Key Id",
+      "type": "string"
+    },
+    "time": {
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+      "title": "Time",
+      "type": "string"
+    },
+    "transfer_id": {
+      "anyOf": [
+        {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Transfer Id"
+    },
+    "type": {
+      "const": "eviseal.receipt",
+      "default": "eviseal.receipt",
+      "title": "Type",
+      "type": "string"
+    }
+  },
+  "required": [
+    "signer_key_id",
+    "receipt_id",
+    "receiver_id",
+    "time",
+    "case_id",
+    "transfer_id",
+    "archive_sha256",
+    "archive_length",
+    "report_sha256",
+    "policy_version",
+    "decision",
+    "reasons"
+  ],
+  "title": "Receipt",
+  "type": "object"
+}

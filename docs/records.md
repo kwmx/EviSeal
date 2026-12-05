@@ -4,13 +4,13 @@ This page describes schema `eviseal-0.1`: how records are encoded, signed, linke
 
 The models in `src/eviseal/core/records.py` are the authoritative field definitions. This page explains them and records the choices behind them.
 
-Status: draft. The team freezes the schema on 6 December 2026 (A1 objective O3, task FAI-1), together with the trust and receipt policies, the ZIP limits and the ext4 profile. The open items at the end of this page must be settled before then. After the freeze, any change needs a new schema version and Faisal's approval in the pull request.
+Status: proposed for the 6 December 2026 freeze (A1 objective O3). Task FAI-1 settled Faisal's open items and built the codec, the Merkle functions and the key files described here. The freeze is complete once Adel and Saeed send Faisal their decisions on the four items still marked open at the end of this page. After the freeze, any change needs a new schema version and Faisal's approval in the pull request.
 
 ## Encoding
 
 | Rule | Detail |
 | --- | --- |
-| Canonical form | RFC 8785 (JCS), produced with `rfc8785` 0.1.4. The library is checked against the RFC examples in FAI-1. |
+| Canonical form | RFC 8785 (JCS), produced with `rfc8785` 0.1.4 through `codec.canonicalize`. Tests check the library against the RFC 8785 examples. |
 | Numbers | Integers only, within ±(2⁵³ − 1). Floats are never allowed. |
 | Text | UTF-8. JCS does not normalize Unicode, so strings are compared exactly as stored. |
 | Digests | SHA-256 as 64 lowercase hex characters. |
@@ -19,7 +19,7 @@ Status: draft. The team freezes the schema on 6 December 2026 (A1 objective O3, 
 | IDs and account names | 1 to 128 characters: ASCII letters, digits, `.`, `_` and `-`, starting and ending with a letter or digit. Windows device names such as `CON` or `NUL` are refused, because IDs become file names. |
 | Optional fields | Always present, as `null` when empty, so every record of one type has the same keys. |
 | JSON names | Taken from the model aliases, for example `type` and `schema`. Input is accepted under these names only. |
-| Parsing | JSON from outside the process (ZIP members, checkpoint files) is read only with `codec.parse_record`, which rejects duplicate keys before validating. |
+| Parsing | JSON from outside the process (ZIP members, checkpoint files) is read only with `codec.parse_record`. It refuses duplicate keys, floats, NaN, Infinity, integers too long for the safe range and invalid UTF-8 before validating, and its error messages name fields but never repeat values. |
 
 Only JSON records are canonicalized. Evidence bytes are hashed exactly as received, with no change to encoding or line endings (A1 Appendix B).
 
@@ -27,15 +27,16 @@ Only JSON records are canonicalized. Evidence bytes are hashed exactly as receiv
 
 Every signed record carries `type`, `schema`, `signer_key_id` and `signature`. The signature covers the canonical bytes of every other field, including `type`, `schema` and `signer_key_id` (A4 view 07). Build the signing input with `codec.canonicalize(record, exclude={"signature"})`; never assemble it by hand.
 
-The verifier looks up `signer_key_id` in the key ring built from its own policy and checks that the key holds the right role for the record type.
+Each record type may be signed only by a key with the matching role, listed in the catalogue below and in `codec.SIGNER_ROLE`. `codec.sign` refuses a key with another role. The verifier calls `codec.verify_with_ring`, which looks up `signer_key_id` in the key ring built from its own policy and checks the role from the same table.
 
-| Situation | Result | Scenario |
-| --- | --- | --- |
-| Signature verifies with an authorized key | Verified | N1 |
-| No trusted key for this signer | Inconclusive | T4 |
-| Signature fails with the configured key | Failed | T3 |
-| Signer is known and explicitly not authorized for this record | Failed | T5 |
-| Key supplied inside the ZIP | Ignored | A4 section A.4 |
+| Situation | Result | Reason code | Scenario |
+| --- | --- | --- | --- |
+| Signature verifies with an authorized key | Verified | `ok` | N1 |
+| No trusted key for this signer | Inconclusive | `T4` | T4 |
+| Signature fails with the configured key | Failed | `T3` | T3 |
+| Signer is trusted, but not for this record type | Failed | `T5` | T5 |
+| Record carries no signature | Failed | `unsigned` | P5 |
+| Key supplied inside the ZIP | Ignored | | A4 section A.4 |
 
 ## Record catalogue
 
@@ -46,7 +47,7 @@ Signed records are signed by the key role shown. Field types and limits are in `
 | `IntakeCertificate` | system | case_id, item_id, version, file_name, size, sha256, intake_time, officer, coverage, profile, leaf_count, merkle_root |
 | `Inventory` | system | case_id, item_id, version, image_sha256, profile, leaf_count, merkle_root, files |
 | `CustodyEntry` | system | case_id, entry_number, previous_entry_hash, time, actor, action, result, item_id, version, request_id, details |
-| `Checkpoint` | checkpoint | case_id, issuer, issue_time, entry_number, entry_hash |
+| `Checkpoint` | checkpoint (a separate key from the system key) | case_id, issuer, issue_time, entry_number, entry_hash |
 | `Approval` | system | approval_id, request_id, case_id, item_id, version, requester, approver, approver_role, permitted_action, time |
 | `Manifest` | system | sender, recipient, export_actor, case_id, transfer_id, policy_version, members, member_count, package_root, log_excerpt |
 | `VerificationReport` | not signed, hashed | archive_sha256, archive_length, policy_version, roster_version, checkpoint_sha256, checks, inapplicable_checks, decision, reasons, report_sha256 |
@@ -102,7 +103,7 @@ The verifier recomputes the root from the rows it received and compares both the
 
 ## ZIP layout
 
-Draft for task FAI-7. Member names are built from validated IDs only, so a user-supplied file name never becomes a path. The original file name stays in the intake certificate.
+Frozen in FAI-1 and built in FAI-7. Member names are built from validated IDs only, so a user-supplied file name never becomes a path. The original file name stays in the intake certificate.
 
 ```text
 manifest.json                                   signed Manifest, left out of the package tree
@@ -121,19 +122,42 @@ The ZIP has no directory entries, links or encrypted members. After the ZIP is f
 
 The receipt binds the archive's SHA-256 and length, the report digest, the decision, the reasons and the policy version the receiver applied. `case_id` and `transfer_id` hold authenticated values only, or `null` when the receiver could not authenticate them. A failed receipt check never changes the earlier transfer decision (A4 Appendix B.5).
 
-## Open items before the 6 December freeze
+## Key files
 
-| Item | Draft choice | Decides |
+`eviseal-server keys generate` and `eviseal keys generate` write two JSON files per key with `core.keys.create_key_files`. Neither command overwrites an existing file.
+
+| File | Fields | Handling |
 | --- | --- | --- |
-| Custody action list | intake, index, request, approve, refuse, release_copy, export | Faisal |
-| Coverage values | opaque, complete, incomplete | Adel and Faisal |
+| Private key | `format` (`eviseal-signing-key-1`), `key_id`, `role`, `private_key_pem` | The Ed25519 key as PKCS#8 PEM, encrypted with a passphrase of at least 12 characters. Created with owner-only permissions. Never shared. |
+| Public key | `format` (`eviseal-public-key-1`), `key_id`, `algorithm` (`Ed25519`), `public_key` (32 bytes as hex) | Shared with whoever must verify. Carries no roles. |
+
+A public key file names no roles on purpose. The verifier's own policy says which roles each trusted key holds and passes them to `keys.load_verification_key`, so a key file cannot grant itself authority. The central server holds a system key and a separate checkpoint key; the receiving team holds a receiver key.
+
+## JSON Schemas
+
+`schemas/` holds a JSON Schema (draft 2020-12) for each record type, the tree leaf and the public key file, generated from the models with `python -m eviseal.core.schema_export schemas`. A test fails when the committed files no longer match the models.
+
+## Freeze decisions
+
+Settled in FAI-1:
+
+| Item | Decision |
+| --- | --- |
+| Custody action list | intake, index, request, approve, refuse, release_copy, export. A denied attempt uses the action it tried, with result `denied`. |
+| Manifest signature | Embedded in `manifest.json`, so the manifest is the only member left out of the package tree. |
+| ZIP layout | As shown above. FAI-7 measures stored against deflate for the 64 KiB overhead budget and records the choice here; the compression method does not change any record. |
+| Checkpoint key | A separate key with the checkpoint role. The receiver policy lists the checkpoint key IDs it trusts. |
+| Signature encoding | Lowercase hex. |
+| Key file format | As described under "Key files". |
+
+Still open. Adel and Saeed send their decisions to Faisal before the 6 December freeze:
+
+| Item | Proposal | Decides |
+| --- | --- | --- |
+| Coverage values | opaque, complete, incomplete | Adel |
 | ext4 profile name, and how a path that is not valid UTF-8 is written | `raw-ext4-1`; encoding to be chosen | Adel |
-| Manifest signature | Embedded in `manifest.json`, so only one member is excluded from the tree | Faisal |
-| ZIP layout and compression method | Layout above; compression to be measured against the 64 KiB overhead budget | Faisal |
-| Checkpoint key | Separate role; the pilot may give the system key both roles | Faisal and Saeed |
 | Report field for inapplicable checks | `inapplicable_checks`, a list of check names | Saeed |
 | CLI exit codes for runs with no decision | 1 for signing or storage failure, 2 for input error | Saeed |
-| Signature encoding | Lowercase hex | Faisal |
 
 ## Changing the format
 

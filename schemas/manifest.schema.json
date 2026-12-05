@@ -1,0 +1,311 @@
+{
+  "$defs": {
+    "ExtractionClaim": {
+      "additionalProperties": false,
+      "description": "Claim that a ZIP member was extracted from a path inside a source image.",
+      "properties": {
+        "path": {
+          "maxLength": 4096,
+          "minLength": 1,
+          "title": "Path",
+          "type": "string"
+        },
+        "sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Sha256",
+          "type": "string"
+        },
+        "size": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "title": "Size",
+          "type": "integer"
+        },
+        "source_item_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$",
+          "title": "Source Item Id",
+          "type": "string"
+        },
+        "source_version": {
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "title": "Source Version",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "source_item_id",
+        "source_version",
+        "path",
+        "size",
+        "sha256"
+      ],
+      "title": "ExtractionClaim",
+      "type": "object"
+    },
+    "LogExcerpt": {
+      "additionalProperties": false,
+      "description": "The part of the case log a ZIP carries. It always starts at entry 1.",
+      "properties": {
+        "first_entry": {
+          "default": 1,
+          "maximum": 1,
+          "minimum": 1,
+          "title": "First Entry",
+          "type": "integer"
+        },
+        "last_entry": {
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "title": "Last Entry",
+          "type": "integer"
+        },
+        "last_entry_hash": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Last Entry Hash",
+          "type": "string"
+        }
+      },
+      "required": [
+        "last_entry",
+        "last_entry_hash"
+      ],
+      "title": "LogExcerpt",
+      "type": "object"
+    },
+    "PackageMember": {
+      "additionalProperties": false,
+      "description": "One row of the package tree: one listed ZIP path.\n\nEvery ZIP member except the manifest gets a row. Exhibit rows also name the\nitem, version, request, approval and approved investigator.",
+      "properties": {
+        "approval_id": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Approval Id"
+        },
+        "approved_investigator": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Approved Investigator"
+        },
+        "claim": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ExtractionClaim"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "item_id": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Item Id"
+        },
+        "path": {
+          "maxLength": 4096,
+          "minLength": 1,
+          "title": "Path",
+          "type": "string"
+        },
+        "request_id": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Request Id"
+        },
+        "sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Sha256",
+          "type": "string"
+        },
+        "size": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "title": "Size",
+          "type": "integer"
+        },
+        "version": {
+          "anyOf": [
+            {
+              "maximum": 9007199254740991,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Version"
+        }
+      },
+      "required": [
+        "path",
+        "size",
+        "sha256",
+        "item_id",
+        "version",
+        "request_id",
+        "approval_id",
+        "approved_investigator",
+        "claim"
+      ],
+      "title": "PackageMember",
+      "type": "object"
+    }
+  },
+  "$id": "urn:eviseal:eviseal-0.1:manifest",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "System-signed description of one formal export ZIP.\n\nThe manifest and its signature are the only ZIP content left out of the\npackage tree, so the record never hashes into its own root.",
+  "properties": {
+    "case_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$",
+      "title": "Case Id",
+      "type": "string"
+    },
+    "export_actor": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$",
+      "title": "Export Actor",
+      "type": "string"
+    },
+    "log_excerpt": {
+      "$ref": "#/$defs/LogExcerpt"
+    },
+    "member_count": {
+      "maximum": 9007199254740991,
+      "minimum": 0,
+      "title": "Member Count",
+      "type": "integer"
+    },
+    "members": {
+      "items": {
+        "$ref": "#/$defs/PackageMember"
+      },
+      "minItems": 1,
+      "title": "Members",
+      "type": "array"
+    },
+    "package_root": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Package Root",
+      "type": "string"
+    },
+    "policy_version": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$",
+      "title": "Policy Version",
+      "type": "string"
+    },
+    "recipient": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$",
+      "title": "Recipient",
+      "type": "string"
+    },
+    "schema": {
+      "const": "eviseal-0.1",
+      "default": "eviseal-0.1",
+      "title": "Schema",
+      "type": "string"
+    },
+    "sender": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$",
+      "title": "Sender",
+      "type": "string"
+    },
+    "signature": {
+      "anyOf": [
+        {
+          "pattern": "^[0-9a-f]{128}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Signature"
+    },
+    "signer_key_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$",
+      "title": "Signer Key Id",
+      "type": "string"
+    },
+    "transfer_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$",
+      "title": "Transfer Id",
+      "type": "string"
+    },
+    "type": {
+      "const": "eviseal.manifest",
+      "default": "eviseal.manifest",
+      "title": "Type",
+      "type": "string"
+    }
+  },
+  "required": [
+    "signer_key_id",
+    "sender",
+    "recipient",
+    "export_actor",
+    "case_id",
+    "transfer_id",
+    "policy_version",
+    "members",
+    "member_count",
+    "package_root",
+    "log_excerpt"
+  ],
+  "title": "Manifest",
+  "type": "object"
+}

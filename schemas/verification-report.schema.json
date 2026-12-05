@@ -1,0 +1,167 @@
+{
+  "$defs": {
+    "CheckResult": {
+      "additionalProperties": false,
+      "description": "Result of one named check, as stored in a VerificationReport.\n\nAttributes:\n    check: Stable check name, such as \"package_root\" or \"custody_chain\".\n    status: Verified, Failed or Inconclusive.\n    reason: Short machine-readable code. Use the A4 scenario or rule ID where\n        one applies (for example \"T3\" or \"F4\"), otherwise a snake_case code.\n    message: One plain sentence a receiving analyst can act on.",
+      "properties": {
+        "check": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Check",
+          "type": "string"
+        },
+        "message": {
+          "maxLength": 500,
+          "title": "Message",
+          "type": "string"
+        },
+        "reason": {
+          "maxLength": 64,
+          "title": "Reason",
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/CheckStatus"
+        }
+      },
+      "required": [
+        "check",
+        "status",
+        "reason",
+        "message"
+      ],
+      "title": "CheckResult",
+      "type": "object"
+    },
+    "CheckStatus": {
+      "description": "Outcome of one check.",
+      "enum": [
+        "Verified",
+        "Failed",
+        "Inconclusive"
+      ],
+      "title": "CheckStatus",
+      "type": "string"
+    },
+    "Decision": {
+      "description": "The receiver's decision on an exported ZIP. Working copies get none.",
+      "enum": [
+        "Accept",
+        "Hold",
+        "Reject"
+      ],
+      "title": "Decision",
+      "type": "string"
+    }
+  },
+  "$id": "urn:eviseal:eviseal-0.1:verification-report",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "The receiver's full account of one verification run.\n\nreport_sha256 is the digest of the canonical report without that field. It\nis None while the report is being built.",
+  "properties": {
+    "archive_length": {
+      "maximum": 9007199254740991,
+      "minimum": 0,
+      "title": "Archive Length",
+      "type": "integer"
+    },
+    "archive_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Archive Sha256",
+      "type": "string"
+    },
+    "checkpoint_sha256": {
+      "anyOf": [
+        {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Checkpoint Sha256"
+    },
+    "checks": {
+      "items": {
+        "$ref": "#/$defs/CheckResult"
+      },
+      "minItems": 1,
+      "title": "Checks",
+      "type": "array"
+    },
+    "decision": {
+      "$ref": "#/$defs/Decision"
+    },
+    "inapplicable_checks": {
+      "items": {
+        "maxLength": 128,
+        "minLength": 1,
+        "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$",
+        "type": "string"
+      },
+      "title": "Inapplicable Checks",
+      "type": "array"
+    },
+    "policy_version": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$",
+      "title": "Policy Version",
+      "type": "string"
+    },
+    "reasons": {
+      "items": {
+        "maxLength": 1024,
+        "type": "string"
+      },
+      "title": "Reasons",
+      "type": "array"
+    },
+    "report_sha256": {
+      "anyOf": [
+        {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Report Sha256"
+    },
+    "roster_version": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$",
+      "title": "Roster Version",
+      "type": "string"
+    },
+    "schema": {
+      "const": "eviseal-0.1",
+      "default": "eviseal-0.1",
+      "title": "Schema",
+      "type": "string"
+    },
+    "type": {
+      "const": "eviseal.verification-report",
+      "default": "eviseal.verification-report",
+      "title": "Type",
+      "type": "string"
+    }
+  },
+  "required": [
+    "archive_sha256",
+    "archive_length",
+    "policy_version",
+    "roster_version",
+    "checkpoint_sha256",
+    "checks",
+    "inapplicable_checks",
+    "decision",
+    "reasons"
+  ],
+  "title": "VerificationReport",
+  "type": "object"
+}

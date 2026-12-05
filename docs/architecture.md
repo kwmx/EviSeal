@@ -120,7 +120,7 @@ The pilot assumes that the endpoints, the private keys and the local trust setti
 | Key | Held by | Signs |
 | --- | --- | --- |
 | System signing key | Central server | Intake certificates, inventories, approvals, custody entries, manifests |
-| Checkpoint key | Central server | Case checkpoints. The pilot may use the system key for this role |
+| Checkpoint key | Central server | Case checkpoints. A separate key, so a receiver can trust it for checkpoints only |
 | Receiver signing key | Receiving team | Receipts |
 
 Public keys are shared with whoever must verify. Private keys stay outside the repository. docs/security.md has the handling rules.

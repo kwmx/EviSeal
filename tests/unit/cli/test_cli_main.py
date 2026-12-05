@@ -60,3 +60,38 @@ def test_storage_failure_is_a_clean_service_error(
     error_output = capsys.readouterr().err
     assert "could not save" in error_output
     assert "Traceback" not in error_output
+
+
+def test_keys_generate_creates_receiver_key_pair(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    passphrase = tmp_path / "passphrase"
+    passphrase.write_text("receiver cli test passphrase\n")
+    code = main(
+        [
+            "keys",
+            "generate",
+            "--key-id",
+            "receiver-2026",
+            "--out",
+            str(tmp_path / "receiver.key"),
+            "--public-out",
+            str(tmp_path / "receiver.pub.json"),
+            "--passphrase-file",
+            str(passphrase),
+        ]
+    )
+    assert code == 0
+    assert "receiver key receiver-2026" in capsys.readouterr().out
+    assert (tmp_path / "receiver.pub.json").is_file()
+
+
+def test_ctrl_c_stops_cleanly(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def interrupt(*_args: object, **_kwargs: object) -> ExitCode:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(verifier, "run_verify", interrupt)
+    assert main(verify_args(tmp_path)) == 130
+    assert "Traceback" not in capsys.readouterr().err

@@ -1,0 +1,137 @@
+{
+  "$defs": {
+    "GrantAction": {
+      "description": "What an approval allows. Each action needs its own approval (A4 section 3.3).",
+      "enum": [
+        "access",
+        "download",
+        "export"
+      ],
+      "title": "GrantAction",
+      "type": "string"
+    },
+    "Role": {
+      "description": "Roles a user can hold on a case (A1 section 1.1, A4 view 13).",
+      "enum": [
+        "seizing_officer",
+        "investigator",
+        "leader",
+        "admin"
+      ],
+      "title": "Role",
+      "type": "string"
+    }
+  },
+  "$id": "urn:eviseal:eviseal-0.1:approval",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "System-signed grant from the assigned leader for one request.\n\nThe grant is for one requester, item, version and action. The server refuses\nself-approval, and the receiver checks the same rule again (scenario A4).",
+  "properties": {
+    "approval_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$",
+      "title": "Approval Id",
+      "type": "string"
+    },
+    "approver": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$",
+      "title": "Approver",
+      "type": "string"
+    },
+    "approver_role": {
+      "$ref": "#/$defs/Role"
+    },
+    "case_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$",
+      "title": "Case Id",
+      "type": "string"
+    },
+    "item_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$",
+      "title": "Item Id",
+      "type": "string"
+    },
+    "permitted_action": {
+      "$ref": "#/$defs/GrantAction"
+    },
+    "request_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$",
+      "title": "Request Id",
+      "type": "string"
+    },
+    "requester": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$",
+      "title": "Requester",
+      "type": "string"
+    },
+    "schema": {
+      "const": "eviseal-0.1",
+      "default": "eviseal-0.1",
+      "title": "Schema",
+      "type": "string"
+    },
+    "signature": {
+      "anyOf": [
+        {
+          "pattern": "^[0-9a-f]{128}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Signature"
+    },
+    "signer_key_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$",
+      "title": "Signer Key Id",
+      "type": "string"
+    },
+    "time": {
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+      "title": "Time",
+      "type": "string"
+    },
+    "type": {
+      "const": "eviseal.approval",
+      "default": "eviseal.approval",
+      "title": "Type",
+      "type": "string"
+    },
+    "version": {
+      "maximum": 9007199254740991,
+      "minimum": 1,
+      "title": "Version",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "signer_key_id",
+    "approval_id",
+    "request_id",
+    "case_id",
+    "item_id",
+    "version",
+    "requester",
+    "approver",
+    "approver_role",
+    "permitted_action",
+    "time"
+  ],
+  "title": "Approval",
+  "type": "object"
+}

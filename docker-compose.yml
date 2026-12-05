@@ -3,6 +3,9 @@
 # Start it from the repository root after creating .env from .env.example:
 #   docker compose up --build
 #
+# Generate the server's signing keys into var/keys first (docs/setup.md). Compose
+# mounts them as secrets under /run/secrets, and they never enter an image.
+#
 # Ports bind to 127.0.0.1 only, so other machines on the network cannot reach the
 # pilot. The database has no published port at all; only the backend talks to it.
 # HTTPS for a hosted deployment is Semester 2 work (A4 section A.6).
@@ -37,6 +40,13 @@ services:
       # Browser uploads go straight to the backend (docs/uploads.md), so the
       # backend must accept requests from the frontend's address.
       EVISEAL_ALLOWED_ORIGINS: '["http://localhost:8501"]'
+      EVISEAL_SYSTEM_KEY_FILE: /run/secrets/system_signing_key
+      EVISEAL_CHECKPOINT_KEY_FILE: /run/secrets/checkpoint_signing_key
+      EVISEAL_KEY_PASSPHRASE_FILE: /run/secrets/server_key_passphrase
+    secrets:
+      - system_signing_key
+      - checkpoint_signing_key
+      - server_key_passphrase
     volumes:
       - evidence-data:/var/lib/eviseal
     ports:
@@ -66,6 +76,14 @@ services:
     security_opt:
       - no-new-privileges:true
     restart: unless-stopped
+
+secrets:
+  system_signing_key:
+    file: ./var/keys/system.key
+  checkpoint_signing_key:
+    file: ./var/keys/checkpoint.key
+  server_key_passphrase:
+    file: ./var/keys/server-keys.passphrase
 
 volumes:
   db-data:

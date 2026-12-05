@@ -30,8 +30,13 @@ class Settings(BaseSettings):
 
     database_url: SecretStr = SecretStr("sqlite:///var/eviseal.db")
     data_dir: Path = Path("var")
-    system_key_file: Path | None = None
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
+
+    # Signing keys (eviseal.server.signing). The passphrase file decrypts both
+    # server keys. In Docker all three are Compose secrets under /run/secrets.
+    system_key_file: Path | None = None
+    checkpoint_key_file: Path | None = None
+    key_passphrase_file: Path | None = None
 
     # Sessions (task FAI-3).
     session_ttl_seconds: int = Field(default=8 * 3600, gt=0)

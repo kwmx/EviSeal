@@ -1,0 +1,185 @@
+{
+  "$defs": {
+    "CustodyAction": {
+      "description": "What a custody entry records. Draft list, frozen with the schema.",
+      "enum": [
+        "intake",
+        "index",
+        "request",
+        "approve",
+        "refuse",
+        "release_copy",
+        "export"
+      ],
+      "title": "CustodyAction",
+      "type": "string"
+    },
+    "CustodyResult": {
+      "description": "Outcome of the recorded action. A denied attempt is logged with DENIED.",
+      "enum": [
+        "success",
+        "denied",
+        "failed"
+      ],
+      "title": "CustodyResult",
+      "type": "string"
+    }
+  },
+  "$id": "urn:eviseal:eviseal-0.1:custody-entry",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "One signed event in a case's hash-linked custody log.\n\nprevious_entry_hash is the SHA-256 of the previous signed entry, signature\nincluded. Entry 1 uses ZERO_HASH.",
+  "properties": {
+    "action": {
+      "$ref": "#/$defs/CustodyAction"
+    },
+    "actor": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$",
+      "title": "Actor",
+      "type": "string"
+    },
+    "case_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$",
+      "title": "Case Id",
+      "type": "string"
+    },
+    "details": {
+      "additionalProperties": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "type": "integer"
+          },
+          {
+            "type": "boolean"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "propertyNames": {
+        "maxLength": 64,
+        "minLength": 1
+      },
+      "title": "Details",
+      "type": "object"
+    },
+    "entry_number": {
+      "maximum": 9007199254740991,
+      "minimum": 1,
+      "title": "Entry Number",
+      "type": "integer"
+    },
+    "item_id": {
+      "anyOf": [
+        {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Item Id"
+    },
+    "previous_entry_hash": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Previous Entry Hash",
+      "type": "string"
+    },
+    "request_id": {
+      "anyOf": [
+        {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Request Id"
+    },
+    "result": {
+      "$ref": "#/$defs/CustodyResult"
+    },
+    "schema": {
+      "const": "eviseal-0.1",
+      "default": "eviseal-0.1",
+      "title": "Schema",
+      "type": "string"
+    },
+    "signature": {
+      "anyOf": [
+        {
+          "pattern": "^[0-9a-f]{128}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Signature"
+    },
+    "signer_key_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$",
+      "title": "Signer Key Id",
+      "type": "string"
+    },
+    "time": {
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+      "title": "Time",
+      "type": "string"
+    },
+    "type": {
+      "const": "eviseal.custody-entry",
+      "default": "eviseal.custody-entry",
+      "title": "Type",
+      "type": "string"
+    },
+    "version": {
+      "anyOf": [
+        {
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Version"
+    }
+  },
+  "required": [
+    "signer_key_id",
+    "case_id",
+    "entry_number",
+    "previous_entry_hash",
+    "time",
+    "actor",
+    "action",
+    "result",
+    "item_id",
+    "version",
+    "request_id",
+    "details"
+  ],
+  "title": "CustodyEntry",
+  "type": "object"
+}

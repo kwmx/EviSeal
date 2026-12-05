@@ -1,0 +1,272 @@
+{
+  "$defs": {
+    "ExtractionClaim": {
+      "additionalProperties": false,
+      "description": "Claim that a ZIP member was extracted from a path inside a source image.",
+      "properties": {
+        "path": {
+          "maxLength": 4096,
+          "minLength": 1,
+          "title": "Path",
+          "type": "string"
+        },
+        "sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Sha256",
+          "type": "string"
+        },
+        "size": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "title": "Size",
+          "type": "integer"
+        },
+        "source_item_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$",
+          "title": "Source Item Id",
+          "type": "string"
+        },
+        "source_version": {
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "title": "Source Version",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "source_item_id",
+        "source_version",
+        "path",
+        "size",
+        "sha256"
+      ],
+      "title": "ExtractionClaim",
+      "type": "object"
+    },
+    "FileEntry": {
+      "additionalProperties": false,
+      "description": "One row of an image inventory: one path inside a raw ext4 image.\n\nA regular file carries sha256 and no link_target. A symbolic link carries\nlink_target and no sha256; the indexer never follows it. Each hard-link path\ngets its own row with the shared inode.",
+      "properties": {
+        "inode": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "title": "Inode",
+          "type": "integer"
+        },
+        "link_target": {
+          "anyOf": [
+            {
+              "maxLength": 4096,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Link Target"
+        },
+        "path": {
+          "maxLength": 4096,
+          "minLength": 1,
+          "title": "Path",
+          "type": "string"
+        },
+        "sha256": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Sha256"
+        },
+        "size": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "title": "Size",
+          "type": "integer"
+        },
+        "type": {
+          "$ref": "#/$defs/FileType"
+        }
+      },
+      "required": [
+        "path",
+        "inode",
+        "type",
+        "size",
+        "sha256",
+        "link_target"
+      ],
+      "title": "FileEntry",
+      "type": "object"
+    },
+    "FileType": {
+      "description": "Kinds of entry an image inventory lists. Hard links appear as extra regular rows.",
+      "enum": [
+        "regular",
+        "symlink"
+      ],
+      "title": "FileType",
+      "type": "string"
+    },
+    "PackageMember": {
+      "additionalProperties": false,
+      "description": "One row of the package tree: one listed ZIP path.\n\nEvery ZIP member except the manifest gets a row. Exhibit rows also name the\nitem, version, request, approval and approved investigator.",
+      "properties": {
+        "approval_id": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Approval Id"
+        },
+        "approved_investigator": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Approved Investigator"
+        },
+        "claim": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ExtractionClaim"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "item_id": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Item Id"
+        },
+        "path": {
+          "maxLength": 4096,
+          "minLength": 1,
+          "title": "Path",
+          "type": "string"
+        },
+        "request_id": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Request Id"
+        },
+        "sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Sha256",
+          "type": "string"
+        },
+        "size": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "title": "Size",
+          "type": "integer"
+        },
+        "version": {
+          "anyOf": [
+            {
+              "maximum": 9007199254740991,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Version"
+        }
+      },
+      "required": [
+        "path",
+        "size",
+        "sha256",
+        "item_id",
+        "version",
+        "request_id",
+        "approval_id",
+        "approved_investigator",
+        "claim"
+      ],
+      "title": "PackageMember",
+      "type": "object"
+    }
+  },
+  "$id": "urn:eviseal:eviseal-0.1:tree-leaf",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Typed wrapper hashed as one Merkle leaf (A4 view 02).\n\nWrapping each row with its own type and schema means an image row and a\npackage row can never encode to the same leaf bytes.",
+  "properties": {
+    "row": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/FileEntry"
+        },
+        {
+          "$ref": "#/$defs/PackageMember"
+        }
+      ],
+      "title": "Row"
+    },
+    "schema": {
+      "const": "eviseal-0.1",
+      "default": "eviseal-0.1",
+      "title": "Schema",
+      "type": "string"
+    },
+    "type": {
+      "enum": [
+        "eviseal.file-entry",
+        "eviseal.package-member"
+      ],
+      "title": "Type",
+      "type": "string"
+    }
+  },
+  "required": [
+    "type",
+    "row"
+  ],
+  "title": "TreeLeaf",
+  "type": "object"
+}
