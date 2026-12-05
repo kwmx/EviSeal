@@ -47,7 +47,23 @@ A scenario that cannot run yet is marked Not run in the results, never left out 
 
 ## Building scenario inputs
 
-Most scenarios start from the valid transfer N1 and change one condition (A4 Appendix B.2). The sender side (Faisal) provides a helper that builds a valid, signed N1 transfer through the real server code. Scenario tests then apply one mutation each, so a mutation never hides a second difference. Approval scenarios A1 to A7 and A3r need signed grants with deliberate faults; the helper accepts those as options.
+Most scenarios start from the valid transfer N1 and change one condition (A4 Appendix B.2). Scenario tests apply one mutation each, so a mutation never hides a second difference.
+
+`tests/support/transfers.py` builds N1 with the real package builder (`server/services/packaging.py`):
+
+```python
+from support.transfers import build_n1
+
+transfer = build_n1(tmp_path)
+transfer.zip_path  # the export ZIP: one 1 KiB exhibit, its certificate, an export grant, a four-entry log
+transfer.trusted_keys  # the receiver's key ring: the system key and the checkpoint key
+transfer.checkpoint  # a signed checkpoint at the export event
+transfer.request  # the PackageRequest, for tests that change one input and rebuild
+```
+
+- The keys come from fixed test seeds (`seeded_key`), so every run builds the same ZIP bytes on every machine. Never use them outside tests.
+- Approval scenarios A1 to A7 and A3r pass `approval_changes`, which edits the export grant before it is signed, for example `build_n1(tmp_path, approval_changes={"approver": "investigator.one"})`.
+- To change the ZIP itself (T1, T2, C3, S1 to S3), copy `transfer.zip_path` and edit the copy with `zipfile`; read members back with `codec.parse_record` and `package.parse_custody_log`.
 
 ## Controls
 
