@@ -35,7 +35,14 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 from pydantic import StringConstraints, ValidationError
 
-from eviseal.core.errors import InvalidRequestError, KeyMaterialError, RecordFormatError
+from eviseal.core.errors import (
+    ConflictError,
+    InvalidRequestError,
+    KeyMaterialError,
+    RecordFormatError,
+    StorageError,
+)
+from eviseal.core.files import write_new_file
 from eviseal.core.records import IDENTIFIER_RULE, Identifier, Record, is_identifier
 from eviseal.core.secret_input import read_secret
 from eviseal.core.strict_json import loads_strict
@@ -256,23 +263,13 @@ def _valid_key_id(key_id: str) -> str:
 
 
 def _write_new_file(path: Path, content: bytes, *, mode: int) -> None:
-    """Create ``path`` with ``mode`` and write ``content``. Never overwrites.
-
-    On Windows the mode has no effect; protect key folders with Windows
-    permissions instead (docs/security.md).
-    """
+    """Write a key file once, reporting problems as KeyMaterialError."""
     try:
-        descriptor = os.open(
-            path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), mode
-        )
-    except FileExistsError as exc:
+        write_new_file(path, content, mode=mode)
+    except ConflictError as exc:
         raise KeyMaterialError(f"{path} already exists. Key files are never overwritten.") from exc
-    except OSError as exc:
+    except StorageError as exc:
         raise KeyMaterialError(f"Could not create {path}.") from exc
-    with os.fdopen(descriptor, "wb") as handle:
-        handle.write(content)
-        handle.flush()
-        os.fsync(handle.fileno())
 
 
 def _read_key_file[T: Record](path: Path, model: type[T]) -> T:

@@ -153,6 +153,12 @@ Accounts, cases and case roles are set up with admin commands. Run `eviseal-serv
 
 `cases unassign` takes the same options and removes a role at once. In Docker, prefix each command with `docker compose exec backend`.
 
+To give a receiving team a checkpoint by hand, sign one for the current tip of a case's custody log. Deliver the file apart from any ZIP. From FAI-8 the export flow publishes checkpoints itself.
+
+```bash
+eviseal-server checkpoints issue --case-id <case ID> --out <file to create>
+```
+
 ## Environment variables
 
 The backend reads these settings (`src/eviseal/server/config.py`):
@@ -165,6 +171,7 @@ The backend reads these settings (`src/eviseal/server/config.py`):
 | `EVISEAL_CHECKPOINT_KEY_FILE` | unset | Private key file of the checkpoint signing key |
 | `EVISEAL_KEY_PASSPHRASE_FILE` | unset | File holding the passphrase for both server keys |
 | `EVISEAL_LOG_LEVEL` | `INFO` | DEBUG, INFO, WARNING or ERROR |
+| `EVISEAL_SERVER_ID` | `eviseal-central` | This server's name as checkpoint issuer and manifest sender |
 | `EVISEAL_SESSION_TTL_SECONDS` | 28,800 | Session lifetime |
 | `EVISEAL_PASSWORD_HASH_COST` | 17 | scrypt cost as a power of two (10 to 18) |
 | `EVISEAL_LOGIN_MAX_FAILURES` | 5 | Wrong passwords in a row before an account locks |

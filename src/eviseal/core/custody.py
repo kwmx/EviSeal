@@ -24,7 +24,11 @@ Design: A4 section 3.2, views 06 and 07, docs/records.md (custody)
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
-from eviseal.core.errors import NotBuiltError
+from pydantic import ValidationError
+
+from eviseal.core import codec
+from eviseal.core.constants import FIRST_ENTRY_NUMBER, ZERO_HASH
+from eviseal.core.errors import NotBuiltError, RecordFormatError
 from eviseal.core.keys import KeyRing, SigningKey
 from eviseal.core.records import (
     Checkpoint,
@@ -58,20 +62,55 @@ class CustodyEvent:
 
 
 def entry_hash(entry: CustodyEntry) -> str:
-    """Return the SHA-256 hex digest of the canonical signed entry."""
-    raise NotBuiltError("FAI-2", "custody.entry_hash")
+    """Return the SHA-256 hex digest of the canonical entry, signature included.
+
+    This is the value the next entry stores as previous_entry_hash, the value a
+    manifest signs as last_entry_hash and the value a checkpoint names.
+    """
+    return codec.record_digest(entry)
 
 
 def append(log: Sequence[CustodyEntry], event: CustodyEvent, key: SigningKey) -> CustodyEntry:
     """Number, link and sign ``event`` as the next entry after ``log``.
 
-    ``log`` is the case's complete log in order, possibly empty. The caller
-    stores the returned entry; this function does no I/O.
+    ``log`` is the case's log in order, possibly empty. Only its last entry is
+    read, so the caller may pass the whole log or just its current tip. The
+    caller stores the returned entry; this function does no I/O.
 
     Raises:
-        ValueError: If ``event.case_id`` differs from the case of ``log``.
+        ValueError: If ``event.case_id`` differs from the case of the log.
+        RecordFormatError: If an event field breaks the record format, such as
+            an actor name outside the identifier alphabet.
+        SigningError: If ``key`` is not a system key, or signing fails.
     """
-    raise NotBuiltError("FAI-2", "custody.append")
+    if log:
+        tip = log[-1]
+        if tip.case_id != event.case_id:
+            raise ValueError(
+                f"An event for case {event.case_id} cannot follow the log of case {tip.case_id}."
+            )
+        entry_number, previous = tip.entry_number + 1, entry_hash(tip)
+    else:
+        entry_number, previous = FIRST_ENTRY_NUMBER, ZERO_HASH
+
+    try:
+        unsigned = CustodyEntry(
+            signer_key_id=key.key_id,
+            case_id=event.case_id,
+            entry_number=entry_number,
+            previous_entry_hash=previous,
+            time=event.time,
+            actor=event.actor,
+            action=event.action,
+            result=event.result,
+            item_id=event.item_id,
+            version=event.version,
+            request_id=event.request_id,
+            details=dict(event.details),
+        )
+    except ValidationError as exc:
+        raise RecordFormatError(codec.describe_validation_error(CustodyEntry, exc)) from exc
+    return codec.sign(unsigned, key)
 
 
 def checkpoint(
@@ -79,10 +118,24 @@ def checkpoint(
 ) -> Checkpoint:
     """Sign a checkpoint for the last entry of ``log``.
 
+    As with ``append``, only the last entry is read.
+
     Raises:
         ValueError: If ``log`` is empty. There is no tip to vouch for.
+        SigningError: If ``key`` is not a checkpoint key, or signing fails.
     """
-    raise NotBuiltError("FAI-2", "custody.checkpoint")
+    if not log:
+        raise ValueError("A checkpoint needs at least one custody entry.")
+    tip = log[-1]
+    unsigned = Checkpoint(
+        signer_key_id=key.key_id,
+        case_id=tip.case_id,
+        issuer=issuer,
+        issue_time=issue_time,
+        entry_number=tip.entry_number,
+        entry_hash=entry_hash(tip),
+    )
+    return codec.sign(unsigned, key)
 
 
 def check_chain(log: Sequence[CustodyEntry], tip: LogExcerpt, keys: KeyRing) -> CheckResult:

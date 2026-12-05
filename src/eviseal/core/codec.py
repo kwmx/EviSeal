@@ -70,7 +70,7 @@ def parse_record[T: Record](data: bytes, model: type[T]) -> T:
     try:
         return model.model_validate(value)
     except ValidationError as exc:
-        raise RecordFormatError(_describe_validation_error(model, exc)) from exc
+        raise RecordFormatError(describe_validation_error(model, exc)) from exc
 
 
 def canonicalize(record: Record, *, exclude: Collection[str] = ()) -> bytes:
@@ -227,7 +227,7 @@ def verify_with_ring(record: SignedRecord, ring: KeyRing) -> CheckResult:
     return verify(record, key)
 
 
-def _describe_validation_error(model: type[Record], exc: ValidationError) -> str:
+def describe_validation_error(model: type[Record], exc: ValidationError) -> str:
     """Summarize a validation failure by field location, never by value.
 
     Values come from untrusted input, so they stay out of the message.
