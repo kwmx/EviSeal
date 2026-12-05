@@ -1,0 +1,176 @@
+{
+  "$defs": {
+    "FileEntry": {
+      "additionalProperties": false,
+      "description": "One row of an image inventory: one path inside a raw ext4 image.\n\nA regular file carries sha256 and no link_target. A symbolic link carries\nlink_target and no sha256; the indexer never follows it. Each hard-link path\ngets its own row with the shared inode.",
+      "properties": {
+        "inode": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "title": "Inode",
+          "type": "integer"
+        },
+        "link_target": {
+          "anyOf": [
+            {
+              "maxLength": 4096,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Link Target"
+        },
+        "path": {
+          "maxLength": 4096,
+          "minLength": 1,
+          "title": "Path",
+          "type": "string"
+        },
+        "sha256": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Sha256"
+        },
+        "size": {
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "title": "Size",
+          "type": "integer"
+        },
+        "type": {
+          "$ref": "#/$defs/FileType"
+        }
+      },
+      "required": [
+        "path",
+        "inode",
+        "type",
+        "size",
+        "sha256",
+        "link_target"
+      ],
+      "title": "FileEntry",
+      "type": "object"
+    },
+    "FileType": {
+      "description": "Kinds of entry an image inventory lists. Hard links appear as extra regular rows.",
+      "enum": [
+        "regular",
+        "symlink"
+      ],
+      "title": "FileType",
+      "type": "string"
+    }
+  },
+  "$id": "urn:eviseal:eviseal-0.1:inventory",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "System-signed file list of one image version, ordered by UTF-8 path bytes.",
+  "properties": {
+    "case_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$",
+      "title": "Case Id",
+      "type": "string"
+    },
+    "files": {
+      "items": {
+        "$ref": "#/$defs/FileEntry"
+      },
+      "title": "Files",
+      "type": "array"
+    },
+    "image_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Image Sha256",
+      "type": "string"
+    },
+    "item_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$",
+      "title": "Item Id",
+      "type": "string"
+    },
+    "leaf_count": {
+      "maximum": 9007199254740991,
+      "minimum": 0,
+      "title": "Leaf Count",
+      "type": "integer"
+    },
+    "merkle_root": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Merkle Root",
+      "type": "string"
+    },
+    "profile": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$",
+      "title": "Profile",
+      "type": "string"
+    },
+    "schema": {
+      "const": "eviseal-0.1",
+      "default": "eviseal-0.1",
+      "title": "Schema",
+      "type": "string"
+    },
+    "signature": {
+      "anyOf": [
+        {
+          "pattern": "^[0-9a-f]{128}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Signature"
+    },
+    "signer_key_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$",
+      "title": "Signer Key Id",
+      "type": "string"
+    },
+    "type": {
+      "const": "eviseal.inventory",
+      "default": "eviseal.inventory",
+      "title": "Type",
+      "type": "string"
+    },
+    "version": {
+      "maximum": 9007199254740991,
+      "minimum": 1,
+      "title": "Version",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "signer_key_id",
+    "case_id",
+    "item_id",
+    "version",
+    "image_sha256",
+    "profile",
+    "leaf_count",
+    "merkle_root",
+    "files"
+  ],
+  "title": "Inventory",
+  "type": "object"
+}

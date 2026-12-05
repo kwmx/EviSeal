@@ -5,7 +5,7 @@ Commands:
                    [--checkpoint <file>]                              task SAE-3
     eviseal check-receipt <receipt> --zip <zip> --report <report>
                           --receiver-key <file>                       task FAI-9
-    eviseal keys generate --key-id <id> --out <file>                  task FAI-1
+    eviseal keys generate --key-id <id> --out <file> --public-out <file>
 
 verify signs the receipt with the receiving team's private key (--signing-key)
 and commits to the receiver store (--store). The key's passphrase is read from
@@ -28,9 +28,11 @@ from pathlib import Path
 
 from eviseal.cli import verifier
 from eviseal.core.errors import EvisealError, NotBuiltError, UnsafeInputError
+from eviseal.core.keys import KeyRole, create_key_files, read_passphrase
 from eviseal.core.results import ExitCode
 
-Handler = Callable[[argparse.Namespace], ExitCode]
+# Commands return a process exit code. verify returns an ExitCode, which is an int.
+Handler = Callable[[argparse.Namespace], int]
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -49,6 +51,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         # Signing, storage, key or record failures: report, publish nothing (A4 view 05).
         print(f"Service error: {exc}", file=sys.stderr)
         return int(ExitCode.SERVICE_ERROR)
+    except KeyboardInterrupt:
+        # Ctrl+C, for example at a passphrase prompt. Nothing was published.
+        print("Stopped.", file=sys.stderr)
+        return 130
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -82,10 +88,16 @@ def build_parser() -> argparse.ArgumentParser:
     keys = commands.add_parser("keys", help="Key management.").add_subparsers(
         required=True, metavar="action"
     )
-    generate = keys.add_parser("generate", help="Create the receiver signing key.")
+    generate = keys.add_parser("generate", help="Create the receiving team's key pair.")
     generate.add_argument("--key-id", required=True, help="ID written into each receipt.")
-    generate.add_argument("--out", type=Path, required=True, help="Where to write the key.")
-    generate.set_defaults(handler=_not_built("FAI-1", "eviseal keys generate"))
+    generate.add_argument("--out", type=Path, required=True, help="Private key file to create.")
+    generate.add_argument(
+        "--public-out", type=Path, required=True, help="Public key file to create and share."
+    )
+    generate.add_argument(
+        "--passphrase-file", type=Path, help="Read the passphrase from this file instead of asking."
+    )
+    generate.set_defaults(handler=_keys_generate)
     return parser
 
 
@@ -100,10 +112,18 @@ def _verify(args: argparse.Namespace) -> ExitCode:
     )
 
 
+def _keys_generate(args: argparse.Namespace) -> int:
+    """Create the receiver key pair and say where it went."""
+    passphrase = read_passphrase(args.passphrase_file, confirm=True)
+    key = create_key_files(args.key_id, KeyRole.RECEIVER, args.out, args.public_out, passphrase)
+    print(f"Created receiver key {key.key_id}: private {args.out}, public {args.public_out}.")
+    return 0
+
+
 def _not_built(task_id: str, what: str) -> Handler:
     """Return a handler that reports an unfinished command."""
 
-    def handler(_args: argparse.Namespace) -> ExitCode:
+    def handler(_args: argparse.Namespace) -> int:
         raise NotBuiltError(task_id, what)
 
     return handler

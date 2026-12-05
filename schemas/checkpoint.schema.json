@@ -1,0 +1,80 @@
+{
+  "$id": "urn:eviseal:eviseal-0.1:checkpoint",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Signed statement of a case log's tip, delivered outside the ZIP.",
+  "properties": {
+    "case_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$",
+      "title": "Case Id",
+      "type": "string"
+    },
+    "entry_hash": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Entry Hash",
+      "type": "string"
+    },
+    "entry_number": {
+      "maximum": 9007199254740991,
+      "minimum": 1,
+      "title": "Entry Number",
+      "type": "integer"
+    },
+    "issue_time": {
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+      "title": "Issue Time",
+      "type": "string"
+    },
+    "issuer": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$",
+      "title": "Issuer",
+      "type": "string"
+    },
+    "schema": {
+      "const": "eviseal-0.1",
+      "default": "eviseal-0.1",
+      "title": "Schema",
+      "type": "string"
+    },
+    "signature": {
+      "anyOf": [
+        {
+          "pattern": "^[0-9a-f]{128}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Signature"
+    },
+    "signer_key_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$",
+      "title": "Signer Key Id",
+      "type": "string"
+    },
+    "type": {
+      "const": "eviseal.checkpoint",
+      "default": "eviseal.checkpoint",
+      "title": "Type",
+      "type": "string"
+    }
+  },
+  "required": [
+    "signer_key_id",
+    "case_id",
+    "issuer",
+    "issue_time",
+    "entry_number",
+    "entry_hash"
+  ],
+  "title": "Checkpoint",
+  "type": "object"
+}

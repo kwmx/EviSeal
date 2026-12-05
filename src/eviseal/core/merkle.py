@@ -14,20 +14,25 @@ Owner: Faisal Alhisan (@kwmx), task FAI-1
 Design: A4 Appendix A.2, RFC 9162 section 2.1.1, docs/records.md (trees)
 """
 
+import hashlib
 from collections.abc import Callable, Iterable, Sequence
 
-from eviseal.core.errors import NotBuiltError
-from eviseal.core.records import FileEntry, PackageMember, RecordType
+from pydantic import ValidationError
+
+from eviseal.core.codec import canonicalize
+from eviseal.core.constants import MERKLE_LEAF_PREFIX, MERKLE_NODE_PREFIX
+from eviseal.core.errors import RecordFormatError
+from eviseal.core.records import FileEntry, PackageMember, RecordType, TreeLeaf
 
 
 def leaf_hash(leaf: bytes) -> bytes:
     """Return SHA-256(0x00 || leaf)."""
-    raise NotBuiltError("FAI-1", "merkle.leaf_hash")
+    return hashlib.sha256(MERKLE_LEAF_PREFIX + leaf).digest()
 
 
 def node_hash(left: bytes, right: bytes) -> bytes:
     """Return SHA-256(0x01 || left || right)."""
-    raise NotBuiltError("FAI-1", "merkle.node_hash")
+    return hashlib.sha256(MERKLE_NODE_PREFIX + left + right).digest()
 
 
 def merkle_root(leaves: Sequence[bytes]) -> str:
@@ -36,7 +41,9 @@ def merkle_root(leaves: Sequence[bytes]) -> str:
     ``leaves`` must already be encoded and ordered. An empty sequence gives the
     SHA-256 of no bytes.
     """
-    raise NotBuiltError("FAI-1", "merkle.merkle_root")
+    if not leaves:
+        return hashlib.sha256(b"").hexdigest()
+    return _subtree_hash([leaf_hash(leaf) for leaf in leaves]).hex()
 
 
 def order_by_path[T](rows: Iterable[T], path_of: Callable[[T], str]) -> list[T]:
@@ -49,14 +56,44 @@ def order_by_path[T](rows: Iterable[T], path_of: Callable[[T], str]) -> list[T]:
     valid UTF-8, such as a surrogate-escaped file name, instead of sorting it
     silently. Always sort tree rows with this function. It does not remove
     duplicates; the callers decide whether a duplicate path is an error.
+
+    Raises:
+        RecordFormatError: If a path cannot be encoded as UTF-8.
     """
-    raise NotBuiltError("FAI-1", "merkle.order_by_path")
+
+    def sort_key(row: T) -> bytes:
+        path = path_of(row)
+        try:
+            return path.encode("utf-8")
+        except UnicodeEncodeError as exc:
+            raise RecordFormatError(f"The path {path!r} is not valid UTF-8.") from exc
+
+    return sorted(rows, key=sort_key)
 
 
 def encode_leaf(record_type: RecordType, row: FileEntry | PackageMember) -> bytes:
     """Wrap ``row`` in a TreeLeaf of ``record_type`` and return its JCS bytes.
 
     Raises:
-        RecordFormatError: If ``record_type`` is not a tree leaf type.
+        RecordFormatError: If ``record_type`` is not a tree leaf type, or does
+            not match the kind of row.
     """
-    raise NotBuiltError("FAI-1", "merkle.encode_leaf")
+    try:
+        leaf = TreeLeaf.model_validate({"type": record_type, "row": row})
+    except ValidationError as exc:
+        raise RecordFormatError(
+            f"Cannot encode a {type(row).__name__} as a {record_type} leaf."
+        ) from exc
+    return canonicalize(leaf)
+
+
+def _subtree_hash(hashes: Sequence[bytes]) -> bytes:
+    """Return the tree hash of leaf hashes that are already computed.
+
+    RFC 9162 splits n > 1 leaves at k, the largest power of two smaller than n,
+    and hashes the left k leaves and the remaining n - k as two subtrees.
+    """
+    if len(hashes) == 1:
+        return hashes[0]
+    split = 1 << ((len(hashes) - 1).bit_length() - 1)
+    return node_hash(_subtree_hash(hashes[:split]), _subtree_hash(hashes[split:]))

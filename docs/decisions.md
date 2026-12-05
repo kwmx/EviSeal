@@ -50,7 +50,7 @@ Why: this follows the split in A4 section 8 while keeping each algorithm in one 
 
 ## D7. Hex encoding and whole-second UTC timestamps
 
-Date: 5 December 2026. Decided by: Faisal. Status: draft until the 6 December freeze.
+Date: 5 December 2026. Decided by: Faisal. Status: settled in FAI-1.
 
 Digests and signatures are lowercase hex. Timestamps are UTC strings with whole seconds and a trailing `Z`. Optional fields are always present, as `null` when empty.
 
@@ -71,3 +71,11 @@ Date: 5 December 2026. Decided by: the team, in A4 section 4.
 eviSeal implements its own hashing, signing and logging and does not wrap ProofTrail. The ProofTrail baseline and its harness stay in the A3 repository (`kwmx/eviSeal-A3`, tag `a3-submission`).
 
 Why: wrapping ProofTrail would couple the two implementations. Separate code lets the evaluation compare them under identical conditions.
+
+## D10. A separate checkpoint key, and roles assigned by the verifier
+
+Date: 5 December 2026. Decided by: Faisal, in FAI-1.
+
+The central server holds two keys: the system key for records inside the ZIP and a checkpoint key for case checkpoints. Public key files carry no roles; the verifier's policy says which roles each trusted key holds.
+
+Why: the checkpoint is the receiver's independent reference for freshness (A4 view 06). A separate key lets the receiver trust it for that purpose alone, and keeps the two signing duties apart if one key is exposed. Leaving roles out of key files means a key cannot claim more authority than the receiving team gave it.

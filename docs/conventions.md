@@ -55,7 +55,7 @@ Two examples from the stub design. Both trees sort rows by UTF-8 path bytes, so 
 
 - Build every record through the models in `eviseal.core.records`. Never write signed JSON by hand or patch a dictionary before signing.
 - Parse JSON that comes from outside the process (a ZIP member, a checkpoint file, a stored record) only with `codec.parse_record`. It rejects duplicate keys, which `json.loads` and pydantic would otherwise resolve silently.
-- Hash, canonicalize, sign and verify records and evidence only through `eviseal.core.codec`. Outside `codec` and `keys`, the only direct use of `hashlib` is password and session-token hashing in `server/services/identity.py`.
+- Hash, canonicalize, sign and verify records and evidence only through `eviseal.core.codec`. Outside `codec`, `merkle` and `keys`, the only direct use of `hashlib` is password and session-token hashing in `server/services/identity.py`.
 - Compare secrets, tokens and digests with `hmac.compare_digest`, never with `==`.
 - Never write your own cryptographic primitive.
 

@@ -67,24 +67,63 @@ streamlit run src/eviseal/frontend/app.py
 
 The backend listens on http://127.0.0.1:8000 (interactive API docs at `/docs`) and the frontend on http://localhost:8501.
 
+## Creating the server's signing keys
+
+The central server signs with two keys: the system key (certificates, approvals, custody entries, manifests) and the checkpoint key (case checkpoints). One passphrase file decrypts both. Create them once per machine; the commands never overwrite an existing file.
+
+1. Create the key folder and a random passphrase file. `var/` is ignored by Git.
+
+   ```bash
+   python -c "import pathlib, secrets; p = pathlib.Path('var/keys/server-keys.passphrase'); p.parent.mkdir(parents=True, exist_ok=True); p.write_text(secrets.token_urlsafe(32))"
+   ```
+
+2. Generate the system key.
+
+   ```bash
+   eviseal-server keys generate --role system --key-id system-2026 --out var/keys/system.key --public-out var/keys/system.pub.json --passphrase-file var/keys/server-keys.passphrase
+   ```
+
+3. Generate the checkpoint key.
+
+   ```bash
+   eviseal-server keys generate --role checkpoint --key-id checkpoint-2026 --out var/keys/checkpoint.key --public-out var/keys/checkpoint.pub.json --passphrase-file var/keys/server-keys.passphrase
+   ```
+
+4. On Linux and macOS, make the passphrase file readable only by you.
+
+   ```bash
+   chmod 600 var/keys/server-keys.passphrase
+   ```
+
+5. To run the backend outside Docker, point it at the files:
+
+   ```bash
+   export EVISEAL_SYSTEM_KEY_FILE=var/keys/system.key EVISEAL_CHECKPOINT_KEY_FILE=var/keys/checkpoint.key EVISEAL_KEY_PASSPHRASE_FILE=var/keys/server-keys.passphrase
+   ```
+
+   In PowerShell, set each one with `$env:NAME = "value"` instead, for example `$env:EVISEAL_SYSTEM_KEY_FILE = "var/keys/system.key"`.
+
+Share `system.pub.json` and `checkpoint.pub.json` with the receiving team. Never share the `.key` files or the passphrase file.
+
+The receiving team creates its own key with `eviseal keys generate --key-id <receiver key ID> --out <private file> --public-out <public file>`, which asks for a passphrase. That key never goes on the central server.
+
 ## Running the full stack in Docker
 
 1. Copy `.env.example` to `.env` and set `POSTGRES_PASSWORD` to the output of `python -c "import secrets; print(secrets.token_hex(32))"`.
-2. Build and start the containers.
+2. Create the server keys as described above. Compose mounts `var/keys/system.key`, `var/keys/checkpoint.key` and `var/keys/server-keys.passphrase` as secrets, and refuses to start without them. On a Linux host the container user (UID 10001) must be able to read them: run `sudo chgrp 10001 var/keys/system.key var/keys/checkpoint.key var/keys/server-keys.passphrase` and `chmod 640` on the same files.
+3. Build and start the containers.
 
    ```bash
    docker compose up --build
    ```
 
-3. Apply migrations inside the backend container.
+4. Apply migrations inside the backend container.
 
    ```bash
    docker compose exec backend eviseal-server db upgrade
    ```
 
 Ports bind to 127.0.0.1 only. Data persists in the `db-data` and `evidence-data` volumes; `docker compose down -v` deletes them.
-
-Task FAI-1 adds the system signing key as a Docker secret. Until then the backend runs without a key and refuses to sign.
 
 ## Environment variables
 
@@ -94,7 +133,9 @@ The backend reads these settings (`src/eviseal/server/config.py`):
 | --- | --- | --- |
 | `EVISEAL_DATABASE_URL` | `sqlite:///var/eviseal.db` | SQLAlchemy database URL. Treated as a secret. |
 | `EVISEAL_DATA_DIR` | `var` | Root for the evidence store and upload staging |
-| `EVISEAL_SYSTEM_KEY_FILE` | unset | Path to the system signing key (FAI-1) |
+| `EVISEAL_SYSTEM_KEY_FILE` | unset | Private key file of the system signing key |
+| `EVISEAL_CHECKPOINT_KEY_FILE` | unset | Private key file of the checkpoint signing key |
+| `EVISEAL_KEY_PASSPHRASE_FILE` | unset | File holding the passphrase for both server keys |
 | `EVISEAL_LOG_LEVEL` | `INFO` | DEBUG, INFO, WARNING or ERROR |
 | `EVISEAL_SESSION_TTL_SECONDS` | 28,800 | Session lifetime |
 | `EVISEAL_UPLOAD_MAX_BYTES` | 64 GiB | Largest single upload |
