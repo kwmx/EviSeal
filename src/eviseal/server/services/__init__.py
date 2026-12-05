@@ -9,10 +9,12 @@ Rules for every service function:
    session checks take no RequestContext, because no one is signed in yet.
 2. Check the actor's current role and case assignment before touching content.
    Seeing an item in a list never grants access to it (A4 view 14).
-3. Deny by default. When a check fails, record the denied attempt in the
-   custody log in its own unit of work and let it commit, then raise
-   AuthorizationError. The request's main unit of work rolls back when the
-   error passes through it, so a denial written there would be lost.
+3. Deny by default. When a check fails, record the denied attempt with
+   custody_log.record_denial, which commits in its own unit of work, then
+   raise AuthorizationError. The request's main unit of work rolls back when
+   the error passes through it, so a denial written there would be lost. Make
+   the checks before the request writes or logs anything: SQLite allows one
+   writer at a time, and an earlier append holds the case's row lock.
 4. Recheck grants at the moment of release, not only when they were issued.
 5. Build signed records only through eviseal.core. A service never hashes or
    signs anything its own way.

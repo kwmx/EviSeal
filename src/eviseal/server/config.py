@@ -19,6 +19,8 @@ from typing import Literal
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from eviseal.core.records import Identifier
+
 GIB = 1024**3
 MIB = 1024**2
 
@@ -31,6 +33,10 @@ class Settings(BaseSettings):
     database_url: SecretStr = SecretStr("sqlite:///var/eviseal.db")
     data_dir: Path = Path("var")
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
+
+    # This server's name in the records it signs: the checkpoint issuer and,
+    # from FAI-7, the manifest sender. Receivers list it in their policy.
+    server_id: Identifier = "eviseal-central"
 
     # Signing keys (eviseal.server.signing). The passphrase file decrypts both
     # server keys. In Docker all three are Compose secrets under /run/secrets.

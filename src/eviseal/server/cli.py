@@ -8,6 +8,7 @@ Commands:
     cases create    add a case
     cases assign    give a user a role on a case
     cases unassign  take a role on a case away from a user
+    checkpoints issue  sign a checkpoint for a case and write it to a file
 
 Admin commands call the same services as the API, so they follow the same
 rules. They act as "cli-operator", an administrator: anyone who can run
@@ -28,14 +29,17 @@ from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 
-from eviseal.core.errors import EvisealError, InvalidRequestError, NotBuiltError
+from eviseal.core import codec
+from eviseal.core.clock import SystemClock
+from eviseal.core.errors import ConflictError, EvisealError, InvalidRequestError, NotBuiltError
+from eviseal.core.files import write_new_file
 from eviseal.core.keys import KeyRole, create_key_files, read_passphrase
 from eviseal.core.records import Role
 from eviseal.core.secret_input import read_secret
 from eviseal.server.config import get_settings
 from eviseal.server.db.session import Database
 from eviseal.server.services import cases as case_service
-from eviseal.server.services import identity
+from eviseal.server.services import checkpoints, identity
 from eviseal.server.services.cases import ASSIGNABLE_ROLES
 from eviseal.server.services.context import Actor, RequestContext
 
@@ -130,6 +134,18 @@ def build_parser() -> argparse.ArgumentParser:
         command.add_argument("--username", required=True, help="User to change.")
         command.add_argument("--role", required=True, choices=role_choices, help="Case role.")
         command.set_defaults(handler=handler)
+
+    checkpoint_commands = commands.add_parser(
+        "checkpoints", help="Case checkpoints."
+    ).add_subparsers(required=True, metavar="action")
+    issue = checkpoint_commands.add_parser(
+        "issue", help="Sign a checkpoint for a case's current log tip."
+    )
+    issue.add_argument("--case-id", required=True, help="Case ID.")
+    issue.add_argument(
+        "--out", type=Path, required=True, help="File to write; deliver it apart from the ZIP."
+    )
+    issue.set_defaults(handler=_checkpoints_issue)
     return parser
 
 
@@ -229,6 +245,22 @@ def _cases_unassign(args: argparse.Namespace) -> int:
             role=Role(args.role),
         )
     print(f"{args.username} is no longer {args.role} on case {args.case_id}.")
+    return 0
+
+
+def _checkpoints_issue(args: argparse.Namespace) -> int:
+    """Sign a checkpoint and write its canonical JSON to a new file."""
+    # Check first, so a refused file does not leave an issued checkpoint behind.
+    if args.out.exists():
+        raise ConflictError(f"{args.out} already exists and is never overwritten.")
+    settings = get_settings()
+    with _database() as database:
+        signed = checkpoints.issue_checkpoint(database, settings, SystemClock(), args.case_id)
+    write_new_file(args.out, codec.canonicalize(signed))
+    print(
+        f"Wrote the checkpoint for case {signed.case_id} at entry {signed.entry_number} "
+        f"to {args.out}."
+    )
     return 0
 
 

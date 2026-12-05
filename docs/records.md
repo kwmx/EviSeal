@@ -83,6 +83,7 @@ For an indexed image the certificate also binds `profile`, `leaf_count` and `mer
 - `previous_entry_hash` is the SHA-256 of the canonical bytes of the previous signed entry, signature included. Entry 1 uses 64 zeros.
 - A formal export appends the export event and freezes the log through that entry. The ZIP carries the full log from entry 1, and the manifest's `log_excerpt` signs `last_entry` and `last_entry_hash`. A removed final entry is therefore detected even when the earlier links are intact (T7).
 - Later events are appended to the server's log. They never change a ZIP that was already built.
+- The server stores each entry with its exact canonical bytes and its hash (`server/services/custody_log.py`). Reading the log back checks every stored entry against its hash, so a row edited in the database is caught before export.
 - A checkpoint signs a case, sequence number and entry hash. It travels outside the ZIP. The receiver checks its signature, issuer, case and age, then compares it with its saved history (A4 view 06).
 - A checkpoint's age is in bounds from 0 to the policy's `max_checkpoint_age_s`, inclusive. The pilot proposes 86,400 seconds. Ages of −1 and 86,401 seconds are out of bounds (A4 Appendix B.7).
 

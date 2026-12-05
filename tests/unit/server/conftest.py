@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 from eviseal.core.clock import FixedClock
+from eviseal.core.keys import KeyRole, create_key_files
 from eviseal.core.records import Role
 from eviseal.server.config import Settings
 from eviseal.server.db.base import Base
@@ -22,13 +23,38 @@ from eviseal.server.services import cases, identity
 from eviseal.server.services.context import Actor, RequestContext
 from support.accounts import TEST_PASSWORD, CreateUser
 
+# Test-only passphrase for the session's server keys.
+SERVER_KEY_PASSPHRASE = b"server test key passphrase"
+
+
+@pytest.fixture(scope="session")
+def server_key_files(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """A folder with a system key, a checkpoint key and their passphrase file.
+
+    Created once per test run; key generation is the slow part.
+    """
+    folder = tmp_path_factory.mktemp("keys")
+    (folder / "passphrase").write_bytes(SERVER_KEY_PASSPHRASE + b"\n")
+    for role in (KeyRole.SYSTEM, KeyRole.CHECKPOINT):
+        create_key_files(
+            f"{role}-test",
+            role,
+            folder / f"{role}.key",
+            folder / f"{role}.pub.json",
+            SERVER_KEY_PASSPHRASE,
+        )
+    return folder
+
 
 @pytest.fixture
-def server_settings(tmp_path: Path) -> Settings:
-    """Settings with a temporary database, a low scrypt cost and short limits."""
+def server_settings(tmp_path: Path, server_key_files: Path) -> Settings:
+    """Settings with a temporary database, test keys, a low scrypt cost and short limits."""
     return Settings(
         database_url=f"sqlite:///{tmp_path / 'eviseal.db'}",
         data_dir=tmp_path / "data",
+        system_key_file=server_key_files / "system.key",
+        checkpoint_key_file=server_key_files / "checkpoint.key",
+        key_passphrase_file=server_key_files / "passphrase",
         password_hash_cost=10,
         session_ttl_seconds=3600,
         login_max_failures=3,

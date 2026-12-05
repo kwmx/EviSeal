@@ -79,6 +79,7 @@ Two examples from the stub design. Both trees sort rows by UTF-8 path bytes, so 
 - Read large files in chunks with a size limit (`codec.digest_stream` shows the pattern). Never load a whole evidence file into memory.
 - Never build a filesystem path from user input, a file name supplied at upload, or a path inside a ZIP. Build paths from validated IDs.
 - Open originals read-only. Nothing in eviSeal writes to an original after intake.
+- Write a file that must never replace another, such as a key, checkpoint, ZIP or receipt, with `eviseal.core.files.write_new_file`. It refuses an existing path.
 - docs/security.md has the full rules for uploads, ZIPs and evidence storage.
 
 ## Database models

@@ -11,11 +11,14 @@ from alembic import command
 from alembic.config import Config
 from alembic.script import ScriptDirectory
 
+from eviseal.core import codec
 from eviseal.core.clock import SystemClock
+from eviseal.core.custody import CustodyEvent
+from eviseal.core.records import Checkpoint, CustodyAction, CustodyResult
 from eviseal.server.cli import main
 from eviseal.server.config import get_settings
 from eviseal.server.db.session import Database
-from eviseal.server.services import identity
+from eviseal.server.services import custody_log, identity
 from support.accounts import TEST_PASSWORD
 
 
@@ -138,3 +141,43 @@ def test_admin_commands_report_rule_breaks(
 def test_admin_cannot_be_assigned_as_case_role(migrated: Path) -> None:
     with pytest.raises(SystemExit):
         main(["cases", "assign", "--case-id", "c", "--username", "u", "--role", "admin"])
+
+
+def test_checkpoints_issue_writes_a_signed_file(
+    migrated: Path,
+    server_key_files: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    for role in ("system", "checkpoint"):
+        monkeypatch.setenv(
+            f"EVISEAL_{role.upper()}_KEY_FILE", str(server_key_files / f"{role}.key")
+        )
+    monkeypatch.setenv("EVISEAL_KEY_PASSPHRASE_FILE", str(server_key_files / "passphrase"))
+    get_settings.cache_clear()
+    assert main(["cases", "create", "--case-id", "case-001", "--title", "Pilot case"]) == 0
+
+    settings = get_settings()
+    database = Database.from_settings(settings)
+    try:
+        with database.scope() as session:
+            event = CustodyEvent(
+                case_id="case-001",
+                time="2026-12-12T09:30:00Z",
+                actor="officer.one",
+                action=CustodyAction.INTAKE,
+                result=CustodyResult.SUCCESS,
+            )
+            custody_log.record(session, settings, event)
+    finally:
+        database.dispose()
+
+    out = migrated / "case-001.checkpoint.json"
+    assert main(["checkpoints", "issue", "--case-id", "case-001", "--out", str(out)]) == 0
+    signed = codec.parse_record(out.read_bytes(), Checkpoint)
+    assert (signed.case_id, signed.entry_number) == ("case-001", 1)
+    assert "at entry 1" in capsys.readouterr().out
+
+    # The file is never replaced.
+    assert main(["checkpoints", "issue", "--case-id", "case-001", "--out", str(out)]) == 1
+    assert "never overwritten" in capsys.readouterr().err
