@@ -1,0 +1,160 @@
+# Project metadata, dependencies and tool settings for eviSeal.
+#
+# Install for development (see docs/setup.md):
+#   pip install -c requirements/constraints.txt -e ".[server,frontend,dev]"
+#
+# The base install has only what the companion CLI needs, so a receiving team can
+# verify a ZIP without installing the web stack. Extras add the server, the HTTP
+# client and the frontend.
+
+[build-system]
+requires = ["hatchling==1.33.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "eviseal"
+version = "0.1.0"
+description = "Digital evidence intake, custody records and independent verification of evidence transfers."
+readme = "README.md"
+requires-python = ">=3.12"
+authors = [{ name = "Faisal Alhisan" }]
+# Blocks an accidental upload to PyPI. This is a private capstone project.
+classifiers = ["Private :: Do Not Upload"]
+dependencies = [
+  "cryptography>=46,<52",
+  # A4 section 3.1 names this exact version for RFC 8785 canonical JSON.
+  "rfc8785==0.1.4",
+  "pydantic>=2.11,<3",
+]
+
+[project.optional-dependencies]
+client = ["httpx>=0.28,<1"]
+server = [
+  "fastapi>=0.120,<1",
+  "uvicorn[standard]>=0.38,<1",
+  "sqlalchemy>=2.0.40,<2.2",
+  "alembic>=1.16,<2",
+  "psycopg[binary]>=3.2,<4",
+  "pydantic-settings>=2.10,<3",
+]
+frontend = ["eviseal[client]", "streamlit>=1.50,<2"]
+dev = [
+  "eviseal[client]",
+  "pytest>=9,<10",
+  "ruff==0.17.6",
+  "mypy>=2.4,<3",
+  "import-linter>=2.5,<3",
+  "pre-commit>=4,<5",
+]
+
+[project.scripts]
+eviseal = "eviseal.cli.main:main"
+eviseal-server = "eviseal.server.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/eviseal"]
+
+# ---------------------------------------------------------------------------
+# Ruff: formatting and lint rules. The "D" rules enforce docstrings and the "S"
+# rules flag common security mistakes (bandit).
+# ---------------------------------------------------------------------------
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = [
+  "E", "W", "F",  # pycodestyle and pyflakes
+  "I",            # import order
+  "B",            # likely bugs
+  "UP",           # modern syntax
+  "S",            # security (bandit)
+  "D",            # docstrings
+  "N",            # naming
+  "SIM",          # simpler code
+  "C4",           # comprehensions
+  "PTH",          # pathlib over os.path
+  "RUF",          # ruff-specific checks
+]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.per-file-ignores]
+# Tests still need a module docstring (D100) but not one per test function.
+# Tests may use assert (S101) and obvious fake secrets such as "test-token" (S105, S106).
+"tests/**" = ["S101", "S105", "S106", "D101", "D102", "D103", "D104", "D105", "D106", "D107"]
+"migrations/**" = ["D103"]
+
+# ---------------------------------------------------------------------------
+# mypy: strict typing for everything under src/.
+# ---------------------------------------------------------------------------
+[tool.mypy]
+python_version = "3.12"
+files = ["src"]
+strict = true
+plugins = ["pydantic.mypy"]
+
+[tool.pydantic-mypy]
+init_forbid_extra = true
+init_typed = true
+warn_required_dynamic_aliases = true
+
+# ---------------------------------------------------------------------------
+# pytest
+# ---------------------------------------------------------------------------
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers --import-mode=importlib"
+markers = [
+  "scenario(id): test for an A4 Appendix B scenario, for example scenario('T1')",
+  "slow: takes more than a few seconds, such as large fixtures",
+  "needs_sleuthkit: needs fls and icat from The Sleuth Kit on PATH",
+]
+
+# ---------------------------------------------------------------------------
+# import-linter: the layer rules from docs/architecture.md. CI fails if a module
+# imports across a boundary it should not cross.
+# ---------------------------------------------------------------------------
+[tool.importlinter]
+root_package = "eviseal"
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+name = "Shared core depends on no application layer"
+type = "forbidden"
+source_modules = ["eviseal.core"]
+forbidden_modules = [
+  "eviseal.server", "eviseal.cli", "eviseal.client", "eviseal.frontend", "eviseal.contracts",
+]
+
+[[tool.importlinter.contracts]]
+name = "Shared core and companion CLI stay free of the web and database stack"
+type = "forbidden"
+source_modules = ["eviseal.core", "eviseal.cli"]
+forbidden_modules = ["sqlalchemy", "alembic", "fastapi", "starlette", "uvicorn", "streamlit", "httpx"]
+
+[[tool.importlinter.contracts]]
+name = "Companion CLI works offline without the central server"
+type = "forbidden"
+source_modules = ["eviseal.cli"]
+forbidden_modules = ["eviseal.server", "eviseal.client", "eviseal.frontend", "eviseal.contracts"]
+
+[[tool.importlinter.contracts]]
+name = "Frontend reaches the backend only through the HTTP client"
+type = "forbidden"
+source_modules = ["eviseal.frontend"]
+forbidden_modules = ["eviseal.server", "eviseal.cli", "sqlalchemy"]
+
+[[tool.importlinter.contracts]]
+name = "HTTP client and API contracts never import server internals"
+type = "forbidden"
+source_modules = ["eviseal.client", "eviseal.contracts"]
+forbidden_modules = ["eviseal.server", "eviseal.cli", "eviseal.frontend"]
+
+[[tool.importlinter.contracts]]
+name = "Server never depends on the user-facing apps"
+type = "forbidden"
+source_modules = ["eviseal.server"]
+forbidden_modules = ["eviseal.cli", "eviseal.client", "eviseal.frontend"]

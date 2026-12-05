@@ -1,0 +1,103 @@
+# Security baseline
+
+eviSeal handles evidence and signs records that other teams rely on, so the pilot starts from a secure baseline even though it uses only synthetic and public test data. Every pull request is reviewed against this page. If a change needs an exception, write it down in the pull request and get the owner of this page (Faisal) to approve it.
+
+## Threat model in brief
+
+From A1 section 1.3 and A4 section 7:
+
+- An outsider may alter, replay or misroute an exported ZIP, rewrite unsigned hashes, or supply a stale package.
+- An insider may try to release an item without permission, approve their own request, or export more than a grant allows.
+- Uploads, transfer media, ZIP contents and keys found inside a package are untrusted.
+- We assume the endpoints, private keys and local trust settings are protected. Breaking the cryptography or compromising the signing service is outside the pilot's claims.
+- Our records start at intake. We cannot prove what happened to a working copy offline, and we do not claim legal admissibility.
+
+## Keys and secrets
+
+- Private keys, passwords, tokens and `.env` files never enter Git. `.gitignore` blocks the common names and the pre-commit `detect-private-key` hook blocks key material. If a secret is committed anyway, treat it as exposed: revoke it, replace it, and tell the team. Deleting the commit does not undo the exposure.
+- Keys are separated by role (system, checkpoint, receiver). The receiving team's key never sits on the central server.
+- Private key files are encrypted with a passphrase and readable only by their owner (mode 0600 on Linux and macOS).
+- Only public keys are shared. Each verifier pins the public keys it trusts in its own policy file.
+- `SigningKey` hides the private key from `repr()`. Keep it that way, and never log key material.
+- Test keys are generated per test run or per repetition and thrown away afterwards (A4 section 5.3).
+- The database URL is a `SecretStr` in the settings, so printing the settings does not reveal the password.
+
+## Authentication and authorization
+
+- Passwords are hashed with scrypt (A4 section 3.3) through Python's `hashlib.scrypt`, with a random salt per password. Only the hash is stored. FAI-3 fixes the cost parameters and records them with each hash so they can be raised later.
+- Session tokens come from `secrets.token_urlsafe`, expire after `EVISEAL_SESSION_TTL_SECONDS` and are stored only as hashes. Tokens travel in the `Authorization: Bearer` header, never in a URL.
+- Every permission decision happens in `eviseal.server.services`. Routes and the frontend never decide.
+- Deny by default. Check the actor's current role and case assignment on every request. Seeing an item in a list never grants access to its content.
+- Recheck grants at the moment of release, not only when they were issued.
+- Log every denied attempt in the custody chain with the actor, item and action, then raise `AuthorizationError`. Commit the denial in its own unit of work first; the request's main unit of work rolls back when the error passes through it.
+- Leaders cannot approve their own requests. Each action (access, download, export) needs its own approval.
+
+## Uploads and evidence storage
+
+- Uploads are streamed to disk in bounded chunks and never held whole in memory. docs/uploads.md has the protocol and its limits.
+- Unfinished uploads live in a staging folder apart from the originals.
+- After intake, an original is read-only and nothing writes to it again. Working copies and exports are separate files.
+- Storage paths are built from validated IDs, never from user-supplied file names.
+- Evidence is never executed or opened by a program that might execute it. Image parsing (fls, icat) runs on an isolated read-only copy with time and resource limits. If parsing fails, the original is kept and coverage is marked incomplete.
+
+## ZIP handling at the receiver
+
+From A4 section 3.5 and Appendix B.7:
+
+- Freeze the exact received bytes within an input size limit, then hash and measure that frozen copy. Every later check reads the frozen copy.
+- Reject absolute paths, `..` segments, drive letters and backslashes, duplicate or colliding names, links, encrypted members and members whose expansion ratio is too high.
+- Enforce limits on entry count, total expanded size and processing time while streaming.
+- Never extract to a path chosen by the ZIP, never unpack nested archives, and never run anything from the ZIP.
+- An interrupted read, an unreadable ZIP or an oversized input ends with an input error and no decision or receipt.
+- A fully read ZIP with unsafe content gets a Reject decision, with the reason recorded and a signed receipt (A4 Appendix B.7).
+
+## Database
+
+- Use the SQLAlchemy ORM or expressions only. Never format values into SQL strings.
+- Review every generated migration before committing it.
+- The database container has no published port; only the backend reaches it.
+
+## HTTP API
+
+- The pilot binds to 127.0.0.1. Docker Compose publishes ports on 127.0.0.1 only.
+- Every response carries `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` and `Cache-Control: no-store`.
+- CORS allows only the origins in `EVISEAL_ALLOWED_ORIGINS`, without credentials.
+- Error replies use the `ErrorResponse` shape and never include stack traces or internal paths. A malformed request names the bad fields but never echoes the submitted values. Unknown errors are logged on the server and become a generic 500.
+- Request bodies are capped at `EVISEAL_REQUEST_MAX_BYTES` (1 MiB by default). The upload API is exempt from that cap and enforces its own chunk and total limits. An endpoint that needs a tighter limit sets its own.
+- Turn off the interactive docs (`EVISEAL_API_DOCS_ENABLED=false`) on any shared deployment.
+- HTTPS for login, pages, API calls and downloads is required before hosted use (A4 section A.6, Semester 2).
+
+## Logging and errors
+
+- Never log passwords, tokens, private keys, database URLs or evidence content.
+- Exception messages must be safe to show a user.
+- Log denied attempts and failures with IDs, so an auditor can follow them without seeing evidence.
+
+## Dependencies and supply chain
+
+- `requirements/constraints.txt` pins the exact version of every runtime and development dependency, for Windows, Linux and macOS. CI and the Docker images install with it.
+- The build backend (hatchling) is pinned in `pyproject.toml`. Its own dependencies are not pinned, and no file hashes are checked yet. Hash-checked installs are a Semester 2 step.
+- Docker base images are pinned by digest. GitHub Actions and pre-commit hooks are pinned by commit SHA, with the version in a comment.
+- New dependencies need a reason in the pull request and a license check.
+- The name `eviseal` is not registered on PyPI. Never run `pip install eviseal` without a path; install from the repository checkout (`pip install .`) or from a wheel built from a tagged commit, or pip may fetch an unrelated package published under that name.
+
+## Containers
+
+- Containers run as an unprivileged user (UID 10001), with `no-new-privileges` set. The backend and frontend drop all Linux capabilities.
+- `.dockerignore` keeps `.env`, keys, evidence and test data out of images.
+- The frontend image installs only the frontend's dependencies: no database driver, FastAPI or uvicorn. The server code is present in the package but cannot run there.
+
+## Data handling
+
+- The pilot uses only synthetic files and public test images such as NIST CFReDS DFR-15. No real case data, ever.
+- Keep untouched reference copies of fixtures apart from working copies.
+- Share sanitized results and public keys only. Remove temporary copies and test secrets when the test setup is retired (A4 Appendix D.1).
+
+## Before merging, check
+
+- No secret, key, password or real evidence in the diff.
+- Every new permission path denies by default, logs the denial and is tested for both outcomes.
+- Every new read of untrusted input has a size limit.
+- No new path is built from user input or ZIP contents.
+- No raw SQL built from strings.
+- Error messages reveal nothing internal.

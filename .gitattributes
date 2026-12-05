@@ -1,0 +1,17 @@
+# Line endings and binary handling.
+#
+# Every text file is stored and checked out with LF endings on all systems. In A3
+# a Windows checkout turned harness/cases.csv into CRLF and split its rows, so the
+# whole repository uses LF from the start.
+* text=auto eol=lf
+
+# Binary content: never convert, never diff as text.
+*.zip  binary
+*.img  binary
+*.dd   binary
+*.raw  binary
+*.E01  binary
+*.png  binary
+*.jpg  binary
+*.pdf  binary
+*.sqlite binary

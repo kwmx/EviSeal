@@ -1,0 +1,55 @@
+# Expected outcomes for the 51 A4 pilot scenarios, taken from A4 Appendix B.
+# Fixed before testing. Change a row only by team agreement, recorded in the pull request.
+# Lines starting with # are comments; skip them when reading this file.
+id,stage,group,expected,requirements,condition
+N1,receiver,valid,Accept,RQ1 RQ2 RQ3 RQ4 RQ7 RQ11 RQ13,Intact package with all required approvals and trusted inputs
+N2,receiver,valid,Accept,RQ1 RQ6,Authorized current export matches the trusted checkpoint
+N3,receiver,valid,Accept,RQ1 RQ9,Authorized ext4 extraction matches the rebuilt inventory
+V1,receiver,valid,Accept,RQ1 RQ5 RQ8 RQ11,"Assigned leader approves the requested item, version and action; export actor authorized (release then Accept)"
+T1,receiver,integrity,Reject,RQ2,One bit of an exhibit changed
+T2,receiver,integrity,Reject,RQ2,A manifest-listed ZIP member is missing
+T3,receiver,integrity,Reject,RQ3,Signature fails under the configured verification key
+T4,receiver,integrity,Hold,RQ3 RQ7,No trusted sender verification key; no mandatory check has failed
+T5,receiver,integrity,Reject,RQ3,Signer is explicitly unauthorized for this record
+T6,receiver,integrity,Reject,RQ3,Case ID edited in a signed manifest
+T7,receiver,integrity,Reject,RQ2 RQ4,Last custody entry removed from the signed snapshot
+C1,receiver,integrity,Reject,RQ3 RQ11,Signature bytes corrupted
+C2,receiver,integrity,Reject,RQ4 RQ11,Custody log entry altered
+C3,receiver,integrity,Reject,RQ2 RQ3,"Exhibit changed, member digest and root recomputed, old signature kept on the rewritten manifest"
+S1,receiver,screening,Reject,RQ13,"Unsafe member path, including an absolute path or '..'"
+S2,receiver,screening,Reject,RQ13,Duplicate ZIP member name
+S3,receiver,screening,Reject,RQ13,Admitted ZIP has a member whose expansion exceeds the configured ratio
+P1,receiver,freshness,Hold,RQ6,Authenticated checkpoint lies beyond the supplied log; no proof of supersession
+P2a,receiver,freshness,Hold,RQ6,Older export misses the checkpoint; no proof of supersession
+P2b,receiver,freshness,Reject,RQ5 RQ6,Same older export as P2a; an authenticated reference proves it was superseded
+P3,receiver,freshness,Hold,RQ6 RQ7,Checkpoint source offline and no usable trusted copy
+F0,receiver,freshness,Hold,RQ6 RQ7,No external checkpoint supplied on first contact with the case
+F1,receiver,freshness,Hold,RQ6,Only checkpoint exceeds the local maximum age
+F2,receiver,freshness,Hold,RQ6 RQ7,Only checkpoint is unsigned or its key is unpinned
+F3,receiver,freshness,Hold,RQ6,Only the package log tip is offered as the checkpoint
+F4,receiver,freshness,Hold,RQ6 RQ14,"After restart, valid checkpoint is older than the highest trusted one; no conflict proven"
+F5,receiver,freshness,Reject,RQ6 RQ14,"After restart, trusted checkpoint conflicts with a saved hash for the same case and sequence"
+P4,receiver,context,Reject,RQ5,Valid signature on a package for a different case
+P5,receiver,context,Reject,RQ3 RQ4,Required intake event is unsigned
+P6,receiver,context,Hold,RQ7,Required external bytes unavailable at the verifier; member list complete
+P7,receiver,context,Reject,RQ5,Valid package for a different recipient
+P8,receiver,context,Reject,RQ2 RQ6 RQ7,Confirmed exhibit mismatch and no trusted checkpoint
+A1,receiver,approval,Reject,RQ8,Signed approval names a different actor from the one in the signed custody event
+A2,receiver,approval,Reject,RQ8,Exported item has no matching signed approval
+A3,sender,approval,Release blocked,RQ8,Sender tries to export an item with an access-only approval; no ZIP released
+A3r,receiver,approval,Reject,RQ8,Separately prepared lab ZIP holds an item with only an access grant
+A4,receiver,approval,Reject,RQ8,Requester approves their own request
+A5,receiver,approval,Reject,RQ8,Approver has the wrong role
+A6,receiver,approval,Reject,RQ8,Approver is not assigned to the case
+A7,receiver,approval,Reject,RQ8,Approval applies to a different item version
+I1a,receiver,image,Reject,RQ9,Complete verified inventory for the claimed path and profile excludes the claimed file
+I1b,receiver,image,Hold,RQ7 RQ9,Claim is outside the supported profile or coverage cannot be established
+I2,receiver,image,Reject,RQ2 RQ9,Claimed file digest differs from its inventory entry
+I3,receiver,image,Reject,RQ9,Bytes match but the claimed in-scope path does not
+I4,receiver,image,Accept,RQ1 RQ9,Valid hard-link claim: two CFReDS paths share one inode
+R0,receipt,receipt,Valid receipt,RQ10,Receiver signature and all receipt bindings match
+R1,receipt,receipt,Invalid receipt,RQ10,Receipt field changed after signing
+R2,receipt,receipt,Invalid receipt,RQ10,Receipt signed with a substituted receiving key
+R3,receipt,receipt,Invalid receipt,RQ10,Valid signed receipt presented for another archive
+X1,retry,retry,Prior result,RQ14,"After restart, same authenticated sender and transfer ID refer to the same accepted bytes"
+X2,retry,retry,Reject conflict,RQ5 RQ14,"After restart, same authenticated sender and transfer ID refer to a different archive hash"

@@ -1,0 +1,48 @@
+# Files Git should never track in this repository.
+#
+# Keys, passwords and real evidence must never reach Git. If you add a new place
+# where secrets or evidence live, add it here in the same pull request.
+
+# Secrets and keys
+.env
+*.key
+*.pem
+*.p8
+*.pfx
+keys/
+secrets/
+
+# Runtime data: database, evidence store, uploads, receiver store
+var/
+
+# Evidence images and generated fixtures (see fixtures/README.md)
+fixtures/generated/
+*.img
+*.dd
+*.raw
+*.E01
+*.aff4
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+venv/
+
+# Tool caches
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.import_linter_cache/
+.coverage
+htmlcov/
+
+# Editors and operating systems
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db

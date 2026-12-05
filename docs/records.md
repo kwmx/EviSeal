@@ -1,0 +1,143 @@
+# Record formats
+
+This page describes schema `eviseal-0.1`: how records are encoded, signed, linked and packaged. The server and the companion CLI must produce identical bytes for the same record, so every rule here is part of the contract between them.
+
+The models in `src/eviseal/core/records.py` are the authoritative field definitions. This page explains them and records the choices behind them.
+
+Status: draft. The team freezes the schema on 6 December 2026 (A1 objective O3, task FAI-1), together with the trust and receipt policies, the ZIP limits and the ext4 profile. The open items at the end of this page must be settled before then. After the freeze, any change needs a new schema version and agreement from all three members in the pull request.
+
+## Encoding
+
+| Rule | Detail |
+| --- | --- |
+| Canonical form | RFC 8785 (JCS), produced with `rfc8785` 0.1.4. The library is checked against the RFC examples in FAI-1. |
+| Numbers | Integers only, within ±(2⁵³ − 1). Floats are never allowed. |
+| Text | UTF-8. JCS does not normalize Unicode, so strings are compared exactly as stored. |
+| Digests | SHA-256 as 64 lowercase hex characters. |
+| Signatures | Ed25519 (64 bytes) as 128 lowercase hex characters. |
+| Timestamps | UTC with whole seconds, written `YYYY-MM-DDTHH:MM:SSZ` by `eviseal.core.clock.format_timestamp`. |
+| IDs and account names | 1 to 128 characters: ASCII letters, digits, `.`, `_` and `-`, starting and ending with a letter or digit. Windows device names such as `CON` or `NUL` are refused, because IDs become file names. |
+| Optional fields | Always present, as `null` when empty, so every record of one type has the same keys. |
+| JSON names | Taken from the model aliases, for example `type` and `schema`. Input is accepted under these names only. |
+| Parsing | JSON from outside the process (ZIP members, checkpoint files) is read only with `codec.parse_record`, which rejects duplicate keys before validating. |
+
+Only JSON records are canonicalized. Evidence bytes are hashed exactly as received, with no change to encoding or line endings (A1 Appendix B).
+
+## Signing
+
+Every signed record carries `type`, `schema`, `signer_key_id` and `signature`. The signature covers the canonical bytes of every other field, including `type`, `schema` and `signer_key_id` (A4 view 07). Build the signing input with `codec.canonicalize(record, exclude={"signature"})`; never assemble it by hand.
+
+The verifier looks up `signer_key_id` in the key ring built from its own policy and checks that the key holds the right role for the record type.
+
+| Situation | Result | Scenario |
+| --- | --- | --- |
+| Signature verifies with an authorized key | Verified | N1 |
+| No trusted key for this signer | Inconclusive | T4 |
+| Signature fails with the configured key | Failed | T3 |
+| Signer is known and explicitly not authorized for this record | Failed | T5 |
+| Key supplied inside the ZIP | Ignored | A4 section A.4 |
+
+## Record catalogue
+
+Signed records are signed by the key role shown. Field types and limits are in `records.py`.
+
+| Record | Signed by | Fields |
+| --- | --- | --- |
+| `IntakeCertificate` | system | case_id, item_id, version, file_name, size, sha256, intake_time, officer, coverage, profile, leaf_count, merkle_root |
+| `Inventory` | system | case_id, item_id, version, image_sha256, profile, leaf_count, merkle_root, files |
+| `CustodyEntry` | system | case_id, entry_number, previous_entry_hash, time, actor, action, result, item_id, version, request_id, details |
+| `Checkpoint` | checkpoint | case_id, issuer, issue_time, entry_number, entry_hash |
+| `Approval` | system | approval_id, request_id, case_id, item_id, version, requester, approver, approver_role, permitted_action, time |
+| `Manifest` | system | sender, recipient, export_actor, case_id, transfer_id, policy_version, members, member_count, package_root, log_excerpt |
+| `VerificationReport` | not signed, hashed | archive_sha256, archive_length, policy_version, roster_version, checkpoint_sha256, checks, inapplicable_checks, decision, reasons, report_sha256 |
+| `Receipt` | receiver | receipt_id, receiver_id, time, case_id, transfer_id, archive_sha256, archive_length, report_sha256, policy_version, decision, reasons |
+
+Rows inside trees are not signed on their own. The record that holds their root is signed.
+
+| Row | Used in | Fields |
+| --- | --- | --- |
+| `FileEntry` | Image inventory | path, inode, type (regular or symlink), size, sha256 (regular files), link_target (symbolic links) |
+| `PackageMember` | Package tree | path, size, sha256, item_id, version, request_id, approval_id, approved_investigator, claim |
+| `ExtractionClaim` | Inside a `PackageMember` | source_item_id, source_version, path, size, sha256 |
+
+### Models check shape, never meaning
+
+A model rejects a malformed digest, a float or an unknown field. It accepts a manifest whose `member_count` is wrong, an approval whose approver is also the requester, or a log excerpt that points at the wrong hash. Those are verification outcomes with their own reasons (Reject for the wrong count in A4 Appendix B.7, and for scenarios A4 and T7), so the check functions must receive them. If the model refused them, a tampered ZIP would end in a parse error instead of a reasoned decision.
+
+### Intake certificate and inventory
+
+`sha256` in the certificate covers every byte of the item. `coverage` says how much eviSeal can vouch for beyond that hash:
+
+| Value | Meaning |
+| --- | --- |
+| `opaque` | Preserved and hashed only. Internal content is unsupported. |
+| `complete` | The inventory lists every in-scope file under the profile. |
+| `incomplete` | Indexing ran but could not read everything in scope. Claims that depend on the gap stay unresolved (I1b). |
+
+For an indexed image the certificate also binds `profile`, `leaf_count` and `merkle_root`. If indexing finishes after intake, a linked `Inventory` record carries those values and the original certificate stays as issued (A4 section A.1).
+
+## Custody chain
+
+- Entries are numbered from 1 with no gaps.
+- `previous_entry_hash` is the SHA-256 of the canonical bytes of the previous signed entry, signature included. Entry 1 uses 64 zeros.
+- A formal export appends the export event and freezes the log through that entry. The ZIP carries the full log from entry 1, and the manifest's `log_excerpt` signs `last_entry` and `last_entry_hash`. A removed final entry is therefore detected even when the earlier links are intact (T7).
+- Later events are appended to the server's log. They never change a ZIP that was already built.
+- A checkpoint signs a case, sequence number and entry hash. It travels outside the ZIP. The receiver checks its signature, issuer, case and age, then compares it with its saved history (A4 view 06).
+- A checkpoint's age is in bounds from 0 to the policy's `max_checkpoint_age_s`, inclusive. The pilot proposes 86,400 seconds. Ages of −1 and 86,401 seconds are out of bounds (A4 Appendix B.7).
+
+## Merkle trees
+
+eviSeal builds two separate trees with the same rules (A4 Appendix A.2).
+
+| Tree | Rows | Root is bound in |
+| --- | --- | --- |
+| Image inventory | One `FileEntry` per in-scope path under the profile | Intake certificate or linked inventory |
+| Package | One `PackageMember` per ZIP member, except the manifest | Manifest (`package_root`, `member_count`) |
+
+1. Sort the rows by the raw UTF-8 bytes of `path` with `merkle.order_by_path`. For valid UTF-8 this matches Python's code-point order, but other languages often sort strings by UTF-16 units, which differs for characters outside the Basic Multilingual Plane. Encoding to bytes states the rule exactly and fails loudly on a name that is not valid UTF-8.
+2. Encode each row as a leaf: wrap it in a `TreeLeaf` with its own `type` and `schema`, then take the JCS bytes. The wrapper keeps an image row and a package row from ever producing the same leaf.
+3. Hash with RFC 9162 section 2.1.1. A leaf hash is SHA-256(0x00 ‖ leaf). A node hash is SHA-256(0x01 ‖ left ‖ right). With n leaves, split at the largest power of two below n. An empty tree's root is SHA-256 of no bytes.
+
+The verifier recomputes the root from the rows it received and compares both the root and the count with the signed values. The manifest stays out of the package tree so it never hashes into its own root.
+
+## ZIP layout
+
+Draft for task FAI-7. Member names are built from validated IDs only, so a user-supplied file name never becomes a path. The original file name stays in the intake certificate.
+
+```text
+manifest.json                                   signed Manifest, left out of the package tree
+exhibits/<item_id>-v<version>                   exhibit bytes exactly as stored
+records/certificates/<item_id>-v<version>.json  IntakeCertificate
+records/inventories/<item_id>-v<version>.json   Inventory, when an image claim needs it
+records/approvals/<approval_id>.json            Approval
+records/custody.jsonl                           full case log, one signed entry per line
+```
+
+The ZIP has no directory entries, links or encrypted members. After the ZIP is finalized, the server hashes the whole file. That hash appears in the receipt, never inside the ZIP.
+
+## Receiver records
+
+`VerificationReport.report_sha256` is the SHA-256 of the canonical report without that field. Compute it only with `eviseal.core.receipt.report_digest`.
+
+The receipt binds the archive's SHA-256 and length, the report digest, the decision, the reasons and the policy version the receiver applied. `case_id` and `transfer_id` hold authenticated values only, or `null` when the receiver could not authenticate them. A failed receipt check never changes the earlier transfer decision (A4 Appendix B.5).
+
+## Open items before the 6 December freeze
+
+| Item | Draft choice | Decides |
+| --- | --- | --- |
+| Custody action list | intake, index, request, approve, refuse, release_copy, export | Faisal |
+| Coverage values | opaque, complete, incomplete | Adel and Faisal |
+| ext4 profile name, and how a path that is not valid UTF-8 is written | `raw-ext4-1`; encoding to be chosen | Adel |
+| Manifest signature | Embedded in `manifest.json`, so only one member is excluded from the tree | Faisal |
+| ZIP layout and compression method | Layout above; compression to be measured against the 64 KiB overhead budget | Faisal |
+| Checkpoint key | Separate role; the pilot may give the system key both roles | Faisal and Saeed |
+| Report field for inapplicable checks | `inapplicable_checks`, a list of check names | Saeed |
+| CLI exit codes for runs with no decision | 1 for signing or storage failure, 2 for input error | Saeed |
+| Signature encoding | Lowercase hex | Faisal |
+
+## Changing the format
+
+1. Open a pull request that changes `records.py`, `constants.py` and this page together.
+2. Before the freeze, any member can propose a change; the owner listed above decides.
+3. After the freeze, bump `SCHEMA_VERSION`, explain the change in the pull request and get approval from both other members. Regenerate the JSON Schema files in `schemas/`.
+4. Rerun the 8 December integration fixture to confirm that both ends still produce the same canonical bytes (A4 Appendix D, integration risk).

@@ -1,0 +1,43 @@
+# Issue form for one pilot task from docs/plan.md.
+name: Task
+description: One task from docs/plan.md, such as FAI-3 or SAE-1.
+title: "<task ID>: <short description>"
+labels: ["task"]
+body:
+  - type: input
+    id: task_id
+    attributes:
+      label: Task ID
+      description: The ID from docs/plan.md.
+      placeholder: FAI-3
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope
+      description: What this task builds, and the A4 views or sections it follows.
+    validations:
+      required: true
+  - type: input
+    id: scenarios
+    attributes:
+      label: Scenarios
+      description: A4 scenario IDs this task makes runnable, or "None".
+  - type: input
+    id: depends_on
+    attributes:
+      label: Depends on
+      description: Task IDs that must land first.
+  - type: input
+    id: target
+    attributes:
+      label: Target merge date
+      placeholder: 2026-12-07
+  - type: textarea
+    id: done
+    attributes:
+      label: Done when
+      description: Checks that show the task is complete.
+    validations:
+      required: true

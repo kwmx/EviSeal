@@ -1,0 +1,138 @@
+# Architecture
+
+eviSeal has two programs that share one core. The central server manages cases for every user: it keeps evidence, records custody, handles approvals and builds formal export ZIPs. The companion CLI runs on the receiving team's computer and decides whether to accept an exported ZIP. Both use the same record formats and algorithms from `eviseal.core`, and each has its own keys and its own state.
+
+This page maps the A4 design onto the code. The A4 views it cites are in the A4 technical design document.
+
+## Components
+
+```mermaid
+flowchart LR
+  subgraph server["Central server (Docker Compose)"]
+    fe["Streamlit frontend<br/>eviseal.frontend"] -->|"HTTP via eviseal.client"| api["HTTP API<br/>eviseal.server.api"]
+    admin["Admin commands<br/>eviseal.server.cli"] --> svc
+    api --> svc["Services<br/>eviseal.server.services"]
+    svc --> db[("Case database<br/>eviseal.server.db")]
+    svc --> store[("Evidence store<br/>eviseal.server.storage")]
+    svc --> core1["Shared core<br/>eviseal.core"]
+  end
+  svc -. "signed ZIP<br/>(handoff folder)" .-> cli
+  svc -. "signed checkpoint<br/>(separate channel)" .-> cli
+  subgraph receiver["Receiving computer"]
+    cli["Companion CLI<br/>eviseal.cli"] --> core2["Shared core<br/>eviseal.core"]
+    cli --> rstore[("Receiver store")]
+  end
+```
+
+| Package | A4 component | Owner |
+| --- | --- | --- |
+| `eviseal.core` | Sender core, the five interfaces of view 07, receipts | Faisal (ext4 module: Adel; check functions: Saeed) |
+| `eviseal.server.services` | Central backend, +2 item approval, export authorization, package and release, case checkpoint | Faisal |
+| `eviseal.server.services.intake`, `.indexing`, `eviseal.server.storage` | Intake, +1 ext4 index, evidence store | Adel |
+| `eviseal.server.api`, `eviseal.server.cli` | HTTP layer and admin commands over the services | Faisal |
+| `eviseal.contracts`, `eviseal.client` | Request and response shapes, and the HTTP client | Faisal |
+| `eviseal.frontend` | Basic Streamlit frontend (A1 objective O4) | Adel |
+| `eviseal.cli` | Archive screen, core verifier, +3 receiver decision, report, receiver store | Saeed |
+
+`.github/CODEOWNERS` routes reviews by the same split.
+
+## Layers and import rules
+
+Each layer may import only the layers below it. CI runs import-linter with the contracts in `pyproject.toml` and fails the build if a rule breaks.
+
+| Layer | May import | Must never import |
+| --- | --- | --- |
+| `eviseal.core` | Standard library, `cryptography`, `rfc8785`, `pydantic` | Any other eviSeal package, web or database libraries |
+| `eviseal.cli` | `eviseal.core` | Server, client, frontend, contracts, web or database libraries |
+| `eviseal.contracts` | `pydantic` | Server, CLI, client, frontend |
+| `eviseal.client` | `eviseal.contracts`, `eviseal.core`, `httpx` | Server, CLI, frontend |
+| `eviseal.frontend` | `eviseal.client`, `eviseal.contracts`, `eviseal.core`, `streamlit` | Server, CLI, `sqlalchemy` |
+| `eviseal.server` | `eviseal.core`, `eviseal.contracts`, web and database libraries | CLI, client, frontend |
+
+Two of these rules protect security. The frontend cannot open the database or call a service directly, so every user action passes through the backend's checks. The CLI cannot depend on the server, so a receiving team can verify a ZIP offline with only the base package installed (`pip install .` from the repository, with no extras).
+
+## Inside the server
+
+The backend has one place where permission decisions happen: `eviseal.server.services`.
+
+| Part | Path | What it does |
+| --- | --- | --- |
+| HTTP API | `server/api` | FastAPI routes authenticate the caller, parse the request into a model from `eviseal.contracts.api`, call one service function and return a contract model. A route holds no business rule. |
+| Admin commands | `server/cli.py` | The `eviseal-server` program sets up the pilot's users, cases and keys, runs migrations and starts the API. It calls the same services as the API. |
+| Services | `server/services` | Every role check, grant check and custody rule. The header of `server/services/__init__.py` lists the rules every service follows. |
+| Case database | `server/db` | SQLAlchemy ORM models, one module per area, with Alembic migrations. SQLite for tests and local work, PostgreSQL in Docker. |
+| Evidence store | `server/storage` | Read-only originals, separate working copies, export ZIPs, and a staging area for unfinished uploads. |
+
+Services take a `RequestContext` (`server/services/context.py`) that carries the acting user and a clock. They never read the time from the system directly, which keeps age checks testable.
+
+## Two ways evidence leaves the server
+
+A4 keeps working copies and formal exports apart.
+
+### Working copy
+
+An investigator asks for a download of one item version (A4 view 13). The request stays Pending until the assigned leader approves or refuses it. At download time the backend rechecks the user, grant, item, version and action, releases a separate copy and logs the release. There is no ZIP and no Accept, Hold or Reject decision.
+
+### Formal export
+
+The export actor picks items and names a recipient (A4 views 04 and 08). The backend then:
+
+1. Checks the export actor and an export grant for every item. A download grant does not authorize an export (scenario A3).
+2. Confirms the recipient may receive the items and the full case log.
+3. Appends the export event and freezes the case log through that entry.
+4. Builds the package rows, signs the manifest with the member list, count, root and log tip, writes the ZIP and hashes the finished file.
+5. Rechecks access and places the ZIP in the handoff folder. The pilot simulates the folder's access restriction.
+6. Publishes a signed case checkpoint through a separate channel.
+
+If any right is unconfirmed, the backend logs the refusal and releases no ZIP bytes.
+
+## Inside the companion CLI
+
+`eviseal verify <zip> --policy <file> --signing-key <file> --store <dir> [--checkpoint <file>]` runs the receiver flow from A4 views 05, 06 and 09. The signing key is the receiving team's private key for receipts, and the store keeps the receiver's state, archives and audit log.
+
+1. Freeze the exact ZIP within the input limit and record its SHA-256 and length. A missing, unreadable or oversized input ends with an input error and no decision.
+2. Read the trusted inputs: the local policy, pinned public keys, the separate checkpoint and saved history.
+3. Screen paths and limits. Unsafe structure stops the reading of that member and is recorded as a failed check, so the decision is Reject (S1 to S3).
+4. Verify signatures, the member list and count, the package root, the member hashes and the custody chain.
+5. Check the sender, case, transfer, recipient, items and versions, then grants, roles, history and image claims.
+6. Decide. Reject if any required check failed, otherwise Hold if any is unresolved, otherwise Accept.
+7. Hash the report, sign the receipt with the receiving team's key, and commit the archive reference, report, receipt and audit entry together.
+8. Publish the report and receipt only after the commit succeeds. Exit 0 for Accept, 3 for Hold, 4 for Reject.
+
+The ZIP cannot change the receiver's rules. Keys, expected IDs, the roster and the required checks come from the local policy file only, and a key found inside a ZIP is never trusted.
+
+## Trust boundaries
+
+| Input | Trusted? | Why |
+| --- | --- | --- |
+| Uploaded evidence bytes | No | Hashed and preserved as received; never executed or parsed outside an isolated read-only copy |
+| Acquisition details from the officer | No | Recorded as supplied claims, kept apart from eviSeal's own observations |
+| An exported ZIP at the receiver | No | Screened with bounded reads, then checked against local policy |
+| A checkpoint file at the receiver | Only after verification | Must match the expected case, a pinned key, the issuer and the age limit |
+| Keys or addresses inside a ZIP | Never | A package cannot vouch for itself (A4 section A.4) |
+| Receiver policy and pinned keys | Yes | Set up locally by the receiving team |
+| Session tokens | After validation | Checked on every request; only their hashes are stored |
+
+The pilot assumes that the endpoints, the private keys and the local trust settings are protected (A4 section 7). Assurance starts at intake.
+
+## Keys
+
+| Key | Held by | Signs |
+| --- | --- | --- |
+| System signing key | Central server | Intake certificates, inventories, approvals, custody entries, manifests |
+| Checkpoint key | Central server | Case checkpoints. The pilot may use the system key for this role |
+| Receiver signing key | Receiving team | Receipts |
+
+Public keys are shared with whoever must verify. Private keys stay outside the repository. docs/security.md has the handling rules.
+
+## Deployment
+
+`docker-compose.yml` runs three containers: PostgreSQL, the backend and the frontend. Ports bind to 127.0.0.1 only and the database has no published port. The containers run as an unprivileged user with Linux capabilities dropped. Large uploads go from the browser straight to the backend (docs/uploads.md).
+
+The companion CLI is not part of the stack. It installs on the receiving computer with `pip install` and needs no server.
+
+HTTPS, hosted access and public key discovery through `/jwks.json` are Semester 2 work (A4 section A.6).
+
+## Extension points for Semester 2
+
+A4 view 12 proposes three optional interfaces: `ImageProcessor` for more filesystem readers, `StorageProvider` for a second evidence store, and `ToolConnector` for passing approved copies to forensic tools. The pilot does not build them. Keep the evidence store and the ext4 indexer behind small interfaces so these can be added without touching the services that make permission decisions. Optional modules can never skip a required check.

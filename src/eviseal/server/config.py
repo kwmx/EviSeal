@@ -1,0 +1,69 @@
+"""Backend settings, read from EVISEAL_* environment variables.
+
+Every setting has a safe development default, so ``eviseal-server serve`` works
+on a fresh clone with SQLite under ./var. Docker Compose overrides the database
+URL and data directory. docs/setup.md lists each variable.
+
+The database URL is a SecretStr because it carries the database password. Its
+repr shows asterisks, so printing or logging the settings cannot leak it. Call
+``get_secret_value()`` only where the engine is created.
+
+Owner: Faisal Alhisan (@kwmx)
+Design: docs/setup.md (environment variables), docs/security.md
+"""
+
+from functools import lru_cache
+from pathlib import Path
+from typing import Literal
+
+from pydantic import Field, SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+GIB = 1024**3
+MIB = 1024**2
+
+
+class Settings(BaseSettings):
+    """All backend settings. Field names map to EVISEAL_<NAME> variables."""
+
+    model_config = SettingsConfigDict(env_prefix="EVISEAL_", extra="ignore", frozen=True)
+
+    database_url: SecretStr = SecretStr("sqlite:///var/eviseal.db")
+    data_dir: Path = Path("var")
+    system_key_file: Path | None = None
+    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
+
+    # Sessions (task FAI-3).
+    session_ttl_seconds: int = Field(default=8 * 3600, gt=0)
+
+    # Resumable uploads (task FAI-4, docs/uploads.md). Evidence images can be
+    # many GiB, so the total limit is high and each chunk is bounded instead.
+    upload_max_bytes: int = Field(default=64 * GIB, gt=0)
+    upload_chunk_max_bytes: int = Field(default=64 * MIB, gt=0)
+    upload_session_ttl_seconds: int = Field(default=24 * 3600, gt=0)
+
+    # Largest request body any other endpoint accepts. Upload chunks use the
+    # limit above instead.
+    request_max_bytes: int = Field(default=1 * MIB, gt=0)
+
+    # Browser origins allowed to call the API directly (needed for browser uploads).
+    allowed_origins: list[str] = ["http://localhost:8501"]
+
+    # Interactive API docs at /docs. Turn off for any shared deployment.
+    api_docs_enabled: bool = True
+
+    @property
+    def evidence_dir(self) -> Path:
+        """Root of the evidence store: originals, working copies and exports."""
+        return self.data_dir / "evidence"
+
+    @property
+    def upload_dir(self) -> Path:
+        """Staging area for unfinished uploads, kept apart from the originals."""
+        return self.data_dir / "uploads"
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    """Return the process-wide settings, read once from the environment."""
+    return Settings()

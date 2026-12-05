@@ -1,0 +1,48 @@
+# Review routing: who is asked to review changes to which files.
+#
+# The last matching pattern wins. Every pattern lists at least two people, so a
+# pull request can always be approved by someone other than its author. Ownership
+# follows the task split in docs/plan.md and docs/architecture.md.
+#
+# Faisal Alhisan  @kwmx
+# Adel Alrashdi   @adel14saad
+# Saeed Alzahrani @salza93
+
+# Default: anything not listed below.
+*                                           @kwmx @adel14saad @salza93
+
+# Shared core: Faisal builds, Saeed checks.
+/src/eviseal/core/                          @kwmx @salza93
+/src/eviseal/core/ext4.py                   @adel14saad @kwmx
+
+# Central backend.
+/src/eviseal/server/                        @kwmx @adel14saad
+/src/eviseal/server/services/intake.py      @adel14saad @kwmx
+/src/eviseal/server/services/indexing.py    @adel14saad @kwmx
+/src/eviseal/server/storage/                @adel14saad @kwmx
+/migrations/                                @kwmx @adel14saad
+
+# API contracts and HTTP client.
+/src/eviseal/contracts/                     @kwmx @adel14saad
+/src/eviseal/client/                        @kwmx @adel14saad
+
+# Web frontend.
+/src/eviseal/frontend/                      @adel14saad @kwmx
+
+# Companion CLI.
+/src/eviseal/cli/                           @salza93 @kwmx
+
+# Tests, evaluation and fixtures.
+/tests/scenarios/                           @salza93 @kwmx
+/evaluation/                                @salza93 @kwmx
+/fixtures/                                  @adel14saad @salza93
+
+# Shared contracts and repository setup: everyone is asked to review. GitHub
+# counts one code-owner approval; CONTRIBUTING.md asks for both other members
+# after the schema freeze, which reviewers check by hand.
+/src/eviseal/core/records.py                @kwmx @adel14saad @salza93
+/src/eviseal/core/constants.py              @kwmx @adel14saad @salza93
+/docs/records.md                            @kwmx @adel14saad @salza93
+/pyproject.toml                             @kwmx @adel14saad @salza93
+/requirements/                              @kwmx @adel14saad @salza93
+/.github/                                   @kwmx @adel14saad @salza93

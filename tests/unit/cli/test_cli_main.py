@@ -1,0 +1,62 @@
+"""Tests for the companion CLI entry point.
+
+Owner: Saeed Alzahrani (@salza93)
+Design: A4 section 3.5
+"""
+
+from pathlib import Path
+
+import pytest
+
+from eviseal.cli import verifier
+from eviseal.cli.main import main
+from eviseal.core.errors import StorageError
+from eviseal.core.results import ExitCode
+
+
+def test_help_exits_cleanly(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as caught:
+        main(["--help"])
+    assert caught.value.code == 0
+    assert "verify" in capsys.readouterr().out
+
+
+def test_verify_requires_policy() -> None:
+    with pytest.raises(SystemExit) as caught:
+        main(["verify", "transfer.zip"])
+    assert caught.value.code == 2
+
+
+def verify_args(tmp_path: Path) -> list[str]:
+    """A complete verify command line with paths under the test folder."""
+    return [
+        "verify",
+        str(tmp_path / "transfer.zip"),
+        "--policy",
+        str(tmp_path / "policy.json"),
+        "--signing-key",
+        str(tmp_path / "receiver.key"),
+        "--store",
+        str(tmp_path / "store"),
+    ]
+
+
+def test_unbuilt_verify_returns_service_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code = main(verify_args(tmp_path))
+    assert code == ExitCode.SERVICE_ERROR
+    assert "SAE-3" in capsys.readouterr().err
+
+
+def test_storage_failure_is_a_clean_service_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def fail_commit(*_args: object, **_kwargs: object) -> ExitCode:
+        raise StorageError("The receiver store could not save the result.")
+
+    monkeypatch.setattr(verifier, "run_verify", fail_commit)
+    assert main(verify_args(tmp_path)) == ExitCode.SERVICE_ERROR
+    error_output = capsys.readouterr().err
+    assert "could not save" in error_output
+    assert "Traceback" not in error_output

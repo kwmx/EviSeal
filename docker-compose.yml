@@ -1,0 +1,72 @@
+# Local eviSeal stack: database, central backend and web frontend.
+#
+# Start it from the repository root after creating .env from .env.example:
+#   docker compose up --build
+#
+# Ports bind to 127.0.0.1 only, so other machines on the network cannot reach the
+# pilot. The database has no published port at all; only the backend talks to it.
+# HTTPS for a hosted deployment is Semester 2 work (A4 section A.6).
+
+name: eviseal
+
+services:
+  db:
+    image: postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+    environment:
+      POSTGRES_DB: eviseal
+      POSTGRES_USER: eviseal
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U eviseal -d eviseal"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+
+  backend:
+    build:
+      context: .
+      dockerfile: docker/backend.Dockerfile
+    environment:
+      EVISEAL_DATABASE_URL: postgresql+psycopg://eviseal:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db:5432/eviseal
+      EVISEAL_LOG_LEVEL: ${EVISEAL_LOG_LEVEL:-INFO}
+      # Browser uploads go straight to the backend (docs/uploads.md), so the
+      # backend must accept requests from the frontend's address.
+      EVISEAL_ALLOWED_ORIGINS: '["http://localhost:8501"]'
+    volumes:
+      - evidence-data:/var/lib/eviseal
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: .
+      dockerfile: docker/frontend.Dockerfile
+    environment:
+      # Address the frontend server uses inside the Compose network.
+      EVISEAL_API_URL: http://backend:8000
+      # Address the user's browser uses, for direct resumable uploads.
+      EVISEAL_PUBLIC_API_URL: http://localhost:8000
+    ports:
+      - "127.0.0.1:8501:8501"
+    depends_on:
+      - backend
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+
+volumes:
+  db-data:
+  evidence-data:
