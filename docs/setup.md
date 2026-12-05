@@ -161,7 +161,7 @@ Accounts, cases and case roles are set up with admin commands. Run `eviseal-serv
 
 `cases unassign` takes the same options and removes a role at once. In Docker, prefix each command with `docker compose exec backend`.
 
-To give a receiving team a checkpoint by hand, sign one for the current tip of a case's custody log. Deliver the file apart from any ZIP. From FAI-8 the export flow publishes checkpoints itself.
+To give a receiving team a checkpoint by hand, sign one for the current tip of a case's custody log. Deliver the file apart from any ZIP. A team lead on the case can also issue one through the API (`POST /api/v1/cases/<case_id>/checkpoints`), and from FAI-8 the export flow publishes checkpoints itself.
 
 ```bash
 eviseal-server checkpoints issue --case-id <case ID> --out <file to create>

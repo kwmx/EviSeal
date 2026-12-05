@@ -31,6 +31,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from types import TracebackType
 from typing import Final, Self
+from urllib.parse import quote
 
 import httpx
 from pydantic import BaseModel, ValidationError
@@ -42,12 +43,14 @@ from eviseal.contracts.api import (
     UPLOADS_PATH,
     CaseListResponse,
     CaseSummary,
+    CustodyLogResponse,
     ErrorResponse,
     HealthResponse,
     SessionResponse,
     UserInfo,
 )
 from eviseal.core.errors import EvisealError
+from eviseal.core.records import Checkpoint
 
 MIB: Final = 1024 * 1024
 DEFAULT_CHUNK_BYTES: Final = 8 * MIB
@@ -154,6 +157,32 @@ class EvisealClient:
     def cases(self) -> list[CaseSummary]:
         """List the cases the signed-in user is assigned to."""
         return self._request("GET", f"{API_PREFIX}/cases", CaseListResponse).cases
+
+    def custody_log(self, case_id: str, *, item_id: str | None = None) -> CustodyLogResponse:
+        """Return a case's signed custody log, or only one item's entries.
+
+        The signed entries are returned exactly as stored. To offer the log as
+        a file, write ``package.encode_custody_log([e.entry for e in reply.entries])``.
+        """
+        return self._request(
+            "GET",
+            f"{self._case_path(case_id)}/custody",
+            CustodyLogResponse,
+            params={"item_id": item_id} if item_id is not None else None,
+        )
+
+    def issue_checkpoint(self, case_id: str) -> Checkpoint:
+        """Have the backend sign a checkpoint for the case's current log tip.
+
+        Only a team lead on the case may. Deliver the checkpoint apart from any
+        ZIP; ``codec.canonicalize(checkpoint)`` gives the bytes to save.
+        """
+        return self._request("POST", f"{self._case_path(case_id)}/checkpoints", Checkpoint)
+
+    @staticmethod
+    def _case_path(case_id: str) -> str:
+        """Return a case's address. The ID is percent-encoded, so it cannot change the path."""
+        return f"{API_PREFIX}/cases/{quote(case_id, safe='')}"
 
     def upload_file(
         self,
@@ -307,7 +336,13 @@ class EvisealClient:
         return f"{UPLOADS_PATH}/{upload_id}"
 
     def _request[T: BaseModel](
-        self, method: str, path: str, reply_model: type[T], *, json: object | None = None
+        self,
+        method: str,
+        path: str,
+        reply_model: type[T],
+        *,
+        json: object | None = None,
+        params: Mapping[str, str] | None = None,
     ) -> T:
         """Send one request and return the reply parsed as ``reply_model``.
 
@@ -319,7 +354,7 @@ class EvisealClient:
             ApiError: If the backend replied with an error status, or with a
                 body that does not match ``reply_model``.
         """
-        response = self._send(method, path, json=json)
+        response = self._send(method, path, json=json, params=params)
         try:
             return reply_model.model_validate_json(response.content)
         except ValidationError as exc:
@@ -337,6 +372,7 @@ class EvisealClient:
         json: object | None = None,
         content: bytes | None = None,
         headers: Mapping[str, str] | None = None,
+        params: Mapping[str, str] | None = None,
         timeout: float | None = None,
     ) -> httpx.Response:
         """Send one request and return the successful response.
@@ -354,6 +390,7 @@ class EvisealClient:
                 json=json,
                 content=content,
                 headers=headers,
+                params=params,
                 timeout=timeout if timeout is not None else httpx.USE_CLIENT_DEFAULT,
             )
         except httpx.TransportError as exc:

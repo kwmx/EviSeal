@@ -76,6 +76,8 @@ Every endpoint except `/health` and sign-in needs `Authorization: Bearer <token>
 | `DELETE /api/v1/sessions/current` | Sign out, ending the caller's session | FAI-3 |
 | `GET /api/v1/me` | The caller's account details | FAI-3 |
 | `GET /api/v1/cases` | The cases the caller is assigned to, with the caller's roles | FAI-3 |
+| `GET /api/v1/cases/<case_id>/custody` | The case's signed custody log with entry hashes and the latest checkpoint; `?item_id=` keeps one item's entries. Any role on the case | FAI-2 |
+| `POST /api/v1/cases/<case_id>/checkpoints` | Sign a checkpoint for the case's current log tip. Team lead (`leader`) on the case only | FAI-2 |
 | `OPTIONS /api/v1/uploads` | The tus version, extensions and size limit (no session needed) | FAI-4 |
 | `POST /api/v1/uploads` | Open a resumable upload for a case (tus creation) | FAI-4 |
 | `HEAD /api/v1/uploads/<id>` | How many bytes of an upload have arrived | FAI-4 |

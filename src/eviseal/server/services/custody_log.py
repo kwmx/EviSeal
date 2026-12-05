@@ -36,7 +36,7 @@ from sqlalchemy.orm import Session
 from eviseal.core import codec, custody
 from eviseal.core.clock import format_timestamp, parse_timestamp
 from eviseal.core.custody import CustodyEvent
-from eviseal.core.errors import ConflictError, NotFoundError, StorageError
+from eviseal.core.errors import ConflictError, NotFoundError, RecordFormatError, StorageError
 from eviseal.core.keys import KeyRole
 from eviseal.core.records import CustodyAction, CustodyEntry, CustodyResult, JsonScalar
 from eviseal.server.config import Settings
@@ -186,7 +186,13 @@ def _from_row(row: CustodyRecord) -> CustodyEntry:
     The case and number columns decide which log a row belongs to and where it
     sits, but they are not signed. They must match the signed entry.
     """
-    entry = codec.parse_record(row.record_json.encode("utf-8"), CustodyEntry)
+    try:
+        entry = codec.parse_record(row.record_json.encode("utf-8"), CustodyEntry)
+    except RecordFormatError as exc:
+        # Stored bytes the server wrote itself; unreadable means the row was altered.
+        raise StorageError(
+            f"Custody entry {row.entry_number} of case {row.case_id} cannot be read."
+        ) from exc
     if custody.entry_hash(entry) != row.entry_hash:
         raise StorageError(
             f"Custody entry {row.entry_number} of case {row.case_id} does not match its hash."

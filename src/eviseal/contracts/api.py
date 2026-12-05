@@ -13,7 +13,7 @@ from typing import Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
-from eviseal.core.records import Role
+from eviseal.core.records import Checkpoint, CustodyEntry, Role
 
 API_VERSION: Final = "v1"
 # Every business endpoint lives under this prefix. /health sits outside it so
@@ -96,3 +96,25 @@ class CaseListResponse(ApiModel):
     """Reply from GET /api/v1/cases."""
 
     cases: list[CaseSummary]
+
+
+class CustodyLogEntry(ApiModel):
+    """One signed custody entry and its hash, the value the next entry links to."""
+
+    entry: CustodyEntry
+    entry_hash: str
+
+
+class CustodyLogResponse(ApiModel):
+    """Reply from GET /api/v1/cases/<case_id>/custody.
+
+    ``entries`` run from entry 1 in order, or hold only one item's entries when
+    the request names an item. Each entry is the signed record exactly as
+    stored, so the frontend can offer it for download with
+    ``package.encode_custody_log``. ``latest_checkpoint`` is the newest
+    checkpoint the server issued for the case, or null.
+    """
+
+    case_id: str
+    entries: list[CustodyLogEntry]
+    latest_checkpoint: Checkpoint | None
