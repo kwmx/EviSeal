@@ -15,15 +15,30 @@ Design: docs/setup.md (database migrations)
 """
 
 from logging.config import fileConfig
+from typing import Any
 
 from alembic import context
+from alembic.autogenerate.api import AutogenContext
 
 import eviseal.server.db.models  # noqa: F401  Registers every table on Base.metadata.
 from eviseal.server.config import get_settings
-from eviseal.server.db.base import Base
+from eviseal.server.db.base import Base, UtcDateTime
 from eviseal.server.db.session import create_db_engine
 
 target_metadata = Base.metadata
+
+
+def render_item(type_: str, obj: Any, autogen_context: AutogenContext) -> str | bool:
+    """Write UtcDateTime columns as plain sa.DateTime() in new migrations.
+
+    The stored column is an ordinary timestamp; UtcDateTime only converts values
+    in Python. Rendering the plain type keeps migrations free of app imports, so
+    an old migration still runs after the app code changes.
+    """
+    if type_ == "type" and isinstance(obj, UtcDateTime):
+        return "sa.DateTime()"
+    return False
+
 
 # Use the logging levels from alembic.ini, but keep the app's existing loggers.
 if context.config.config_file_name is not None:
@@ -37,6 +52,7 @@ def run_migrations_offline() -> None:
         target_metadata=target_metadata,
         literal_binds=True,
         render_as_batch=True,
+        render_item=render_item,
     )
     with context.begin_transaction():
         context.run_migrations()
@@ -51,7 +67,10 @@ def run_migrations_online() -> None:
             connection.exec_driver_sql("PRAGMA foreign_keys=OFF")
             connection.commit()
         context.configure(
-            connection=connection, target_metadata=target_metadata, render_as_batch=True
+            connection=connection,
+            target_metadata=target_metadata,
+            render_as_batch=True,
+            render_item=render_item,
         )
         with context.begin_transaction():
             context.run_migrations()

@@ -23,7 +23,6 @@ Owner: Faisal Alhisan (@kwmx), task FAI-1
 Design: A4 sections A.4 and A.6, docs/records.md (key files), docs/security.md (keys)
 """
 
-import getpass
 import os
 import stat
 from collections.abc import Mapping
@@ -34,10 +33,11 @@ from typing import Annotated, Final, Literal
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
-from pydantic import StringConstraints, TypeAdapter, ValidationError
+from pydantic import StringConstraints, ValidationError
 
-from eviseal.core.errors import KeyMaterialError, RecordFormatError
-from eviseal.core.records import Identifier, Record
+from eviseal.core.errors import InvalidRequestError, KeyMaterialError, RecordFormatError
+from eviseal.core.records import IDENTIFIER_RULE, Identifier, Record, is_identifier
+from eviseal.core.secret_input import read_secret
 from eviseal.core.strict_json import loads_strict
 
 # Shortest passphrase accepted for a private key file, in bytes.
@@ -46,13 +46,9 @@ MIN_PASSPHRASE_BYTES: Final = 12
 # Key files are small. Anything larger is not a key file and is not read.
 MAX_KEY_FILE_BYTES: Final = 64 * 1024
 
-# Longest passphrase file read, so a wrong path such as /dev/zero cannot hang.
-MAX_PASSPHRASE_FILE_BYTES: Final = 4096
 
 SIGNING_KEY_FORMAT: Final = "eviseal-signing-key-1"
 PUBLIC_KEY_FORMAT: Final = "eviseal-public-key-1"
-
-_IDENTIFIER: TypeAdapter[str] = TypeAdapter(Identifier)
 
 
 class KeyRole(StrEnum):
@@ -237,50 +233,26 @@ def read_passphrase(
 ) -> bytes:
     """Get a key passphrase from a file, an environment variable or a prompt.
 
-    Sources are tried in that order. A file suits Docker secrets and scripts;
-    the prompt suits people. One trailing newline is removed from a file.
-    Passphrases are never taken as command-line arguments, which would expose
-    them in shell history and the process list.
-
-    Args:
-        passphrase_file: File holding the passphrase, or None.
-        env_var: Environment variable to read when no file is given, or None.
-        confirm: When prompting, ask twice and require both to match.
+    A thin wrapper around eviseal.core.secret_input.read_secret that reports
+    problems as KeyMaterialError, like the rest of this module.
 
     Raises:
         KeyMaterialError: If the file cannot be read, the passphrase is empty,
             or the two prompted entries differ.
     """
-    if passphrase_file is not None:
-        try:
-            with passphrase_file.open("rb") as handle:
-                raw = handle.read(MAX_PASSPHRASE_FILE_BYTES + 1)
-        except OSError as exc:
-            raise KeyMaterialError(
-                f"Could not read the passphrase file {passphrase_file}."
-            ) from exc
-        if len(raw) > MAX_PASSPHRASE_FILE_BYTES:
-            raise KeyMaterialError(f"{passphrase_file} is too large to be a passphrase file.")
-        value = raw.removesuffix(b"\n").removesuffix(b"\r")
-    elif env_var is not None and os.environ.get(env_var):
-        value = os.environ[env_var].encode()
-    else:
-        value = getpass.getpass("Key passphrase: ").encode()
-        if confirm and getpass.getpass("Repeat the passphrase: ").encode() != value:
-            raise KeyMaterialError("The two passphrases do not match.")
-    if not value:
-        raise KeyMaterialError("The passphrase is empty.")
-    return value
+    try:
+        return read_secret(
+            passphrase_file, env_var=env_var, confirm=confirm, label="key passphrase"
+        )
+    except InvalidRequestError as exc:
+        raise KeyMaterialError(str(exc)) from exc
 
 
 def _valid_key_id(key_id: str) -> str:
     """Return ``key_id`` if it is a valid identifier, otherwise raise."""
-    try:
-        return _IDENTIFIER.validate_python(key_id)
-    except ValidationError as exc:
-        raise KeyMaterialError(
-            f"{key_id!r} is not a valid key ID. Use letters, digits, '.', '_' and '-'."
-        ) from exc
+    if not is_identifier(key_id):
+        raise KeyMaterialError(f"{key_id!r} is not a valid key ID. Key IDs use {IDENTIFIER_RULE}.")
+    return key_id
 
 
 def _write_new_file(path: Path, content: bytes, *, mode: int) -> None:

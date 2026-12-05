@@ -37,7 +37,9 @@ class LoginForTest(BaseModel):
 @pytest.fixture
 def settings(tmp_path: Path) -> Settings:
     """Settings that keep files under the test folder, with a small body limit."""
-    return Settings(data_dir=tmp_path, request_max_bytes=64)
+    return Settings(
+        database_url=f"sqlite:///{tmp_path / 'eviseal.db'}", data_dir=tmp_path, request_max_bytes=64
+    )
 
 
 @pytest.fixture
@@ -67,7 +69,12 @@ def test_health_reports_version(client: TestClient) -> None:
 
 
 def test_docs_can_be_switched_off(tmp_path: Path) -> None:
-    client = TestClient(create_app(Settings(data_dir=tmp_path, api_docs_enabled=False)))
+    settings = Settings(
+        database_url=f"sqlite:///{tmp_path / 'eviseal.db'}",
+        data_dir=tmp_path,
+        api_docs_enabled=False,
+    )
+    client = TestClient(create_app(settings))
     assert client.get("/docs").status_code == 404
     assert client.get("/openapi.json").status_code == 404
 

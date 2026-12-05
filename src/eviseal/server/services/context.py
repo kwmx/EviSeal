@@ -9,24 +9,27 @@ Owner: Faisal Alhisan (@kwmx), task FAI-3
 Design: docs/architecture.md (services), docs/conventions.md (time)
 """
 
+import logging
 from dataclasses import dataclass, field
 from uuid import uuid4
 
 from eviseal.core.clock import Clock, SystemClock
-from eviseal.core.records import Role
+from eviseal.core.errors import AuthorizationError
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
 class Actor:
     """An authenticated user.
 
-    ``roles`` are the user's system-wide roles. Case-level permission still
-    depends on the user's current case assignment, which services look up for
-    each request.
+    ``is_admin`` allows managing users and cases and nothing else. Permission
+    to act on a case comes only from the user's current case assignments,
+    which services look up for each request (eviseal.server.services.cases).
     """
 
     username: str
-    roles: frozenset[Role]
+    is_admin: bool = False
 
 
 @dataclass(frozen=True)
@@ -37,3 +40,21 @@ class RequestContext:
     clock: Clock = field(default_factory=SystemClock)
     # Correlates log lines from one request. Not a secret and not a record ID.
     request_id: str = field(default_factory=lambda: uuid4().hex)
+
+
+def require_admin(ctx: RequestContext, action: str) -> None:
+    """Refuse ``action`` unless the actor is an administrator, and log a refusal.
+
+    Admin actions such as creating users concern no single case, so a refusal
+    goes to the server log rather than a case's custody chain.
+
+    Args:
+        ctx: The current request.
+        action: What the actor tried, for messages, for example "create users".
+
+    Raises:
+        AuthorizationError: If the actor is not an administrator.
+    """
+    if not ctx.actor.is_admin:
+        logger.warning("Refused: %s tried to %s without admin rights.", ctx.actor.username, action)
+        raise AuthorizationError(f"Only an administrator can {action}.")

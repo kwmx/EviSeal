@@ -7,15 +7,16 @@ Design: docs/setup.md
 from pathlib import Path
 
 import pytest
+from alembic import command
 from alembic.config import Config
 from alembic.script import ScriptDirectory
 
+from eviseal.core.clock import SystemClock
 from eviseal.server.cli import main
-
-
-def test_unbuilt_command_names_its_task(capsys: pytest.CaptureFixture[str]) -> None:
-    assert main(["users", "create"]) == 1
-    assert "FAI-3" in capsys.readouterr().err
+from eviseal.server.config import get_settings
+from eviseal.server.db.session import Database
+from eviseal.server.services import identity
+from support.accounts import TEST_PASSWORD
 
 
 def test_keys_generate_creates_server_key_pair(
@@ -73,3 +74,67 @@ def test_migrations_have_a_single_head(repo_root: Path) -> None:
     # "alembic merge heads" before merging the second pull request.
     scripts = ScriptDirectory.from_config(Config(str(repo_root / "alembic.ini")))
     assert len(scripts.get_heads()) <= 1
+
+
+def test_migrations_match_models(
+    server_env: Path, repo_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A model change without a migration (or the reverse) fails here.
+    monkeypatch.chdir(repo_root)
+    assert main(["db", "upgrade"]) == 0
+    command.check(Config(str(repo_root / "alembic.ini")))
+
+
+@pytest.fixture
+def migrated(server_env: Path, repo_root: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """An upgraded throwaway database, with a fast password cost, ready for admin commands."""
+    monkeypatch.setenv("EVISEAL_PASSWORD_HASH_COST", "10")
+    get_settings.cache_clear()
+    monkeypatch.chdir(repo_root)
+    assert main(["db", "upgrade"]) == 0
+    return server_env
+
+
+def test_admin_commands_set_up_users_and_a_case(
+    migrated: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    password_file = migrated / "password"
+    password_file.write_text(TEST_PASSWORD + "\n")
+    create = ["users", "create", "--display-name", "Leader One", "--password-file"]
+    assert main([*create, str(password_file), "--username", "leader.one"]) == 0
+    assert main(["cases", "create", "--case-id", "case-001", "--title", "Pilot case"]) == 0
+    assign = ["--case-id", "case-001", "--username", "leader.one", "--role", "leader"]
+    assert main(["cases", "assign", *assign]) == 0
+    output = capsys.readouterr().out
+    assert "Created user leader.one." in output
+    assert "leader.one is now leader on case case-001." in output
+
+    # The account works: the password from the file signs in.
+    settings = get_settings()
+    database = Database.from_settings(settings)
+    try:
+        issued = identity.authenticate(
+            database, settings, SystemClock(), "leader.one", TEST_PASSWORD
+        )
+    finally:
+        database.dispose()
+    assert issued.user.display_name == "Leader One"
+
+    assert main(["cases", "unassign", *assign]) == 0
+    assert main(["cases", "unassign", *assign]) == 1
+    assert "is not leader" in capsys.readouterr().err
+
+
+def test_admin_commands_report_rule_breaks(
+    migrated: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    short = migrated / "short"
+    short.write_text("too short\n")
+    args = ["users", "create", "--username", "u1", "--display-name", "U", "--password-file"]
+    assert main([*args, str(short)]) == 1
+    assert "12 to 256" in capsys.readouterr().err
+
+
+def test_admin_cannot_be_assigned_as_case_role(migrated: Path) -> None:
+    with pytest.raises(SystemExit):
+        main(["cases", "assign", "--case-id", "c", "--username", "u", "--role", "admin"])

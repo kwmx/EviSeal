@@ -63,6 +63,15 @@ class ConflictError(EvisealError):
     """
 
 
+class InvalidRequestError(EvisealError):
+    """The request is well formed but asks for something the rules do not allow.
+
+    Examples: a password shorter than the minimum, an ID with characters
+    outside the identifier alphabet, or assigning a role that cannot be
+    assigned on a case.
+    """
+
+
 class UnsafeInputError(EvisealError):
     """Untrusted input cannot be accepted for processing at all.
 

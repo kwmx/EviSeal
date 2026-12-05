@@ -1,0 +1,65 @@
+"""Read a secret (a key passphrase or an account password) without exposing it.
+
+Secrets come from a file, an environment variable or a terminal prompt, in that
+order. A file suits Docker secrets and scripts; the prompt suits people.
+Secrets are never taken as command-line arguments, which would expose them in
+shell history and the process list.
+
+eviseal.core.keys.read_passphrase and the eviseal-server account commands both
+read secrets through this module.
+
+Owner: Faisal Alhisan (@kwmx), tasks FAI-1 and FAI-3
+Design: docs/security.md (keys and secrets, authentication)
+"""
+
+import getpass
+import os
+from pathlib import Path
+from typing import Final
+
+from eviseal.core.errors import InvalidRequestError
+
+# Longest secret file read, so a wrong path such as /dev/zero cannot hang.
+MAX_SECRET_FILE_BYTES: Final = 4096
+
+
+def read_secret(
+    source_file: Path | None = None,
+    *,
+    env_var: str | None = None,
+    confirm: bool = False,
+    label: str = "passphrase",
+) -> bytes:
+    """Get a secret from a file, an environment variable or a prompt.
+
+    One trailing newline is removed from a file.
+
+    Args:
+        source_file: File holding the secret, or None.
+        env_var: Environment variable to read when no file is given, or None.
+        confirm: When prompting, ask twice and require both entries to match.
+        label: What the secret is, used in the prompt and in error messages,
+            for example "key passphrase" or "password".
+
+    Raises:
+        InvalidRequestError: If the file cannot be read or is too large, the
+            secret is empty, or the two prompted entries differ.
+    """
+    if source_file is not None:
+        try:
+            with source_file.open("rb") as handle:
+                raw = handle.read(MAX_SECRET_FILE_BYTES + 1)
+        except OSError as exc:
+            raise InvalidRequestError(f"Could not read the {label} file {source_file}.") from exc
+        if len(raw) > MAX_SECRET_FILE_BYTES:
+            raise InvalidRequestError(f"{source_file} is too large to be a {label} file.")
+        value = raw.removesuffix(b"\n").removesuffix(b"\r")
+    elif env_var is not None and os.environ.get(env_var):
+        value = os.environ[env_var].encode()
+    else:
+        value = getpass.getpass(f"{label.capitalize()}: ").encode()
+        if confirm and getpass.getpass(f"Repeat the {label}: ").encode() != value:
+            raise InvalidRequestError(f"The two {label} entries do not match.")
+    if not value:
+        raise InvalidRequestError(f"The {label} is empty.")
+    return value

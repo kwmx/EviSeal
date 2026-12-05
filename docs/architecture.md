@@ -65,6 +65,20 @@ The backend has one place where permission decisions happen: `eviseal.server.ser
 
 Services take a `RequestContext` (`server/services/context.py`) that carries the acting user and a clock. They never read the time from the system directly, which keeps age checks testable.
 
+### HTTP endpoints
+
+Every endpoint except `/health` and sign-in needs `Authorization: Bearer <token>`. The client in `eviseal.client` has one method per endpoint.
+
+| Method and path | What it does | Task |
+| --- | --- | --- |
+| `GET /health` | Report that the backend is up | FAI-0 |
+| `POST /api/v1/sessions` | Sign in with a username and password and get a session token | FAI-3 |
+| `DELETE /api/v1/sessions/current` | Sign out, ending the caller's session | FAI-3 |
+| `GET /api/v1/me` | The caller's account details | FAI-3 |
+| `GET /api/v1/cases` | The cases the caller is assigned to, with the caller's roles | FAI-3 |
+
+Add a row here when you add an endpoint.
+
 ## Two ways evidence leaves the server
 
 A4 keeps working copies and formal exports apart.

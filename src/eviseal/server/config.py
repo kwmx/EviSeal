@@ -38,8 +38,15 @@ class Settings(BaseSettings):
     checkpoint_key_file: Path | None = None
     key_passphrase_file: Path | None = None
 
-    # Sessions (task FAI-3).
+    # Sign-in and sessions (task FAI-3, eviseal.server.services.identity).
     session_ttl_seconds: int = Field(default=8 * 3600, gt=0)
+    # scrypt cost as a power of two: 17 means N = 2**17, OWASP's current minimum
+    # with r = 8 and p = 1 (about 128 MiB per hash). 18 is the most allowed.
+    # Tests lower it for speed.
+    password_hash_cost: int = Field(default=17, ge=10, le=18)
+    # Consecutive wrong passwords that lock an account, and for how long.
+    login_max_failures: int = Field(default=5, gt=0)
+    login_lockout_seconds: int = Field(default=15 * 60, gt=0)
 
     # Resumable uploads (task FAI-4, docs/uploads.md). Evidence images can be
     # many GiB, so the total limit is high and each chunk is bounded instead.

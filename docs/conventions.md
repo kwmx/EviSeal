@@ -84,9 +84,11 @@ Two examples from the stub design. Both trees sort rows by UTF-8 path bytes, so 
 ## Database models
 
 - One model module per area under `server/db/models/`, imported in that package's `__init__.py` so Alembic finds it.
+- Use `UtcDateTime` from `server/db/base.py` for every timestamp column. It stores UTC and returns aware datetimes, which SQLite cannot do on its own.
+- Service entry points take the `Database` and open a unit of work with `database.scope()`. A helper that must see the same transaction as its caller takes the caller's `Session`, as `cases.roles_on_case` does.
 - Every schema change comes with an Alembic migration in the same pull request (`alembic revision --autogenerate -m "<what changed>"`). Read the generated file before committing it.
 - Use the ORM or SQLAlchemy expressions. Never build SQL by joining strings.
-- Do a request's changes in one `session_scope`, so a failure leaves nothing half written. A denied attempt is the exception: commit its custody entry in a separate `session_scope` before raising, or the rollback will erase it.
+- Do a request's changes in one unit of work, so a failure leaves nothing half written. A denied attempt is the exception: commit its custody entry in a separate unit of work before raising, or the rollback will erase it.
 
 ## Logging
 
