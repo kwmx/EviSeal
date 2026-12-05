@@ -17,8 +17,9 @@ can pass it back in with ``token=`` when it creates the client.
 
 upload_file sends a file with the tus resumable protocol (docs/uploads.md). It
 asks the server how many bytes arrived before each chunk, so a dropped
-connection costs at most one chunk. Pass the returned upload ID back in to
-resume an upload after the program itself restarts.
+connection costs at most one chunk. To resume after the program itself
+restarts or gives up, save the upload ID that the on_created callback receives
+and pass it back in as upload_id.
 
 Owner: Faisal Alhisan (@kwmx)
 Design: docs/architecture.md (HTTP API)
@@ -26,7 +27,7 @@ Design: docs/architecture.md (HTTP API)
 
 import base64
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from types import TracebackType
 from typing import Final, Self
@@ -165,8 +166,13 @@ class EvisealClient:
         chunk_bytes: int = DEFAULT_CHUNK_BYTES,
         max_retries: int = 3,
         retry_wait_seconds: float = 1.0,
+        on_created: Callable[[str], None] | None = None,
     ) -> str:
         """Upload a file in resumable chunks and return its upload ID.
+
+        To survive a crash or a give-up, pass ``on_created`` and save the ID it
+        receives. Call upload_file again with ``upload_id=`` set to that ID to
+        carry on from the last confirmed byte, or cancel_upload to discard it.
 
         Args:
             path: The local file to send. It must not change during the upload.
@@ -182,6 +188,11 @@ class EvisealClient:
             retry_wait_seconds: Pause before the first retry. Each further
                 retry in a row waits twice as long, up to 30 seconds, so a short
                 network drop does not use up every retry at once.
+            on_created: Called with the new upload ID as soon as the backend
+                creates the upload, before any bytes are sent. Not called when
+                ``upload_id`` is given. An exception it raises stops the upload
+                and reaches the caller; the upload then stays open until it
+                expires or is cancelled.
 
         Raises:
             BackendUnavailableError: If the backend stayed unreachable.
@@ -203,6 +214,8 @@ class EvisealClient:
                     **({"sha256": declared_sha256} if declared_sha256 else {}),
                 },
             )
+            if on_created is not None:
+                on_created(upload_id)
         elif not UPLOAD_ID_PATTERN.fullmatch(upload_id):
             raise UploadError("That is not an upload ID this backend issues.")
 

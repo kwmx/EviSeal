@@ -20,7 +20,9 @@ Rules this module enforces:
     finishes. Two sessions opened at the same instant can both pass; the
     margin absorbs that.
     Idle sessions expire after EVISEAL_UPLOAD_SESSION_TTL_SECONDS and their
-    bytes are deleted.
+    bytes are deleted. Each chunk restarts that clock in the database when it
+    starts and again when it finishes, so cleanup run from another process
+    never removes an upload with a chunk in progress.
 
 One writer per upload: a process-wide registry refuses a second chunk for an
 upload while one is being written. The pilot runs one backend process; the
@@ -334,6 +336,12 @@ def open_chunk(
             if offset + content_length > row.length:
                 raise TooLargeError("The chunk runs past the declared length of the upload.")
             length = row.length
+            # Restart the expiry clock as the chunk starts, in the database, so
+            # cleanup in any process, including the cleanup command, leaves this
+            # chunk alone unless it runs for a whole TTL. finish() restarts it again.
+            now = ctx.clock.now()
+            row.updated_at = now
+            row.expires_at = now + timedelta(seconds=settings.upload_session_ttl_seconds)
         handle = staged_path(settings, upload_id).open("r+b")
         # Drop any bytes past the confirmed offset, left by a write that stopped
         # before its offset was recorded.
@@ -474,7 +482,9 @@ def _purge_expired(session: Session, settings: Settings, now: datetime) -> list[
     for row in expired:
         with _writers_guard:
             if row.upload_id in _writers:
-                # A chunk is arriving right now; its finish() extends the expiry.
+                # A chunk is arriving in this process. open_chunk already pushed
+                # the expiry back in the database; this also covers a chunk that
+                # has outrun a whole TTL.
                 continue
         session.delete(row)
         files.append(staged_path(settings, row.upload_id))

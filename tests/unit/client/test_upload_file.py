@@ -177,6 +177,44 @@ def test_upload_gives_up_after_max_retries_in_a_row(tmp_path: Path) -> None:
         client.upload_file(make_file(tmp_path, 30), "case-001", chunk_bytes=10, max_retries=2)
 
 
+def test_on_created_gets_the_id_before_any_bytes_are_sent(tmp_path: Path) -> None:
+    server = FakeTusServer()
+    seen: list[tuple[str, int]] = []
+    with client_for(server) as client:
+        client.upload_file(
+            make_file(tmp_path, 25),
+            "case-001",
+            chunk_bytes=10,
+            on_created=lambda upload_id: seen.append((upload_id, server.patches)),
+        )
+    assert seen == [(UPLOAD_ID, 0)]
+
+
+def test_saved_id_resumes_an_upload_that_gave_up(tmp_path: Path) -> None:
+    path = make_file(tmp_path, 30)
+    server = FakeTusServer(refuse={2, 3})
+    saved: list[str] = []
+    with client_for(server) as client:
+        with pytest.raises(BackendUnavailableError):
+            client.upload_file(
+                path, "case-001", chunk_bytes=10, max_retries=1, on_created=saved.append
+            )
+        assert len(server.data) == 10  # the first chunk landed before the outage
+        client.upload_file(path, "case-001", chunk_bytes=10, upload_id=saved[0])
+    assert server.posts == 1
+    assert server.data == path.read_bytes()
+
+
+def test_on_created_is_not_called_when_resuming(tmp_path: Path) -> None:
+    path = make_file(tmp_path, 10)
+    server = FakeTusServer()
+    server.length = 10
+    seen: list[str] = []
+    with client_for(server) as client:
+        client.upload_file(path, "case-001", upload_id=UPLOAD_ID, on_created=seen.append)
+    assert seen == []
+
+
 def test_resume_with_an_upload_id_skips_creation(tmp_path: Path) -> None:
     path = make_file(tmp_path, 20)
     server = FakeTusServer()

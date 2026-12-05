@@ -4,6 +4,7 @@ Owner: Faisal Alhisan (@kwmx), task FAI-4
 Design: docs/uploads.md
 """
 
+import os
 from types import SimpleNamespace
 
 import pytest
@@ -96,9 +97,16 @@ def test_officer_sends_a_file_in_chunks(
     assert (finished.received_bytes, finished.status) == (250, UploadStatus.COMPLETE)
     staged = uploads.staged_path(settings, view.upload_id)
     assert staged.read_bytes() == data
-    # Staged under the random ID, private to the server.
+    # Staged under the random ID, never the uploaded file's name.
     assert staged.name == f"{view.upload_id}.part"
-    assert staged.stat().st_mode & 0o777 == 0o600
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX file modes")
+def test_staged_files_are_private_to_the_server(
+    database: Database, officer: RequestContext, settings: Settings
+) -> None:
+    view = open_upload(database, officer, settings, 10)
+    assert uploads.staged_path(settings, view.upload_id).stat().st_mode & 0o777 == 0o600
     assert settings.upload_dir.stat().st_mode & 0o777 == 0o700
 
 
@@ -399,6 +407,30 @@ def test_cleanup_skips_an_upload_with_a_chunk_in_progress(
     )
     fixed_clock.advance(TTL_SECONDS)
     assert uploads.purge_expired(database, settings, fixed_clock) == 0
+    writer.write(b"x" * 10)
+    assert writer.finish(database, officer.clock, settings) == 10
+    assert uploads.get_upload(database, officer, view.upload_id).received_bytes == 10
+
+
+def test_cleanup_in_another_process_spares_a_chunk_in_progress(
+    database: Database,
+    officer: RequestContext,
+    settings: Settings,
+    fixed_clock: FixedClock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    view = open_upload(database, officer, settings, 20)
+    fixed_clock.advance(TTL_SECONDS - 5)
+    writer = uploads.open_chunk(
+        database, officer, settings, view.upload_id, offset=0, content_length=10
+    )
+    # The chunk is still arriving after the session's original expiry time.
+    fixed_clock.advance(60)
+    # The cleanup command runs in its own process and cannot see this writer.
+    monkeypatch.setattr(uploads, "_writers", set())
+    assert uploads.purge_expired(database, settings, fixed_clock) == 0
+    assert uploads.staged_path(settings, view.upload_id).exists()
+
     writer.write(b"x" * 10)
     assert writer.finish(database, officer.clock, settings) == 10
     assert uploads.get_upload(database, officer, view.upload_id).received_bytes == 10
