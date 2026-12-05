@@ -4,7 +4,7 @@ This page describes schema `eviseal-0.1`: how records are encoded, signed, linke
 
 The models in `src/eviseal/core/records.py` are the authoritative field definitions. This page explains them and records the choices behind them.
 
-Status: proposed for the 6 December 2026 freeze (A1 objective O3). Task FAI-1 settled Faisal's open items and built the codec, the Merkle functions and the key files described here. The freeze is complete once Adel and Saeed confirm the four items still marked open at the end of this page, in the FAI-1 review. After the freeze, any change needs a new schema version and agreement from all three members in the pull request.
+Status: proposed for the 6 December 2026 freeze (A1 objective O3). Task FAI-1 settled Faisal's open items and built the codec, the Merkle functions and the key files described here. The freeze is complete once Adel and Saeed send Faisal their decisions on the four items still marked open at the end of this page. After the freeze, any change needs a new schema version and Faisal's approval in the pull request.
 
 ## Encoding
 
@@ -150,7 +150,7 @@ Settled in FAI-1:
 | Signature encoding | Lowercase hex. |
 | Key file format | As described under "Key files". |
 
-Still open, to be confirmed in the FAI-1 review on 6 December:
+Still open. Adel and Saeed send their decisions to Faisal before the 6 December freeze:
 
 | Item | Proposal | Decides |
 | --- | --- | --- |
@@ -163,5 +163,5 @@ Still open, to be confirmed in the FAI-1 review on 6 December:
 
 1. Open a pull request that changes `records.py`, `constants.py` and this page together.
 2. Before the freeze, any member can propose a change; the owner listed above decides.
-3. After the freeze, bump `SCHEMA_VERSION`, explain the change in the pull request and get approval from both other members. Regenerate the JSON Schema files in `schemas/`.
+3. After the freeze, bump `SCHEMA_VERSION`, explain the change in the pull request and get Faisal's approval. Say in the pull request which members' code the change affects, so they can update it. Regenerate the JSON Schema files in `schemas/`.
 4. Rerun the 8 December integration fixture to confirm that both ends still produce the same canonical bytes (A4 Appendix D, integration risk).
