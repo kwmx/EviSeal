@@ -83,9 +83,23 @@ For an indexed image the certificate also binds `profile`, `leaf_count` and `mer
 - `previous_entry_hash` is the SHA-256 of the canonical bytes of the previous signed entry, signature included. Entry 1 uses 64 zeros.
 - A formal export appends the export event and freezes the log through that entry. The ZIP carries the full log from entry 1, and the manifest's `log_excerpt` signs `last_entry` and `last_entry_hash`. A removed final entry is therefore detected even when the earlier links are intact (T7).
 - Later events are appended to the server's log. They never change a ZIP that was already built.
+- A `request` entry names the request in `request_id`, the item in `item_id` and `version`, and the action it asks for in `details["permitted_action"]` (`access`, `download` or `export`). An `approve` or `refuse` entry carries `details["approval_id"]` when a grant applies. `approval.match_request` relies on both.
 - The server stores each entry with its exact canonical bytes and its hash (`server/services/custody_log.py`). Reading the log back checks each row's bytes against its hash, checks that the row's case and number match the signed entry, and checks that numbers run from 1 with no gaps. A row edited, renumbered, moved or deleted in the database is caught before export. Removing the newest entries is caught only against a published checkpoint.
 - A checkpoint signs a case, sequence number and entry hash. It travels outside the ZIP. The receiver checks its signature, issuer, case and age, then compares it with its saved history (A4 view 06).
 - A checkpoint's age is in bounds from 0 to the policy's `max_checkpoint_age_s`, inclusive. The pilot proposes 86,400 seconds. Ages of −1 and 86,401 seconds are out of bounds (A4 Appendix B.7).
+
+## Approval checks
+
+`eviseal.core.approval` judges what a grant means; `codec.verify_with_ring` must verify its signature first. The server runs these checks at release and the receiver runs them again on every carried grant, against its own roster (A4 section 3.3). Each failure reason is the A4 scenario ID where one applies.
+
+| Function | Checks | Failure reasons |
+| --- | --- | --- |
+| `check_leader(grant, roster)` | The approver is an assigned leader of the roster's case and not the requester | `A4` self-approval; `A5` the approver is on the case in another role, or the grant records another role; `A6` the approver is not on the case; `case_mismatch` |
+| `match_request(grant, event)` | The grant matches the signed `request` entry: case, request, requester, item, version and action | `A1` another requester; `A7` another version; `item_mismatch`; `request_mismatch`; `action_mismatch`; `not_a_request` |
+| `match_item(grant, item_id, version, action)` | The grant covers exactly this item, version and action. Access, download and export each need their own grant | `A3` another action (`A3r` when a receiver finds it in a ZIP); `A7` another version; `item_mismatch` |
+| `check_actor(actor, roster)` | The actor may perform formal exports for the case | `unauthorized_export_actor` |
+
+A2 (an exported item with no grant at all) is decided by the caller: when no carried grant names the item, there is nothing to check.
 
 ## Merkle trees
 
