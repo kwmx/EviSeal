@@ -41,8 +41,10 @@ from eviseal.core.errors import (
     KeyMaterialError,
     RecordFormatError,
     StorageError,
+    TooLargeError,
+    UnsafeInputError,
 )
-from eviseal.core.files import write_new_file
+from eviseal.core.files import read_limited, write_new_file
 from eviseal.core.records import IDENTIFIER_RULE, Identifier, Record, is_identifier
 from eviseal.core.secret_input import read_secret
 from eviseal.core.strict_json import loads_strict
@@ -275,12 +277,11 @@ def _write_new_file(path: Path, content: bytes, *, mode: int) -> None:
 def _read_key_file[T: Record](path: Path, model: type[T]) -> T:
     """Read a small JSON key file strictly and validate it as ``model``."""
     try:
-        with path.open("rb") as handle:
-            data = handle.read(MAX_KEY_FILE_BYTES + 1)
-    except OSError as exc:
+        data = read_limited(path, MAX_KEY_FILE_BYTES)
+    except TooLargeError as exc:
+        raise KeyMaterialError(f"{path} is too large to be a key file.") from exc
+    except UnsafeInputError as exc:
         raise KeyMaterialError(f"Could not read the key file {path}.") from exc
-    if len(data) > MAX_KEY_FILE_BYTES:
-        raise KeyMaterialError(f"{path} is too large to be a key file.")
     try:
         return model.model_validate(loads_strict(data))
     except (RecordFormatError, ValidationError) as exc:

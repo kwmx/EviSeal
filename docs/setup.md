@@ -107,6 +107,14 @@ Share `system.pub.json` and `checkpoint.pub.json` with the receiving team. Never
 
 The receiving team creates its own key with `eviseal keys generate --key-id <receiver key ID> --out <private file> --public-out <public file>`, which asks for a passphrase. That key never goes on the central server.
 
+Anyone holding the receiving team's public key file can later check a receipt against the ZIP and report it names, offline:
+
+```bash
+eviseal check-receipt <receipt file> --zip <ZIP file> --report <report file> --receiver-key <receiver public key file>
+```
+
+Add `--case-id <case ID>` or `--transfer-id <transfer ID>` to also require the receipt to name them. The command exits with 0 for a valid receipt, 4 for an invalid one and 2 when an input is missing, unreadable, too large or malformed.
+
 ## Running the full stack in Docker
 
 1. Copy `.env.example` to `.env` and set `POSTGRES_PASSWORD` to the output of `python -c "import secrets; print(secrets.token_hex(32))"`.
