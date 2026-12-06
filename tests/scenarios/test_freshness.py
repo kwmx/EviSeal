@@ -71,7 +71,10 @@ def history(
         log=n1.custody_log,
         state=store.case_state(CASE_ID),
         keys=n1.trusted_keys,
-        trust=CheckpointTrust(frozenset({n1.checkpoint_key.key_id}), SENDER, MAX_AGE),
+        # The expected issuer is the sender the manifest authenticates (#41).
+        trust=CheckpointTrust(
+            frozenset({n1.checkpoint_key.key_id}), n1.package.manifest.sender, MAX_AGE
+        ),
         now=now or issued(n1) + timedelta(minutes=5),
     )
 
@@ -222,7 +225,8 @@ def test_p2a_an_older_export_misses_the_accepted_checkpoint(
 
 @pytest.mark.scenario("P2b")
 @pytest.mark.skip(
-    reason="Not run: what proves that an older export was superseded is the open question #41."
+    reason="A checkpoint holds only an entry number and hash, and nothing in the pilot format "
+    "proves that a later export superseded this one."
 )
 def test_p2b_an_authenticated_reference_proves_supersession() -> None:
-    raise AssertionError("P2b is not defined yet.")
+    raise AssertionError("P2b is Not run for the pilot (#41).")

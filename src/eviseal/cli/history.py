@@ -26,8 +26,9 @@ Reasons, in the order they are tried (docs/records.md, checks in a report):
     N2   Verified      the verified log reaches the checkpoint and matches it
 
 A checkpoint problem never ends the run (exit 2 is for the ZIP, policy and
-keys only). P2b, where an authenticated reference proves the export was
-superseded, waits for #41 and is not reported yet.
+keys only). P2b is Not run for the pilot (#41): a checkpoint holds only an
+entry number and hash, and nothing in the pilot format proves that a later
+export superseded this one. Such an export gets P2a or P1, so it is held.
 
 A supplied checkpoint that passes F2, F3 and F1 and proves no fork comes back
 as HistoryResult.trusted. The verifier passes it to the store's commit, which
@@ -65,7 +66,8 @@ class CheckpointTrust:
 
     Attributes:
         key_ids: The pinned checkpoint key IDs (the policy's checkpoint_key_ids).
-        issuer: The issuer a checkpoint must name.
+        issuer: The issuer a checkpoint must name: the sender that the
+            manifest authenticates (#41). The server uses the same ID for both.
         max_age_s: The oldest a checkpoint may be, in seconds, inclusive.
     """
 
