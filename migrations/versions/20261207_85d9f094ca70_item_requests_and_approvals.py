@@ -6,7 +6,9 @@ Created: 2026-12-07 00:45:19.542020
 
 Creates item_requests, one row per request for one action on one item version,
 and approvals, one signed grant per approved request. approvals.record_json
-holds the exact signed bytes; the other columns are copies for listing.
+holds the exact signed bytes; the other columns are copies for listing. IDs
+use the shared column types, so the tables behave the same on SQLite,
+PostgreSQL and MySQL.
 
 Owner: Faisal Alhisan (@kwmx)
 Task: FAI-5
@@ -16,6 +18,7 @@ from collections.abc import Sequence
 
 import sqlalchemy as sa
 from alembic import op
+from sqlalchemy.dialects import mysql
 
 revision: str = "85d9f094ca70"
 down_revision: str | None = "bad47594cbf7"
@@ -27,18 +30,54 @@ def upgrade() -> None:
     """Apply this migration."""
     op.create_table(
         "item_requests",
-        sa.Column("request_id", sa.String(length=128), nullable=False),
-        sa.Column("case_id", sa.String(length=128), nullable=False),
-        sa.Column("item_id", sa.String(length=128), nullable=False),
+        sa.Column(
+            "request_id",
+            sa.String(length=128).with_variant(
+                mysql.VARCHAR(collation="utf8mb4_0900_bin", length=128), "mysql"
+            ),
+            nullable=False,
+        ),
+        sa.Column(
+            "case_id",
+            sa.String(length=128).with_variant(
+                mysql.VARCHAR(collation="utf8mb4_0900_bin", length=128), "mysql"
+            ),
+            nullable=False,
+        ),
+        sa.Column(
+            "item_id",
+            sa.String(length=128).with_variant(
+                mysql.VARCHAR(collation="utf8mb4_0900_bin", length=128), "mysql"
+            ),
+            nullable=False,
+        ),
         sa.Column("version", sa.Integer(), nullable=False),
-        sa.Column("requester", sa.String(length=128), nullable=False),
+        sa.Column(
+            "requester",
+            sa.String(length=128).with_variant(
+                mysql.VARCHAR(collation="utf8mb4_0900_bin", length=128), "mysql"
+            ),
+            nullable=False,
+        ),
         sa.Column("action", sa.String(length=16), nullable=False),
         sa.Column("reason", sa.String(length=1000), nullable=False),
-        sa.Column("requested_at", sa.DateTime(), nullable=False),
+        sa.Column(
+            "requested_at",
+            sa.DateTime().with_variant(mysql.DATETIME(fsp=6), "mysql"),
+            nullable=False,
+        ),
         sa.Column("request_entry", sa.Integer(), nullable=False),
         sa.Column("status", sa.String(length=16), nullable=False),
-        sa.Column("decided_by", sa.String(length=128), nullable=True),
-        sa.Column("decided_at", sa.DateTime(), nullable=True),
+        sa.Column(
+            "decided_by",
+            sa.String(length=128).with_variant(
+                mysql.VARCHAR(collation="utf8mb4_0900_bin", length=128), "mysql"
+            ),
+            nullable=True,
+        ),
+        sa.Column(
+            "decided_at", sa.DateTime().with_variant(mysql.DATETIME(fsp=6), "mysql"), nullable=True
+        ),
         sa.Column("decision_note", sa.String(length=1000), nullable=True),
         sa.Column("decision_entry", sa.Integer(), nullable=True),
         sa.ForeignKeyConstraint(
@@ -62,16 +101,56 @@ def upgrade() -> None:
 
     op.create_table(
         "approvals",
-        sa.Column("approval_id", sa.String(length=128), nullable=False),
-        sa.Column("request_id", sa.String(length=128), nullable=False),
-        sa.Column("case_id", sa.String(length=128), nullable=False),
-        sa.Column("item_id", sa.String(length=128), nullable=False),
+        sa.Column(
+            "approval_id",
+            sa.String(length=128).with_variant(
+                mysql.VARCHAR(collation="utf8mb4_0900_bin", length=128), "mysql"
+            ),
+            nullable=False,
+        ),
+        sa.Column(
+            "request_id",
+            sa.String(length=128).with_variant(
+                mysql.VARCHAR(collation="utf8mb4_0900_bin", length=128), "mysql"
+            ),
+            nullable=False,
+        ),
+        sa.Column(
+            "case_id",
+            sa.String(length=128).with_variant(
+                mysql.VARCHAR(collation="utf8mb4_0900_bin", length=128), "mysql"
+            ),
+            nullable=False,
+        ),
+        sa.Column(
+            "item_id",
+            sa.String(length=128).with_variant(
+                mysql.VARCHAR(collation="utf8mb4_0900_bin", length=128), "mysql"
+            ),
+            nullable=False,
+        ),
         sa.Column("version", sa.Integer(), nullable=False),
-        sa.Column("requester", sa.String(length=128), nullable=False),
-        sa.Column("approver", sa.String(length=128), nullable=False),
+        sa.Column(
+            "requester",
+            sa.String(length=128).with_variant(
+                mysql.VARCHAR(collation="utf8mb4_0900_bin", length=128), "mysql"
+            ),
+            nullable=False,
+        ),
+        sa.Column(
+            "approver",
+            sa.String(length=128).with_variant(
+                mysql.VARCHAR(collation="utf8mb4_0900_bin", length=128), "mysql"
+            ),
+            nullable=False,
+        ),
         sa.Column("action", sa.String(length=16), nullable=False),
-        sa.Column("approved_at", sa.DateTime(), nullable=False),
-        sa.Column("record_json", sa.Text(), nullable=False),
+        sa.Column(
+            "approved_at",
+            sa.DateTime().with_variant(mysql.DATETIME(fsp=6), "mysql"),
+            nullable=False,
+        ),
+        sa.Column("record_json", sa.Text().with_variant(mysql.LONGTEXT(), "mysql"), nullable=False),
         sa.ForeignKeyConstraint(
             ["case_id"], ["cases.case_id"], name=op.f("fk_approvals_case_id_cases")
         ),

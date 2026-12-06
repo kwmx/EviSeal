@@ -7,6 +7,8 @@ system-signed Approval record (eviseal.core.records), kept in ``approvals``.
 
 ``ApprovalGrant.record_json`` holds the exact canonical bytes of the signed
 grant and is the authoritative copy, as ``record_json`` is for the custody log.
+IDs use ``id_string`` and the signed grant ``long_text`` (eviseal.server.db.base),
+so the tables behave the same on SQLite, PostgreSQL and MySQL.
 Release and export read it back with eviseal.core.codec.parse_record and check
 its signature before using it. The other columns repeat its fields for listing.
 
@@ -25,11 +27,11 @@ Design: A4 section 3.3, views 07 and 08, docs/records.md (approval checks)
 
 from datetime import datetime
 
-from sqlalchemy import ForeignKey, ForeignKeyConstraint, Integer, String, Text
+from sqlalchemy import ForeignKey, ForeignKeyConstraint, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from eviseal.contracts.api import REQUEST_NOTE_MAX_LENGTH
-from eviseal.server.db.base import Base, UtcDateTime
+from eviseal.server.db.base import Base, UtcDateTime, id_string, long_text
 
 
 class ItemRequest(Base):
@@ -43,9 +45,9 @@ class ItemRequest(Base):
         ),
     )
 
-    request_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    request_id: Mapped[str] = mapped_column(id_string(128), primary_key=True)
     case_id: Mapped[str] = mapped_column(ForeignKey("cases.case_id"), index=True)
-    item_id: Mapped[str] = mapped_column(String(128))
+    item_id: Mapped[str] = mapped_column(id_string(128))
     version: Mapped[int] = mapped_column(Integer)
     requester: Mapped[str] = mapped_column(ForeignKey("users.username"))
     # A GrantAction value: access, download or export.
@@ -67,15 +69,15 @@ class ApprovalGrant(Base):
 
     __tablename__ = "approvals"
 
-    approval_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    approval_id: Mapped[str] = mapped_column(id_string(128), primary_key=True)
     # One grant per request. A second approval of the same request fails here
     # even if two decisions race past the status check.
     request_id: Mapped[str] = mapped_column(ForeignKey("item_requests.request_id"), unique=True)
     case_id: Mapped[str] = mapped_column(ForeignKey("cases.case_id"), index=True)
-    item_id: Mapped[str] = mapped_column(String(128))
+    item_id: Mapped[str] = mapped_column(id_string(128))
     version: Mapped[int] = mapped_column(Integer)
-    requester: Mapped[str] = mapped_column(String(128))
-    approver: Mapped[str] = mapped_column(String(128))
+    requester: Mapped[str] = mapped_column(id_string(128))
+    approver: Mapped[str] = mapped_column(id_string(128))
     action: Mapped[str] = mapped_column(String(16))
     approved_at: Mapped[datetime] = mapped_column(UtcDateTime)
-    record_json: Mapped[str] = mapped_column(Text)
+    record_json: Mapped[str] = mapped_column(long_text())
