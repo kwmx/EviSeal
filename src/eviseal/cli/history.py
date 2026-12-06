@@ -37,8 +37,10 @@ A supplied checkpoint that passes F2, F3 and F1 and proves no fork comes back
 as HistoryResult.trusted. The verifier passes it to the store's commit, which
 saves it even after Hold or Reject and moves last_accepted only on Accept.
 
-This module takes the policy values as a CheckpointTrust and never imports the
-policy module.
+The check name is defined here, where the check is built, and
+eviseal.cli.policy imports it. This module takes the policy values as a
+CheckpointTrust and never imports the policy module, which would be an import
+cycle.
 
 Owner: Saeed Alzahrani (@salza93), task SAE-4
 Design: A4 view 06 and section A.4, docs/records.md (custody, checks in a report)
