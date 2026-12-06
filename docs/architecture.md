@@ -156,4 +156,4 @@ HTTPS, hosted access and public key discovery through `/jwks.json` are Semester 
 
 ## Extension points for Semester 2
 
-A4 view 12 proposes three optional interfaces: `ImageProcessor` for more filesystem readers, `StorageProvider` for a second evidence store, and `ToolConnector` for passing approved copies to forensic tools. The pilot does not build them. Keep the evidence store and the ext4 indexer behind small interfaces so these can be added without touching the services that make permission decisions. Optional modules can never skip a required check.
+A4 view 12 proposes three optional interfaces: `ImageProcessor` for more filesystem readers, `StorageProvider` for a second evidence store, and `ToolConnector` for passing approved copies to forensic tools. The pilot does not build them. Keep the evidence store and the ext4 indexer behind small interfaces so these can be added without touching the services that make permission decisions. Services use the store through the `EvidenceStore` protocol in `server/storage/evidence_store.py`, so a `StorageProvider` can implement it. Optional modules can never skip a required check.

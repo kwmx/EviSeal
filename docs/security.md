@@ -44,6 +44,7 @@ From A1 section 1.3 and A4 section 7:
 - Uploads are streamed to disk in bounded chunks and never held whole in memory. docs/uploads.md has the protocol and its limits.
 - Unfinished uploads live in a staging folder apart from the originals.
 - After intake, an original is read-only and nothing writes to it again. Working copies and exports are separate files.
+- The evidence store (`server/storage/evidence_store.py`) never replaces a file. It places an upload in `originals/` and hashes the stored copy against the size and SHA-256 intake computed. Only after a match does it delete the staged upload and make the original read-only. On a mismatch it removes the stored copy and keeps the upload. A working copy is checked against the item's certificate the same way.
 - Storage paths are built from validated IDs, never from user-supplied file names.
 - Evidence is never executed or opened by a program that might execute it. Image parsing (fls, icat) runs on an isolated read-only copy with time and resource limits. If parsing fails, the original is kept and coverage is marked incomplete.
 
