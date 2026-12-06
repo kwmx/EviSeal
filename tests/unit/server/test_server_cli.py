@@ -65,17 +65,35 @@ def test_db_upgrade_needs_alembic_ini(
     assert "alembic.ini" in capsys.readouterr().err
 
 
+def table_names() -> set[str]:
+    """Return the tables in the configured database."""
+    engine = create_db_engine(get_settings())
+    try:
+        return set(inspect(engine).get_table_names())
+    finally:
+        engine.dispose()
+
+
 def test_db_upgrade_runs_on_an_empty_database(
     server_env: Path, repo_root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.chdir(repo_root)
     assert main(["db", "upgrade"]) == 0
-    engine = create_db_engine(get_settings())
-    try:
-        tables = set(inspect(engine).get_table_names())
-    finally:
-        engine.dispose()
-    assert {"alembic_version", "users", "cases", "custody_entries"} <= tables
+    assert {"alembic_version", "users", "cases", "custody_entries"} <= table_names()
+
+
+def test_migrations_downgrade_to_empty_and_upgrade_again(
+    server_env: Path, repo_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Every migration's downgrade must run on every database, so a bad upgrade
+    # can be rolled back. Only Alembic's own bookkeeping table may remain.
+    monkeypatch.chdir(repo_root)
+    config = Config(str(repo_root / "alembic.ini"))
+    assert main(["db", "upgrade"]) == 0
+    command.downgrade(config, "base")
+    assert table_names() <= {"alembic_version"}
+    command.upgrade(config, "head")
+    command.check(config)
 
 
 @pytest.mark.database  # Runs in the PostgreSQL and MySQL jobs with the other migration tests.

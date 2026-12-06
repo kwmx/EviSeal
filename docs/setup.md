@@ -135,7 +135,7 @@ Ports bind to 127.0.0.1 only. Data persists in the `db-data` and `evidence-data`
 
 ## Choosing a database
 
-The backend runs on SQLite, PostgreSQL 17 or MySQL 8.4, and CI runs every database test on all three. `EVISEAL_DATABASE_URL` picks the database; no other setting or code changes.
+The backend runs on SQLite, PostgreSQL 17 or MySQL 8.4, and CI runs every database test on all three. MariaDB is not tested. `EVISEAL_DATABASE_URL` picks the database; no other setting or code changes.
 
 | Database | Use it for | `EVISEAL_DATABASE_URL` |
 | --- | --- | --- |
@@ -172,11 +172,6 @@ To try PostgreSQL or MySQL outside Compose, start a throwaway server in Docker. 
 ### Docker Compose and MySQL
 
 Compose runs PostgreSQL only, and there is no optional MySQL profile. A Compose profile can add services but cannot swap the database the backend depends on, so MySQL would need a second Compose file kept in step with this one, and the main file would still insist on `POSTGRES_PASSWORD`. CI covers MySQL instead. To run the backend image against a MySQL server you already have, start it with `EVISEAL_DATABASE_URL` set to that server's `mysql+pymysql://` URL and run `eviseal-server db upgrade` in it.
-
-### Limits
-
-- `eviseal-server db upgrade` works on all three databases. On MySQL, downgrading below the FAI-0 migration (`6b0e312b9694`) fails: the first three migrations drop an index that a foreign key still needs before they drop its table, which MySQL refuses. SQLite and PostgreSQL downgrade fully.
-- MariaDB is not tested.
 
 ## Creating accounts and a case
 
@@ -254,6 +249,8 @@ alembic revision --autogenerate -m "<what changed>"
 ```
 
 Read the generated file in `migrations/versions/`, fill in its header, and commit it with the model change. Apply it with `eviseal-server db upgrade`.
+
+In `downgrade()`, delete the `drop_index` calls that autogenerate writes before a `drop_table`. Dropping a table removes its indexes anyway, and MySQL refuses to drop an index that a foreign key still uses (error 1553). `test_migrations_downgrade_to_empty_and_upgrade_again` runs every downgrade on each database in CI.
 
 Autogenerate against any of the three databases. It writes `UtcDateTime`, `id_string` and `long_text` columns with their MySQL variants, for example `sa.String(length=128).with_variant(mysql.VARCHAR(collation='utf8mb4_bin', length=128), 'mysql')`, so the same migration builds the right columns everywhere. On MySQL, `alembic check` also compares collations and fractional seconds (`src/eviseal/server/db/migration_hooks.py`), which Alembic skips on its own.
 

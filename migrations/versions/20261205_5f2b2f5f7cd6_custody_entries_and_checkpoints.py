@@ -64,11 +64,7 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     """Undo this migration."""
-    with op.batch_alter_table("custody_entries", schema=None) as batch_op:
-        batch_op.drop_index(batch_op.f("ix_custody_entries_item_id"))
-
+    # Dropping a table drops its indexes too. Dropping them first fails on
+    # MySQL, which refuses to drop an index a foreign key still uses (error 1553).
     op.drop_table("custody_entries")
-    with op.batch_alter_table("checkpoints", schema=None) as batch_op:
-        batch_op.drop_index(batch_op.f("ix_checkpoints_case_id"))
-
     op.drop_table("checkpoints")
