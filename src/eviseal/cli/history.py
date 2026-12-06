@@ -6,8 +6,11 @@ current one. check_history validates the checkpoint, then compares
 authenticated hashes for the same case and entry number across the receiver
 store's saved hashes, the checkpoint and the ZIP's verified custody log.
 
-Reasons, in the order they are tried (docs/records.md, checks in a report):
+Order of the checks (docs/records.md, checks in a report). A proven fork comes
+first, because no checkpoint problem or age makes an authenticated hash less
+authentic:
 
+    F5   Failed        the verified log contradicts a saved hash, on every path
     F0   Inconclusive  no checkpoint supplied, and none saved for the case
     P3   Inconclusive  no checkpoint supplied, and the saved one is too old
     F2   Inconclusive  the checkpoint is malformed, unsigned, signed by a key
@@ -16,9 +19,9 @@ Reasons, in the order they are tried (docs/records.md, checks in a report):
     F3   Inconclusive  signed by a trusted key that is not a checkpoint key,
                        such as the system key: the package's own log tip
                        offered as the checkpoint
+    F5   Failed        the authenticated checkpoint contradicts a saved hash or
+                       the log, even when it is too old or dated ahead
     F1   Inconclusive  older than max_checkpoint_age_s, or dated in the future
-    F5   Failed        a saved hash, the checkpoint and the log disagree for
-                       the same entry: the case log has forked
     F4   Inconclusive  older than the highest checkpoint already trusted
     P2a  Inconclusive  the log ends before the checkpoint and before the last
                        accepted checkpoint
@@ -43,7 +46,7 @@ Design: A4 view 06 and section A.4, docs/records.md (custody, checks in a report
 
 import hmac
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Final
@@ -84,7 +87,7 @@ class HistoryResult:
         result: The history check's row for the report.
         trusted: The supplied checkpoint to save at commit, or None.
         checkpoint_sha256: Digest of the authenticated checkpoint the check
-            compared against the log, for the report's checkpoint_sha256.
+            compared with the log, for the report's checkpoint_sha256, or None.
     """
 
     result: CheckResult
@@ -122,21 +125,40 @@ def check_history(
     """
     if state.case_id != case_id:
         raise ValueError(f"The saved state is for case {state.case_id}, not case {case_id}.")
+    log_hashes = {entry.entry_number: custody.entry_hash(entry) for entry in log}
+    # The saved hashes and the verified log need no checkpoint: compare them first,
+    # so no checkpoint problem can hide a proven fork.
+    fork = _saved_fork(state, log_hashes)
+    if fork is not None:
+        return HistoryResult(fork)
     if supplied is None:
-        return _use_saved(state, log, trust, now)
+        return _use_saved(state, len(log), trust, now)
     checkpoint = _read(supplied)
     if isinstance(checkpoint, CheckResult):
         return HistoryResult(checkpoint)
-    problem = _validate(checkpoint, case_id, keys, trust, now)
+    problem = _authenticate(checkpoint, case_id, keys, trust)
     if problem is not None:
         return HistoryResult(problem)
-    return _compare(checkpoint, log, state, supplied=True)
+    # The checkpoint's hash is authentic whatever its age, so a fork it proves
+    # outranks F1.
+    digest = codec.record_digest(checkpoint)
+    fork = _checkpoint_fork(checkpoint, state, log_hashes)
+    if fork is not None:
+        return HistoryResult(fork, None, digest)
+    stale = _check_age(checkpoint, trust, now)
+    if stale is not None:
+        return HistoryResult(stale, None, digest)
+    return HistoryResult(_freshness(checkpoint, len(log), state), checkpoint, digest)
 
 
 def _use_saved(
-    state: ReceiverState, log: Sequence[CustodyEntry], trust: CheckpointTrust, now: datetime
+    state: ReceiverState, tip: int, trust: CheckpointTrust, now: datetime
 ) -> HistoryResult:
-    """With no checkpoint supplied, fall back to the highest one already trusted."""
+    """With no checkpoint supplied, fall back to the highest one already trusted.
+
+    Its hash was compared with the log as one of the saved hashes, and it is
+    not returned for saving again.
+    """
     saved = state.highest_trusted
     if saved is None:
         return HistoryResult(
@@ -154,7 +176,7 @@ def _use_saved(
                 f"{trust.max_age_s}.",
             )
         )
-    return _compare(saved, log, state, supplied=False)
+    return HistoryResult(_freshness(saved, tip, state), None, codec.record_digest(saved))
 
 
 def _read(supplied: bytes) -> Checkpoint | CheckResult:
@@ -164,14 +186,10 @@ def _read(supplied: bytes) -> Checkpoint | CheckResult:
         return _inconclusive("F2", f"The checkpoint file is not a valid checkpoint: {exc}")
 
 
-def _validate(
-    checkpoint: Checkpoint,
-    case_id: str,
-    keys: KeyRing,
-    trust: CheckpointTrust,
-    now: datetime,
+def _authenticate(
+    checkpoint: Checkpoint, case_id: str, keys: KeyRing, trust: CheckpointTrust
 ) -> CheckResult | None:
-    """Return the first reason the checkpoint cannot be used, or None."""
+    """Return F2 or F3 if the checkpoint is not a signed statement for this case, else None."""
     signer = checkpoint.signer_key_id
     if checkpoint.signature is None:
         return _inconclusive("F2", f"The checkpoint signed by {signer} has no signature.")
@@ -200,6 +218,11 @@ def _validate(
             "F2",
             f"The checkpoint was issued by {checkpoint.issuer}, not by {trust.issuer}.",
         )
+    return None
+
+
+def _check_age(checkpoint: Checkpoint, trust: CheckpointTrust, now: datetime) -> CheckResult | None:
+    """Return F1 if the checkpoint is older than the maximum or dated ahead, else None."""
     age = _age(checkpoint, now)
     if age < 0:
         return _inconclusive("F1", f"The checkpoint is dated {-age} seconds in the future.")
@@ -211,66 +234,56 @@ def _validate(
     return None
 
 
-def _compare(
-    checkpoint: Checkpoint,
-    log: Sequence[CustodyEntry],
-    state: ReceiverState,
-    *,
-    supplied: bool,
-) -> HistoryResult:
-    """Compare a usable checkpoint with the saved hashes and the verified log."""
-    digest = codec.record_digest(checkpoint)
-    fork = _find_fork(checkpoint, log, state)
-    if fork is not None:
-        # Never save a checkpoint that conflicts with what is already trusted.
-        return HistoryResult(fork, None, digest)
-    trusted = checkpoint if supplied else None
-    number, tip = checkpoint.entry_number, len(log)
+def _saved_fork(state: ReceiverState, log_hashes: Mapping[int, str]) -> CheckResult | None:
+    """Return F5 if the verified log contradicts a hash the receiver already trusts."""
+    for number, saved in sorted(state.saved_hashes.items()):
+        in_log = log_hashes.get(number)
+        if in_log is not None and not hmac.compare_digest(in_log, saved):
+            return _fork(f"The ZIP's log entry {number} differs from the saved checkpoint.")
+    return None
+
+
+def _checkpoint_fork(
+    checkpoint: Checkpoint, state: ReceiverState, log_hashes: Mapping[int, str]
+) -> CheckResult | None:
+    """Return F5 if an authenticated checkpoint contradicts a saved hash or the log."""
+    number = checkpoint.entry_number
+    saved = state.saved_hash(number)
+    if saved is not None and not hmac.compare_digest(saved, checkpoint.entry_hash):
+        return _fork(f"The checkpoint's hash for entry {number} differs from the saved one.")
+    in_log = log_hashes.get(number)
+    if in_log is not None and not hmac.compare_digest(in_log, checkpoint.entry_hash):
+        return _fork(f"The ZIP's log entry {number} differs from the checkpoint.")
+    return None
+
+
+def _freshness(checkpoint: Checkpoint, tip: int, state: ReceiverState) -> CheckResult:
+    """Compare a usable checkpoint that proves no fork with the log's tip and saved state."""
+    number = checkpoint.entry_number
     highest, accepted = state.highest_trusted, state.last_accepted
     if highest is not None and number < highest.entry_number:
-        result = _inconclusive(
+        return _inconclusive(
             "F4",
             f"The checkpoint is at entry {number}, behind entry {highest.entry_number} "
             "that the receiver already trusts.",
         )
-    elif tip < number and accepted is not None and tip < accepted.entry_number:
-        result = _inconclusive(
+    if tip < number and accepted is not None and tip < accepted.entry_number:
+        return _inconclusive(
             "P2a",
             f"The ZIP's log ends at entry {tip}, before the checkpoint at entry {number} and "
             f"the accepted checkpoint at entry {accepted.entry_number}. Nothing proves it was "
             "superseded.",
         )
-    elif tip < number:
-        result = _inconclusive(
+    if tip < number:
+        return _inconclusive(
             "P1",
             f"The checkpoint is at entry {number}, past the ZIP's log, which ends at entry "
             f"{tip}. Nothing proves the export was superseded.",
         )
-    else:
-        result = CheckResult.verified(
-            HISTORY_CHECK,
-            f"The verified log reaches the checkpoint at entry {number}, and its hash matches.",
-        )
-    return HistoryResult(result, trusted, digest)
-
-
-def _find_fork(
-    checkpoint: Checkpoint, log: Sequence[CustodyEntry], state: ReceiverState
-) -> CheckResult | None:
-    """Return F5 if two authenticated hashes differ for the same entry, else None."""
-    number = checkpoint.entry_number
-    saved = state.saved_hash(number)
-    if saved is not None and not hmac.compare_digest(saved, checkpoint.entry_hash):
-        return _fork(f"The checkpoint's hash for entry {number} differs from the saved one.")
-    log_hashes = {entry.entry_number: custody.entry_hash(entry) for entry in log}
-    in_log = log_hashes.get(number)
-    if in_log is not None and not hmac.compare_digest(in_log, checkpoint.entry_hash):
-        return _fork(f"The ZIP's log entry {number} differs from the checkpoint.")
-    for saved_number, saved_hash in sorted(state.saved_hashes.items()):
-        in_log = log_hashes.get(saved_number)
-        if in_log is not None and not hmac.compare_digest(in_log, saved_hash):
-            return _fork(f"The ZIP's log entry {saved_number} differs from the saved checkpoint.")
-    return None
+    return CheckResult.verified(
+        HISTORY_CHECK,
+        f"The verified log reaches the checkpoint at entry {number}, and its hash matches.",
+    )
 
 
 def _fork(detail: str) -> CheckResult:

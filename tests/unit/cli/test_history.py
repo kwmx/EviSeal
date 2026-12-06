@@ -240,32 +240,28 @@ FORKED: Final = build_log(6, fork_at=4)
 
 
 @pytest.mark.parametrize(
-    ("supplied", "saved", "message"),
+    ("supplied", "saved", "log", "message"),
     [
         pytest.param(
             checkpoint_at(5),
             {5: checkpoint_at(5, log=FORKED).entry_hash},
+            LOG[:4],
             "hash for entry 5 differs from the saved one",
             id="checkpoint-and-saved",
         ),
         pytest.param(
             checkpoint_at(5, log=FORKED),
             {},
+            LOG,
             "log entry 5 differs from the checkpoint",
             id="checkpoint-and-log",
         ),
-        pytest.param(
-            checkpoint_at(6),
-            {4: checkpoint_at(4, log=FORKED).entry_hash},
-            "log entry 4 differs from the saved checkpoint",
-            id="saved-and-log",
-        ),
     ],
 )
-def test_a_proven_fork_is_f5_and_saves_nothing(
-    supplied: Checkpoint, saved: dict[int, str], message: str
+def test_a_checkpoint_that_proves_a_fork_is_f5_and_saves_nothing(
+    supplied: Checkpoint, saved: dict[int, str], log: list[CustodyEntry], message: str
 ) -> None:
-    history = run(supplied, saved_state=state(saved=saved))
+    history = run(supplied, log=log, saved_state=state(saved=saved))
     result = history.result
     assert (result.status, result.reason) == (CheckStatus.FAILED, "F5")
     assert message in result.message
@@ -273,10 +269,49 @@ def test_a_proven_fork_is_f5_and_saves_nothing(
     assert history.checkpoint_sha256 == codec.record_digest(supplied)
 
 
+def test_a_log_that_contradicts_a_saved_hash_is_f5_before_the_checkpoint_is_read() -> None:
+    history = run(
+        checkpoint_at(6), saved_state=state(saved={4: checkpoint_at(4, log=FORKED).entry_hash})
+    )
+    result = history.result
+    assert (result.status, result.reason) == (CheckStatus.FAILED, "F5")
+    assert "log entry 4 differs from the saved checkpoint" in result.message
+    assert (history.trusted, history.checkpoint_sha256) == (None, None)
+
+
 def test_a_fork_outranks_an_older_checkpoint() -> None:
     # Entry 5 is behind the trusted entry 6 (F4), and it also differs from the log (F5).
     history = run(checkpoint_at(5, log=FORKED), saved_state=state(highest=checkpoint_at(6)))
     assert (history.result.status, history.result.reason) == (CheckStatus.FAILED, "F5")
+
+
+def test_a_log_that_contradicts_the_saved_hash_is_f5_with_no_checkpoint() -> None:
+    # The saved checkpoint has aged out (P3 on its own), but the log disagrees
+    # with a hash the receiver already trusts.
+    saved = checkpoint_at(5, log=FORKED)
+    aged_out = parse_timestamp(ISSUED) + timedelta(seconds=MAX_AGE + 1)
+    history = run(None, saved_state=state(highest=saved), now=aged_out)
+    assert (history.result.status, history.result.reason) == (CheckStatus.FAILED, "F5")
+    assert history.trusted is None
+
+
+def test_a_log_that_contradicts_the_saved_hash_is_f5_with_a_bad_checkpoint() -> None:
+    bad_signature = checkpoint_at(6).model_copy(update={"entry_number": 5})
+    saved = {4: checkpoint_at(4, log=FORKED).entry_hash}
+    history = run(bad_signature, saved_state=state(saved=saved))
+    assert (history.result.status, history.result.reason) == (CheckStatus.FAILED, "F5")
+    assert history.trusted is None
+
+
+@pytest.mark.parametrize(
+    "seconds", [pytest.param(MAX_AGE + 1, id="too-old"), pytest.param(-1, id="dated-ahead")]
+)
+def test_a_signed_checkpoint_out_of_its_age_still_proves_a_fork(seconds: int) -> None:
+    forked = checkpoint_at(5, log=FORKED)
+    history = run(forked, now=parse_timestamp(ISSUED) + timedelta(seconds=seconds))
+    assert (history.result.status, history.result.reason) == (CheckStatus.FAILED, "F5")
+    assert history.trusted is None
+    assert history.checkpoint_sha256 == codec.record_digest(forked)
 
 
 # ---------------------------------------------------------------------------
