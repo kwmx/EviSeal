@@ -17,7 +17,7 @@ from datetime import datetime
 from sqlalchemy import BigInteger, ForeignKey, String
 from sqlalchemy.orm import Mapped, mapped_column
 
-from eviseal.server.db.base import Base, UtcDateTime
+from eviseal.server.db.base import Base, UtcDateTime, id_string
 
 
 class UploadSession(Base):
@@ -25,12 +25,12 @@ class UploadSession(Base):
 
     __tablename__ = "upload_sessions"
 
-    upload_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    upload_id: Mapped[str] = mapped_column(id_string(64), primary_key=True)
     owner: Mapped[str] = mapped_column(ForeignKey("users.username"), index=True)
     case_id: Mapped[str] = mapped_column(ForeignKey("cases.case_id"))
     # The name the uploader gave the file. A claim only; never used in a path.
     file_name: Mapped[str] = mapped_column(String(255))
-    declared_sha256: Mapped[str | None] = mapped_column(String(64))
+    declared_sha256: Mapped[str | None] = mapped_column(id_string(64))
     length: Mapped[int] = mapped_column(BigInteger)
     received_bytes: Mapped[int] = mapped_column(BigInteger)
     status: Mapped[str] = mapped_column(String(16), index=True)

@@ -75,9 +75,8 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     """Undo this migration."""
-    with op.batch_alter_table("sessions", schema=None) as batch_op:
-        batch_op.drop_index(batch_op.f("ix_sessions_username"))
-
+    # Dropping a table drops its indexes too. Dropping them first fails on
+    # MySQL, which refuses to drop an index a foreign key still uses (error 1553).
     op.drop_table("sessions")
     op.drop_table("case_assignments")
     op.drop_table("users")

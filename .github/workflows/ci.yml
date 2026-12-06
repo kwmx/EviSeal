@@ -1,8 +1,13 @@
 # Continuous integration: lint, types, import layers, tests and container builds.
 #
 # Runs on every pull request and on every push to main. Actions are pinned to
-# commit SHAs (version in the comment) so a moved tag cannot change what runs.
-# The workflow token can only read the repository.
+# commit SHAs (version in the comment) and service images to digests, so a moved
+# tag cannot change what runs. The workflow token can only read the repository.
+#
+# The main test jobs use SQLite. The postgresql and mysql jobs apply the
+# migrations and run every database test against a real server, because SQLite
+# accepts things the servers refuse, such as a 270-character value in a
+# VARCHAR(255) column (docs/testing.md, database engines).
 name: CI
 
 on:
@@ -72,6 +77,107 @@ jobs:
       # Slow tests (large images) run by hand; see docs/testing.md.
       - name: pytest
         run: pytest -m "not slow"
+
+  postgresql:
+    name: Database tests (PostgreSQL 17)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        # The same image as docker-compose.yml.
+        image: postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+        env:
+          POSTGRES_DB: eviseal_test
+          POSTGRES_USER: eviseal
+          # The database lives only for this job and holds no data, so this is not a secret.
+          POSTGRES_PASSWORD: ci-test-only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U eviseal -d eviseal_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      DATABASE_URL: postgresql+psycopg://eviseal:ci-test-only@127.0.0.1:5432/eviseal_test
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            pyproject.toml
+            requirements/constraints.txt
+      - name: Install
+        run: python -m pip install -c requirements/constraints.txt -e ".[server,frontend,dev]"
+      - name: Migrations apply to an empty database
+        env:
+          EVISEAL_DATABASE_URL: ${{ env.DATABASE_URL }}
+        run: alembic upgrade head
+      # Every test that uses the database, plus the migration tests: a single
+      # head, the upgraded schema matching the models, and a downgrade to an
+      # empty database and back.
+      - name: Database tests
+        env:
+          EVISEAL_TEST_DATABASE_URL: ${{ env.DATABASE_URL }}
+          # pytest stops if the URL above is lost and the run would fall back to SQLite.
+          EVISEAL_TEST_DATABASE_DIALECT: postgresql
+        run: pytest -m "database and not slow"
+
+  mysql:
+    name: Database tests (MySQL 8.4)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      mysql:
+        image: mysql:8.4@sha256:dda33f32f0a2dce4cdbf3ffc3ea4db2a99d8f3fa4f22ad41986995f5b9fa46e5
+        env:
+          MYSQL_DATABASE: eviseal_test
+          MYSQL_USER: eviseal
+          # The database lives only for this job and holds no data, so this is not a secret.
+          MYSQL_PASSWORD: ci-test-only
+          MYSQL_RANDOM_ROOT_PASSWORD: "yes"
+        ports:
+          - 3306:3306
+        # Pinging over TCP succeeds only once the real server is up, not the
+        # temporary one the image runs while it creates the database.
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 --silent"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 24
+    env:
+      DATABASE_URL: mysql+pymysql://eviseal:ci-test-only@127.0.0.1:3306/eviseal_test?charset=utf8mb4
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            pyproject.toml
+            requirements/constraints.txt
+      - name: Install
+        run: python -m pip install -c requirements/constraints.txt -e ".[server,frontend,dev]"
+      - name: Migrations apply to an empty database
+        env:
+          EVISEAL_DATABASE_URL: ${{ env.DATABASE_URL }}
+        run: alembic upgrade head
+      # Every test that uses the database, plus the migration tests, as in the
+      # PostgreSQL job. On MySQL the schema check also compares collations and
+      # fractional seconds (eviseal.server.db.migration_hooks), and MySQL-only
+      # tests check strict mode, the utf8mb4 guard and safe downgrades.
+      - name: Database tests
+        env:
+          EVISEAL_TEST_DATABASE_URL: ${{ env.DATABASE_URL }}
+          # pytest stops if the URL above is lost and the run would fall back to SQLite.
+          EVISEAL_TEST_DATABASE_DIALECT: mysql
+        run: pytest -m "database and not slow"
 
   offline-verifier:
     name: Verifier installs without the server stack

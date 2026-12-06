@@ -6,13 +6,13 @@ is logged with ``record_denial`` in its own unit of work, which commits even
 though the request then fails (service rule 3 in eviseal.server.services).
 
 How an append stays in order:
-    ``record`` locks the case row (SELECT ... FOR UPDATE on PostgreSQL), reads
-    the current tip, links and signs the new entry with the system key through
-    eviseal.core.custody.append, and stores it. The primary key on (case,
-    entry number) is the backstop: if two appends still collide, the second
-    fails with ConflictError and its whole unit of work rolls back. SQLite
-    allows one writer at a time, which serializes appends in tests and local
-    runs.
+    ``record`` locks the case row (SELECT ... FOR UPDATE on PostgreSQL and
+    MySQL), reads the current tip, links and signs the new entry with the
+    system key through eviseal.core.custody.append, and stores it. The
+    primary key on (case, entry number) is the backstop: if two appends still
+    collide, the second fails with ConflictError and its whole unit of work
+    rolls back. SQLite allows one writer at a time, which serializes appends
+    in tests and local runs.
 
 Reading the log back checks each stored row three ways before it is used: its
 signed bytes match its recorded hash, its case and entry number columns match
@@ -101,8 +101,9 @@ def record_denial(db: Database, settings: Settings, event: CustodyEvent) -> Cust
 
     Call this before the request's own unit of work writes anything, and in
     particular before it logs anything on the same case. SQLite allows one
-    writer at a time, and on PostgreSQL an earlier append holds the case's row
-    lock until that unit of work ends, so either would block this call.
+    writer at a time, and on PostgreSQL and MySQL an earlier append holds the
+    case's row lock until that unit of work ends, so either would block this
+    call.
 
     Raises:
         ValueError: If the event's result is not DENIED.

@@ -133,6 +133,63 @@ Add `--case-id <case ID>` or `--transfer-id <transfer ID>` to also require the r
 
 Ports bind to 127.0.0.1 only. Data persists in the `db-data` and `evidence-data` volumes; `docker compose down -v` deletes them.
 
+## Choosing a database
+
+The backend runs on SQLite, PostgreSQL 17 or MySQL 8.4, and CI runs every database test on all three. MariaDB is not tested. `EVISEAL_DATABASE_URL` picks the database; no other setting or code changes.
+
+| Database | Use it for | `EVISEAL_DATABASE_URL` |
+| --- | --- | --- |
+| SQLite | Local development and tests. The default. | `sqlite:///var/eviseal.db` |
+| PostgreSQL 17 | Docker Compose and shared deployments | `postgresql+psycopg://<user>:<password>@<host>:5432/<database>` |
+| MySQL 8.4 | A host that already runs MySQL | `mysql+pymysql://<user>:<password>@<host>:3306/<database>?charset=utf8mb4` |
+
+Both drivers come with the `server` extra and are in the backend image: psycopg for PostgreSQL and PyMySQL for MySQL. PyMySQL is pure Python, so it installs on Windows without a compiler.
+
+To move the backend to another database:
+
+1. Create an empty database and a user that owns it.
+   - PostgreSQL: create it with `ENCODING 'UTF8' LOCALE 'C' TEMPLATE template0`, so lists sorted by ID come out in the same order as on SQLite and MySQL. Equality is case-sensitive on any PostgreSQL; only the sort order depends on the locale. The Compose image already sorts this way.
+   - MySQL: create it with `CHARACTER SET utf8mb4`, the MySQL 8 default, and leave its collation at the default. Names, case titles and record JSON can hold characters only utf8mb4 stores, so the backend refuses to connect to a database with another character set. ID columns set their own collation and work either way. The server needs the settings under MySQL server settings below.
+2. Generate the password with `python -c "import secrets; print(secrets.token_hex(32))"`, so it needs no escaping in the URL.
+3. Set `EVISEAL_DATABASE_URL` to the database's URL.
+4. Apply the migrations.
+
+   ```bash
+   eviseal-server db upgrade
+   ```
+
+5. Create the accounts and cases again with the admin commands below. eviSeal has no tool to copy records from one database to another, so start the new database empty.
+
+The models make the three databases behave the same; the shared column types are in `src/eviseal/server/db/base.py`:
+
+- MySQL compares text without regard to case by default, so `Case-1` and `case-1` would be one ID. ID and hash columns use `utf8mb4_0900_bin` there, which compares byte for byte, counting case and trailing spaces, as SQLite and PostgreSQL do. The older `utf8mb4_bin` ignores trailing spaces, so `ab` and `ab ` would still be one key.
+- MySQL's plain `DATETIME` rounds microseconds away. Timestamps are `DATETIME(6)` there.
+- MySQL's `TEXT` holds at most 64 KiB. Signed record JSON is `LONGTEXT` there.
+- A MySQL server configured without strict mode cuts over-long values short and stores characters it cannot hold as `?`, which silently changes signed records. The backend sets a strict `sql_mode` on every connection itself, whatever the server's setting.
+- MySQL starts transactions in `REPEATABLE READ`, where a transaction keeps seeing the data as it was when it first read. The backend asks PostgreSQL and MySQL for `READ COMMITTED`, PostgreSQL's default, because sign-in rereads an account's lock to catch one set by a parallel request.
+
+To try PostgreSQL or MySQL outside Compose, start a throwaway server in Docker. The test database steps in docs/testing.md use the same containers.
+
+### MySQL server settings
+
+- `binlog_format` must be `ROW` (the MySQL 8.4 default) or `MIXED`. With `STATEMENT`, every write fails with error 1665, because the backend uses `READ COMMITTED`.
+- `max_allowed_packet` must be larger than the largest document the backend stores. Image inventories reach 16 MiB, so the 8.4 default of 64 MiB is enough; do not lower it.
+
+### Docker Compose and MySQL
+
+Compose runs PostgreSQL only, and there is no optional MySQL profile. A Compose profile can add services but cannot swap the database the backend depends on, so MySQL would need a second Compose file kept in step with this one, and the main file would still insist on `POSTGRES_PASSWORD`. CI covers MySQL instead.
+
+To run the backend image against a MySQL server you already have:
+
+1. Write the URL to a file that Git ignores, for example `var/mysql.env`, with one line: `EVISEAL_DATABASE_URL=mysql+pymysql://<user>:<password>@host.docker.internal:3306/<database>?charset=utf8mb4`. On Linux and macOS, run `chmod 600 var/mysql.env`.
+2. Apply the migrations from the image.
+
+   ```bash
+   docker run --rm --env-file var/mysql.env eviseal-backend eviseal-server db upgrade
+   ```
+
+Pass the URL with `--env-file`, not `-e`, so the password stays out of your shell history and the process list. Anyone who can run `docker inspect` on the container can still read it, as with Compose's own settings. On Docker Desktop (Windows, macOS), `host.docker.internal` reaches a MySQL server that listens on 127.0.0.1, so MySQL never needs to listen on 0.0.0.0. On Linux, add `--network host` and use `127.0.0.1` in the URL instead.
+
 ## Creating accounts and a case
 
 Accounts, cases and case roles are set up with admin commands. Run `eviseal-server db upgrade` first. Each `users create` asks for the password twice; `--password-file` reads it from a file instead. Passwords are 12 to 256 characters.
@@ -179,7 +236,7 @@ The backend reads these settings (`src/eviseal/server/config.py`):
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `EVISEAL_DATABASE_URL` | `sqlite:///var/eviseal.db` | SQLAlchemy database URL. Treated as a secret. |
+| `EVISEAL_DATABASE_URL` | `sqlite:///var/eviseal.db` | SQLAlchemy database URL for SQLite, PostgreSQL or MySQL (see Choosing a database). Treated as a secret. |
 | `EVISEAL_DATA_DIR` | `var` | Root for the evidence store and upload staging |
 | `EVISEAL_SYSTEM_KEY_FILE` | unset | Private key file of the system signing key |
 | `EVISEAL_CHECKPOINT_KEY_FILE` | unset | Private key file of the checkpoint signing key |
@@ -209,6 +266,10 @@ alembic revision --autogenerate -m "<what changed>"
 ```
 
 Read the generated file in `migrations/versions/`, fill in its header, and commit it with the model change. Apply it with `eviseal-server db upgrade`.
+
+In `downgrade()`, delete the `drop_index` calls that autogenerate writes before a `drop_table`. Dropping a table removes its indexes anyway, and MySQL refuses to drop an index that a foreign key still uses (error 1553). `test_migrations_downgrade_to_empty_and_upgrade_again` runs every downgrade on each database in CI.
+
+Autogenerate against any of the three databases. It writes `UtcDateTime`, `id_string` and `long_text` columns with their MySQL variants, for example `sa.String(length=128).with_variant(mysql.VARCHAR(collation='utf8mb4_0900_bin', length=128), 'mysql')`, so the same migration builds the right columns everywhere. On MySQL, `alembic check` also compares collations and fractional seconds (`src/eviseal/server/db/migration_hooks.py`), which Alembic skips on its own.
 
 ## Platform notes
 

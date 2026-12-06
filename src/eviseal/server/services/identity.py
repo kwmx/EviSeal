@@ -293,9 +293,12 @@ def _record_failure(session: Session, username: str, now: datetime, settings: Se
 
     One UPDATE does both, using the count stored in the database rather than
     the copy this request read earlier. The database applies concurrent UPDATEs
-    to the same row one after another, so no failure is lost. SQL evaluates
-    every right-hand side against the row before the update, so both CASE
-    expressions see the same old count.
+    to the same row one after another, so no failure is lost.
+
+    Both CASE expressions must see the old count. SQLite and PostgreSQL
+    evaluate every right-hand side against the row before the update, but
+    MySQL assigns left to right, and a later expression sees the new value. So
+    locked_until is set first: its CASE reads failed_logins before it changes.
     """
     reaches_limit = User.failed_logins + 1 >= settings.login_max_failures
     locked_until = now + timedelta(seconds=settings.login_lockout_seconds)
@@ -305,9 +308,9 @@ def _record_failure(session: Session, username: str, now: datetime, settings: Se
     session.execute(
         update(User)
         .where(User.username == username)
-        .values(
-            failed_logins=case((reaches_limit, 0), else_=User.failed_logins + 1),
-            locked_until=case((reaches_limit, lock_value), else_=User.locked_until),
+        .ordered_values(
+            (User.locked_until, case((reaches_limit, lock_value), else_=User.locked_until)),
+            (User.failed_logins, case((reaches_limit, 0), else_=User.failed_logins + 1)),
         )
         .execution_options(synchronize_session=False)
     )

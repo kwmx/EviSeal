@@ -4,12 +4,14 @@ Owner: Faisal Alhisan (@kwmx)
 Design: docs/setup.md
 """
 
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 from alembic import command
 from alembic.config import Config
 from alembic.script import ScriptDirectory
+from sqlalchemy import inspect
 
 from eviseal.core import codec
 from eviseal.core.clock import SystemClock
@@ -17,9 +19,12 @@ from eviseal.core.custody import CustodyEvent
 from eviseal.core.records import Checkpoint, CustodyAction, CustodyResult
 from eviseal.server.cli import main
 from eviseal.server.config import get_settings
-from eviseal.server.db.session import Database
+from eviseal.server.db.models.cases import Case
+from eviseal.server.db.models.custody import CheckpointRecord
+from eviseal.server.db.session import Database, create_db_engine
 from eviseal.server.services import custody_log, identity
 from support.accounts import TEST_PASSWORD
+from support.database import mysql_database_defaults
 
 
 def test_keys_generate_creates_server_key_pair(
@@ -64,14 +69,38 @@ def test_db_upgrade_needs_alembic_ini(
     assert "alembic.ini" in capsys.readouterr().err
 
 
-def test_db_upgrade_runs_on_fresh_sqlite(
+def table_names() -> set[str]:
+    """Return the tables in the configured database."""
+    engine = create_db_engine(get_settings())
+    try:
+        return set(inspect(engine).get_table_names())
+    finally:
+        engine.dispose()
+
+
+def test_db_upgrade_runs_on_an_empty_database(
     server_env: Path, repo_root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.chdir(repo_root)
     assert main(["db", "upgrade"]) == 0
-    assert (server_env / "eviseal.db").is_file()
+    assert {"alembic_version", "users", "cases", "custody_entries"} <= table_names()
 
 
+def test_migrations_downgrade_to_empty_and_upgrade_again(
+    server_env: Path, repo_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Every migration's downgrade must run on every database, so a bad upgrade
+    # can be rolled back. Only Alembic's own bookkeeping table may remain.
+    monkeypatch.chdir(repo_root)
+    config = Config(str(repo_root / "alembic.ini"))
+    assert main(["db", "upgrade"]) == 0
+    command.downgrade(config, "base")
+    assert table_names() <= {"alembic_version"}
+    command.upgrade(config, "head")
+    command.check(config)
+
+
+@pytest.mark.database  # Runs in the PostgreSQL and MySQL jobs with the other migration tests.
 def test_migrations_have_a_single_head(repo_root: Path) -> None:
     # Two branches that each add a migration create two heads. Merge them with
     # "alembic merge heads" before merging the second pull request.
@@ -86,6 +115,85 @@ def test_migrations_match_models(
     monkeypatch.chdir(repo_root)
     assert main(["db", "upgrade"]) == 0
     command.check(Config(str(repo_root / "alembic.ini")))
+
+
+def test_db_upgrade_refuses_a_mysql_database_that_is_not_utf8mb4(
+    server_env: Path,
+    mysql_database_url: str,
+    repo_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.chdir(repo_root)
+    with mysql_database_defaults(mysql_database_url, "CHARACTER SET latin1"):
+        assert main(["db", "upgrade"]) == 1
+    assert "needs utf8mb4" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("collation", ["utf8mb4_unicode_ci", "utf8mb4_0900_bin"])
+def test_migrations_work_under_another_mysql_default_collation(
+    server_env: Path,
+    mysql_database_url: str,
+    repo_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    collation: str,
+) -> None:
+    # Plain text columns take the database's collation, which is not drift.
+    monkeypatch.chdir(repo_root)
+    config = Config(str(repo_root / "alembic.ini"))
+    with mysql_database_defaults(mysql_database_url, f"COLLATE {collation}"):
+        command.upgrade(config, "head")
+        command.check(config)
+        command.downgrade(config, "base")
+        assert table_names() <= {"alembic_version"}
+
+
+def insert_rows_the_mysql_downgrade_cannot_keep(problem: str) -> None:
+    """Store either two case IDs that differ only in case, or a record longer than TEXT."""
+    now = datetime(2026, 12, 12, 9, 30, tzinfo=UTC)
+    database = Database.from_settings(get_settings())
+    try:
+        with database.scope() as session:
+            session.add(Case(case_id="case-001", title="Lower", created_at=now))
+            if problem == "case":
+                session.add(Case(case_id="CASE-001", title="Upper", created_at=now))
+                return
+            session.flush()
+            session.add(
+                CheckpointRecord(
+                    case_id="case-001",
+                    entry_number=1,
+                    entry_hash="0" * 64,
+                    issued_at=now,
+                    record_json='{"padding":"' + "x" * 70_000 + '"}',
+                )
+            )
+    finally:
+        database.dispose()
+
+
+@pytest.mark.parametrize(
+    ("problem", "message"),
+    [("case", "differ only in case"), ("length", "more than TEXT's")],
+)
+def test_mysql_downgrade_refuses_before_changing_anything(
+    server_env: Path,
+    mysql_database_url: str,
+    repo_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    problem: str,
+    message: str,
+) -> None:
+    # MySQL cannot roll DDL back, so a half-done downgrade would leave the
+    # columns and alembic_version disagreeing.
+    monkeypatch.chdir(repo_root)
+    config = Config(str(repo_root / "alembic.ini"))
+    assert main(["db", "upgrade"]) == 0
+    insert_rows_the_mysql_downgrade_cannot_keep(problem)
+    with pytest.raises(RuntimeError, match=message):
+        command.downgrade(config, "4c06d6b7298c")
+    # Still at head with every column as the models describe.
+    command.check(config)
 
 
 @pytest.fixture
