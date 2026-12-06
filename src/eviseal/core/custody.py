@@ -21,14 +21,16 @@ Owner: Faisal Alhisan (@kwmx) and Saeed Alzahrani (@salza93)
 Design: A4 section 3.2, views 06 and 07, docs/records.md (custody)
 """
 
+import hmac
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from typing import Final
 
 from pydantic import ValidationError
 
 from eviseal.core import codec
 from eviseal.core.constants import FIRST_ENTRY_NUMBER, ZERO_HASH
-from eviseal.core.errors import NotBuiltError, RecordFormatError
+from eviseal.core.errors import RecordFormatError
 from eviseal.core.keys import KeyRing, SigningKey
 from eviseal.core.records import (
     Checkpoint,
@@ -38,7 +40,11 @@ from eviseal.core.records import (
     JsonScalar,
     LogExcerpt,
 )
-from eviseal.core.results import CheckResult
+from eviseal.core.results import CheckResult, CheckStatus
+
+# Check name in a VerificationReport for check_chain (docs/records.md, checks
+# in a report).
+CHAIN_CHECK: Final = "custody_chain"
 
 
 @dataclass(frozen=True)
@@ -141,7 +147,94 @@ def checkpoint(
 def check_chain(log: Sequence[CustodyEntry], tip: LogExcerpt, keys: KeyRing) -> CheckResult:
     """Check signatures and links from entry 1 to the manifest's signed tip.
 
-    Returns Failed for a broken link, a bad signature, a gap or a tip mismatch,
-    and Inconclusive when a signer's key is not in ``keys``.
+    ``log`` is the ZIP's records/custody.jsonl in file order, ``tip`` the
+    manifest's log_excerpt and ``keys`` the receiver's trusted key ring. The
+    caller verifies the manifest first, so the tip is authenticated.
+
+    Reasons (docs/records.md, checks in a report):
+        P5                 an entry has no signature.
+        C2                 an entry's signature fails, or the log is altered:
+                           a gap, a renumbered or reordered entry, a broken
+                           link, an entry from another case, entries after
+                           the signed tip, or a different entry at the tip.
+        T7                 the log ends before the signed tip (A4 section 3.2).
+        wrong_signer_role  an entry's signer is trusted, but not for custody
+                           entries.
+        untrusted_signer   an entry's signer is not in ``keys`` (Inconclusive).
+
+    A proven failure anywhere in the log outranks a missing key, so the whole
+    log is checked before an untrusted signer is reported.
     """
-    raise NotBuiltError("SAE-3", "custody.check_chain")
+    if not log:
+        return CheckResult.failed(
+            CHAIN_CHECK,
+            "T7",
+            f"The custody log is empty, but the manifest signs entry {tip.last_entry}.",
+        )
+    case_id = log[0].case_id
+    previous = ZERO_HASH
+    untrusted: CheckResult | None = None
+    for position, entry in enumerate(log, start=FIRST_ENTRY_NUMBER):
+        if entry.entry_number != position:
+            return _altered(
+                f"Entry {position} of the custody log is numbered {entry.entry_number}."
+            )
+        if entry.case_id != case_id:
+            return _altered(f"Entry {position} of the custody log belongs to another case.")
+        if not hmac.compare_digest(entry.previous_entry_hash, previous):
+            return _altered(f"Entry {position} does not link to the entry before it.")
+        signature = codec.verify_with_ring(entry, keys)
+        if signature.status == CheckStatus.FAILED:
+            return _signature_failure(position, entry, signature)
+        if signature.status == CheckStatus.INCONCLUSIVE and untrusted is None:
+            untrusted = CheckResult.inconclusive(
+                CHAIN_CHECK,
+                "untrusted_signer",
+                f"Entry {position} is signed by {entry.signer_key_id}, which is not a trusted key.",
+            )
+        previous = entry_hash(entry)
+
+    last = len(log)
+    if last < tip.last_entry:
+        return CheckResult.failed(
+            CHAIN_CHECK,
+            "T7",
+            f"The custody log ends at entry {last}, but the manifest signs entry {tip.last_entry}.",
+        )
+    if last > tip.last_entry:
+        return _altered(
+            f"The custody log runs to entry {last}, past entry {tip.last_entry} that the "
+            "manifest signs."
+        )
+    if not hmac.compare_digest(previous, tip.last_entry_hash):
+        return _altered(f"Entry {last} is not the entry the manifest signs.")
+    if untrusted is not None:
+        return untrusted
+    return CheckResult.verified(
+        CHAIN_CHECK,
+        f"The custody log verifies from entry 1 to entry {last}, as the manifest signs.",
+    )
+
+
+def _altered(message: str) -> CheckResult:
+    """Return a Failed result for a log that was changed after signing (C2)."""
+    return CheckResult.failed(CHAIN_CHECK, "C2", message)
+
+
+def _signature_failure(position: int, entry: CustodyEntry, result: CheckResult) -> CheckResult:
+    """Restate a failed entry signature from codec as a custody_chain result.
+
+    codec reports "unsigned" for a missing signature and "T5" for a signer
+    trusted for another role (docs/records.md, signing). T5 belongs to the
+    signature check, so the chain uses its own code for it.
+    """
+    if result.reason == "unsigned":
+        return CheckResult.failed(CHAIN_CHECK, "P5", f"Entry {position} has no signature.")
+    if result.reason == "T5":
+        return CheckResult.failed(
+            CHAIN_CHECK,
+            "wrong_signer_role",
+            f"Entry {position} is signed by {entry.signer_key_id}, which is not trusted to "
+            "sign custody entries.",
+        )
+    return _altered(f"The signature on entry {position} does not verify.")
