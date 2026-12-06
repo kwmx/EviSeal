@@ -122,6 +122,14 @@ If any right is unconfirmed, the backend logs the refusal and releases no ZIP by
 
 The ZIP cannot change the receiver's rules. Keys, expected IDs, the roster and the required checks come from the local policy file only, and a key found inside a ZIP is never trusted.
 
+### Receiver store
+
+`eviseal.cli.store` keeps the receiver's state in the `--store` folder, in a SQLite database (standard library `sqlite3`) with the frozen ZIPs beside it. It holds, per case, the highest trusted checkpoint, the last accepted checkpoint and the entry hash of every trusted checkpoint, which the history check uses to prove a conflict (F5) or a step backwards (F4). It also keeps every committed run, its report and receipt, and an append-only audit entry for each.
+
+A commit writes all of these in one transaction and rechecks the state the run read. If anything changed in between, or the commit fails, the store is left as it was and the run ends with exit 1.
+
+Any committed run whose sender and transfer ID are authenticated reserves that pair, whatever the decision. The same pair later with the same archive hash gives the saved result (X1); with another hash it is a conflict (X2). A transfer that was rejected or held must therefore be sent again under a new transfer ID. Unauthenticated IDs never reserve a transfer.
+
 ## Trust boundaries
 
 | Input | Trusted? | Why |
