@@ -123,6 +123,8 @@ jobs:
       - name: Database tests
         env:
           EVISEAL_TEST_DATABASE_URL: ${{ env.DATABASE_URL }}
+          # pytest stops if the URL above is lost and the run would fall back to SQLite.
+          EVISEAL_TEST_DATABASE_DIALECT: postgresql
         run: pytest -m "database and not slow"
 
   mysql:
@@ -168,10 +170,13 @@ jobs:
         run: alembic upgrade head
       # Every test that uses the database, plus the migration tests, as in the
       # PostgreSQL job. On MySQL the schema check also compares collations and
-      # fractional seconds (eviseal.server.db.migration_hooks).
+      # fractional seconds (eviseal.server.db.migration_hooks), and MySQL-only
+      # tests check strict mode, the utf8mb4 guard and safe downgrades.
       - name: Database tests
         env:
           EVISEAL_TEST_DATABASE_URL: ${{ env.DATABASE_URL }}
+          # pytest stops if the URL above is lost and the run would fall back to SQLite.
+          EVISEAL_TEST_DATABASE_DIALECT: mysql
         run: pytest -m "database and not slow"
 
   offline-verifier:

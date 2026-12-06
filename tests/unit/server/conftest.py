@@ -14,6 +14,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+from sqlalchemy import make_url
 
 from eviseal.core.clock import FixedClock
 from eviseal.core.keys import KeyRole, create_key_files
@@ -62,6 +63,14 @@ def server_settings(tmp_path: Path, database_url: str, server_key_files: Path) -
         login_max_failures=3,
         login_lockout_seconds=600,
     )
+
+
+@pytest.fixture
+def mysql_database_url(database_url: str) -> str:
+    """The test database URL if it names MySQL. Skips the test on other databases."""
+    if make_url(database_url).get_backend_name() != "mysql":
+        pytest.skip("MySQL only: set EVISEAL_TEST_DATABASE_URL to a MySQL test database.")
+    return database_url
 
 
 @pytest.fixture

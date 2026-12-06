@@ -34,8 +34,21 @@ def compare(
 
 def test_lost_binary_collation_is_reported_on_mysql() -> None:
     assert compare(MYSQL, mysql.VARCHAR(128), id_string(128)) is True
-    reflected = mysql.VARCHAR(128, charset="utf8mb4", collation="utf8mb4_bin")
+    # utf8mb4_bin ignores trailing spaces, so it does not count as the binary collation.
+    padded = mysql.VARCHAR(128, charset="utf8mb4", collation="utf8mb4_bin")
+    assert compare(MYSQL, padded, id_string(128)) is True
+    reflected = mysql.VARCHAR(128, charset="utf8mb4", collation="utf8mb4_0900_bin")
     assert compare(MYSQL, reflected, id_string(128)) is None
+
+
+def test_database_default_collation_is_not_drift_on_mysql() -> None:
+    # A database created with another default collation gives every plain text
+    # column that collation. Only columns whose model sets one are compared.
+    for collation in ("utf8mb4_unicode_ci", "utf8mb4_0900_bin"):
+        assert compare(MYSQL, mysql.VARCHAR(200, collation=collation), String(200)) is None
+        assert compare(MYSQL, mysql.LONGTEXT(collation=collation), long_text()) is None
+    lost = mysql.VARCHAR(128, collation="utf8mb4_unicode_ci")
+    assert compare(MYSQL, lost, id_string(128)) is True
 
 
 def test_lost_fractional_seconds_are_reported_on_mysql() -> None:

@@ -21,14 +21,19 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
 def pytest_configure(config: pytest.Config) -> None:
-    """Refuse to start if EVISEAL_TEST_DATABASE_URL names a database not meant for tests."""
-    if not os.environ.get("EVISEAL_TEST_DATABASE_URL", "").strip():
+    """Refuse to start if the test database settings are unsafe or disagree.
+
+    EVISEAL_TEST_DATABASE_URL must name a database meant only for tests, and
+    the database the run would use must match EVISEAL_TEST_DATABASE_DIALECT.
+    """
+    variables = ("EVISEAL_TEST_DATABASE_URL", "EVISEAL_TEST_DATABASE_DIALECT")
+    if not any(os.environ.get(name, "").strip() for name in variables):
         return
     # Imported only now: it needs SQLAlchemy, which the base install lacks.
-    from support.database import check_test_database_url, configured_test_database_url
+    from support.database import check_test_database_settings
 
     try:
-        check_test_database_url(configured_test_database_url() or "")
+        check_test_database_settings()
     except ValueError as exc:
         raise pytest.UsageError(str(exc)) from exc
 

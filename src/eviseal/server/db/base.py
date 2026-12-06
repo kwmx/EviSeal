@@ -13,8 +13,9 @@ types make the same model behave the same way on all of them:
   MySQL it is DATETIME(6): a plain DATETIME there rounds microseconds away.
 - ``id_string(length)`` for IDs, usernames and hashes. MySQL's default collation
   ignores case, so "Case-1" and "case-1" would be one key there. On MySQL the
-  column uses utf8mb4_bin, which compares byte for byte as SQLite and
-  PostgreSQL do.
+  column uses utf8mb4_0900_bin, which compares byte for byte and counts
+  trailing spaces, as SQLite and PostgreSQL do. (The older utf8mb4_bin ignores
+  trailing spaces, so "ab" and "ab " would still be one key.)
 - ``long_text()`` for JSON documents that may pass 64 KiB, such as signed
   records and inventories. MySQL's TEXT holds at most 65,535 bytes and refuses
   anything longer, so on MySQL the column is LONGTEXT (up to 4 GiB). SQLite and
@@ -40,8 +41,9 @@ NAMING_CONVENTION = {
     "pk": "pk_%(table_name)s",
 }
 
-# MySQL collation that compares strings byte for byte, so case matters.
-MYSQL_BINARY_COLLATION = "utf8mb4_bin"
+# MySQL collation that compares strings byte for byte, so case and trailing
+# spaces matter (NO PAD). Needs MySQL 8.0.17 or later.
+MYSQL_BINARY_COLLATION = "utf8mb4_0900_bin"
 
 # Digits of fractional seconds MySQL keeps: 6 is microseconds, as Python has.
 MYSQL_DATETIME_PRECISION = 6

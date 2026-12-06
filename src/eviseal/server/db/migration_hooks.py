@@ -6,8 +6,8 @@ changes.
 
 compare_type closes a gap in Alembic's MySQL type comparison: it ignores string
 collations and fractional seconds. Without it, an ID column that lost
-utf8mb4_bin or a timestamp that lost DATETIME(6) would pass ``alembic check``
-and the migration test.
+utf8mb4_0900_bin or a timestamp that lost DATETIME(6) would pass ``alembic
+check`` and the migration test.
 
 The hooks live here rather than in env.py so tests can import them; env.py
 runs migrations as soon as it is imported.
@@ -49,6 +49,10 @@ def compare_type(
 ) -> bool | None:
     """Report a MySQL column whose collation or fractional seconds differ from the model.
 
+    A collation is compared only where the model sets one, as id_string does.
+    Other text columns take the database's default collation, which the
+    operator may have chosen, so a difference there is not drift.
+
     Returns True when they differ, and None to leave every other comparison,
     and every other database, to Alembic.
     """
@@ -59,7 +63,8 @@ def compare_type(
     if isinstance(expected, TypeDecorator):
         expected = expected.impl_instance
     if isinstance(expected, String):
-        differs = getattr(expected, "collation", None) != getattr(inspected_type, "collation", None)
+        wanted = getattr(expected, "collation", None)
+        differs = wanted is not None and wanted != getattr(inspected_type, "collation", None)
     elif isinstance(expected, DateTime):
         differs = getattr(expected, "fsp", None) != getattr(inspected_type, "fsp", None)
     else:
