@@ -32,6 +32,7 @@ from eviseal.core.records import (
     Manifest,
 )
 from eviseal.core.results import CheckStatus
+from eviseal.server.services import packaging
 from eviseal.server.services.packaging import build_package
 from support.transfers import (
     APPROVAL_ID,
@@ -281,6 +282,10 @@ def refusal_cases(n1: N1Transfer) -> dict[str, dict[str, object]]:
     log = n1.custody_log
     unsigned = n1.certificate.model_copy(update={"signature": None})
     other_item = codec.sign(n1.approval.model_copy(update={"item_id": "item-999"}), n1.system_key)
+    # Another approval ID, but its member name equals N1's ignoring case (S2 at a receiver).
+    case_twin = codec.sign(
+        n1.approval.model_copy(update={"approval_id": APPROVAL_ID.upper()}), n1.system_key
+    )
     return {
         "at least one exhibit": {"exhibits": []},
         "cannot be empty": {"custody_log": []},
@@ -310,6 +315,7 @@ def refusal_cases(n1: N1Transfer) -> dict[str, dict[str, object]]:
         "another item or version": {"approvals": [other_item]},
         "only once": {"approvals": [n1.approval, n1.approval]},
         "share one ZIP path": {"exhibits": [exhibit, exhibit]},
+        "differ only in case": {"approvals": [n1.approval, case_twin]},
         "check transfer_id": {"transfer_id": "../escape"},
     }
 
@@ -330,6 +336,7 @@ def refusal_cases(n1: N1Transfer) -> dict[str, dict[str, object]]:
         "another item or version",
         "only once",
         "share one ZIP path",
+        "differ only in case",
         "check transfer_id",
     ],
 )
@@ -341,3 +348,67 @@ def test_inconsistent_inputs_are_refused_before_writing(
     with pytest.raises(InvalidRequestError, match=f"(?i){message}"):
         build_package(request, n1.system_key, out)
     assert not out.exists()
+
+
+# ---------------------------------------------------------------------------
+# Receiver size limits. The real caps are MiB-sized, so these tests lower them
+# to sizes around N1's members: certificate 546, approval 471, log 2,157 and
+# manifest 1,617 bytes.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("cap", "size", "message"),
+    [
+        ("MAX_CUSTODY_LOG_BYTES", 2_000, "case log takes 2,157 bytes"),
+        ("MAX_RECORD_MEMBER_BYTES", 500, "intake certificate of item-001 v1 takes 546 bytes"),
+        ("MAX_RECORD_MEMBER_BYTES", 1_000, "split the export"),
+    ],
+)
+def test_a_record_member_over_its_cap_is_refused_before_writing(
+    n1: N1Transfer,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    cap: str,
+    size: int,
+    message: str,
+) -> None:
+    monkeypatch.setattr(packaging, cap, size)
+    out = tmp_path / "too-large.zip"
+    with pytest.raises(InvalidRequestError, match=f"(?i){message}"):
+        build_package(n1.request, n1.system_key, out)
+    assert not out.exists()
+
+
+def test_an_inventory_over_its_cap_is_refused(
+    n1: N1Transfer, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    inventory = codec.sign(
+        Inventory(
+            signer_key_id=n1.system_key.key_id,
+            case_id=CASE_ID,
+            item_id="image-001",
+            version=1,
+            image_sha256="cd" * 32,
+            profile="raw-ext4-1",
+            leaf_count=0,
+            merkle_root=package.root([]),
+            files=[],
+        ),
+        n1.system_key,
+    )
+    monkeypatch.setattr(packaging, "MAX_INVENTORY_BYTES", 100)
+    out = tmp_path / "too-large.zip"
+    with pytest.raises(InvalidRequestError, match="inventory of image-001 v1"):
+        build_package(replace(n1.request, inventories=[inventory]), n1.system_key, out)
+    assert not out.exists()
+
+
+def test_a_member_exactly_at_its_cap_is_built(
+    n1: N1Transfer, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        packaging, "MAX_CUSTODY_LOG_BYTES", len(package.encode_custody_log(n1.custody_log))
+    )
+    built = build_package(n1.request, n1.system_key, tmp_path / "at-cap.zip")
+    assert built.sha256 == N1_ZIP_SHA256

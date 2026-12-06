@@ -68,7 +68,7 @@ The receiver policy sets these under `zip_limits`, and the example policy uses t
 | `max_name_bytes` | 512 bytes of UTF-8 | The longest name the layout can produce is 172 bytes: a certificate path with a 128-character item ID and the largest version. |
 | `max_screen_seconds` | 300 | From the start of the freeze to the last `ObservedFile` row. Hashing 2 GiB from a slow disk takes about 70 seconds. |
 
-Record members are read whole into memory, so their caps are fixed in `core/constants.py` instead of the policy. The package builder must never write a larger member.
+Record members are read whole into memory, so their caps are fixed in `core/constants.py` instead of the policy. The package builder refuses to write a larger member, and refuses two member names that are equal ignoring case, so a valid export never fails these checks.
 
 | Constant | Cap | Covers |
 | --- | --- | --- |
