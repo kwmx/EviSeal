@@ -22,8 +22,45 @@ Run everything with `pytest`. Run one area with `pytest tests/unit/core`. CI run
 | `@pytest.mark.scenario("T1")` | The test checks an A4 scenario. Use the exact ID from the catalogue. |
 | `@pytest.mark.slow` | The test takes more than a few seconds, for example the 318 MiB CFReDS image. Skip with `-m "not slow"`. |
 | `@pytest.mark.needs_sleuthkit` | The test needs `fls` and `icat`. It is skipped automatically when they are not on PATH, as in CI. |
+| `database` | The test uses the test database. Added automatically to every test that uses the `database_url` fixture, directly or through `database`, `server_settings` or `server_env`. Do not add it by hand. |
 
 `--strict-markers` is on, so a misspelled marker fails the run.
+
+## Database engines
+
+Backend tests get their database from the `database_url` fixture in `tests/conftest.py`. By default it is a new SQLite file in the test's temporary folder, so `pytest` needs no setup.
+
+Set `EVISEAL_TEST_DATABASE_URL` to run the same tests on PostgreSQL or MySQL. Every test starts by dropping all tables in that database, so its name must contain `test`; pytest refuses to start otherwise. CI's `postgresql` and `mysql` jobs run `alembic upgrade head` and then `pytest -m "database and not slow"` this way, which also covers the migration tests. They also set `EVISEAL_TEST_DATABASE_DIALECT` to `postgresql` or `mysql`, and pytest stops if the URL names another database or is missing. A few tests check MySQL-only behavior, such as strict mode and the utf8mb4 guard, and are skipped elsewhere.
+
+To run them locally:
+
+1. Start a throwaway server. Use a password that exists only for this container.
+
+   ```bash
+   docker run -d --rm --name eviseal-test-postgres -e POSTGRES_DB=eviseal_test -e POSTGRES_USER=eviseal -e POSTGRES_PASSWORD=<test password> -p 127.0.0.1:5432:5432 postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+   ```
+
+   ```bash
+   docker run -d --rm --name eviseal-test-mysql -e MYSQL_DATABASE=eviseal_test -e MYSQL_USER=eviseal -e MYSQL_PASSWORD=<test password> -e MYSQL_RANDOM_ROOT_PASSWORD=yes -p 127.0.0.1:3306:3306 mysql:8.4@sha256:dda33f32f0a2dce4cdbf3ffc3ea4db2a99d8f3fa4f22ad41986995f5b9fa46e5
+   ```
+
+   These are the images and digests CI uses. MySQL takes about 30 seconds to accept connections the first time.
+
+2. Point the tests at it and run the database tests.
+
+   ```bash
+   EVISEAL_TEST_DATABASE_URL="postgresql+psycopg://eviseal:<test password>@127.0.0.1:5432/eviseal_test" pytest -m database
+   ```
+
+   ```bash
+   EVISEAL_TEST_DATABASE_URL="mysql+pymysql://eviseal:<test password>@127.0.0.1:3306/eviseal_test?charset=utf8mb4" pytest -m database
+   ```
+
+   In PowerShell, set the variable first with `$env:EVISEAL_TEST_DATABASE_URL = "<URL>"`, then run `pytest -m database`.
+
+3. Stop the container with `docker stop eviseal-test-postgres` or `docker stop eviseal-test-mysql`. `--rm` deletes it.
+
+A new test that uses the `database` fixture joins these runs on its own. A test that only makes sense on SQLite, such as one that reads a SQLite pragma, builds its own `sqlite:///` URL instead of using the fixture.
 
 ## Scenario catalogue
 

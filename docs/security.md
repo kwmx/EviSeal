@@ -18,7 +18,7 @@ From A1 section 1.3 and A4 section 7:
 - Keys are separated by role (system, checkpoint, receiver), and each record type can be signed only by its role's key (`codec.SIGNER_ROLE`). The receiving team's key never sits on the central server.
 - Private key files hold the key as PKCS#8 encrypted with a passphrase of at least 12 characters. They are created with owner-only permissions (mode 0600) and never overwritten. On Windows, keep them in a folder only you can open.
 - Loading refuses a private key file that you own and that your group or other users can access (anything other than mode 0600), the way ssh does. Files mounted into a container belong to another user and are not checked.
-- Passphrases come from a file (for Docker secrets and scripts) or a prompt, never from a command-line argument, where they would show in shell history and the process list.
+- Passphrases come from a file (for Docker secrets and scripts) or a prompt, never from a command-line argument, where they would show in shell history and the process list. A command that needs a passphrase it was not given, and has no terminal to ask on, stops with a message that says how to supply it.
 - Only public keys are shared. A public key file carries no roles; each verifier assigns roles to the keys it trusts in its own policy file, so a key file cannot grant itself authority.
 - `SigningKey` hides the private key from `repr()`. Keep it that way, and never log key material.
 - Test keys are generated per test run or per repetition and thrown away afterwards (A4 section 5.3).
@@ -34,6 +34,8 @@ From A1 section 1.3 and A4 section 7:
 - A missing, unknown, expired or revoked token gets 401 with `WWW-Authenticate: Bearer`. A malformed sign-in request gets 422 naming the bad fields, never echoing the password.
 - Admin rights let an account manage users and cases, nothing more. Access to evidence comes only from case roles and approved grants. The `eviseal-server` admin commands act as an administrator, because anyone who can run them already controls the server.
 - Every permission decision happens in `eviseal.server.services`. Routes and the frontend never decide.
+- The frontend keeps the session token in the browser tab's server-side Streamlit session. It never goes into the page, a URL or a log, and signing out or a 401 from the backend clears the whole session. Hiding a sidebar entry from a role is a convenience; the backend still checks every request.
+- The frontend escapes every value from the API before putting it into HTML, and its messages never repeat what the backend or the network said. Streamlit is set to `showErrorDetails = "none"`, so a crash shows the browser a generic message and the traceback goes only to the server log.
 - Deny by default. Check the actor's current role and case assignment on every request. Seeing an item in a list never grants access to its content.
 - Recheck grants at the moment of release, not only when they were issued.
 - Log every denied attempt in the custody chain with the actor, item and action, then raise `AuthorizationError`. Commit the denial in its own unit of work first; the request's main unit of work rolls back when the error passes through it.
@@ -44,6 +46,7 @@ From A1 section 1.3 and A4 section 7:
 - Uploads are streamed to disk in bounded chunks and never held whole in memory. docs/uploads.md has the protocol and its limits.
 - Unfinished uploads live in a staging folder apart from the originals.
 - After intake, an original is read-only and nothing writes to it again. Working copies and exports are separate files.
+- The evidence store (`server/storage/evidence_store.py`) never replaces a file. It places an upload in `originals/` and hashes the stored copy against the size and SHA-256 intake computed. Only after a match does it delete the staged upload and make the original read-only. On a mismatch it removes the stored copy and keeps the upload. A working copy is checked against the item's certificate the same way.
 - Storage paths are built from validated IDs, never from user-supplied file names.
 - Evidence is never executed or opened by a program that might execute it. Image parsing (fls, icat) runs on an isolated read-only copy with time and resource limits. If parsing fails, the original is kept and coverage is marked incomplete.
 

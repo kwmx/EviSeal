@@ -1,8 +1,10 @@
 """Fixtures for backend tests: settings, a throwaway database and test accounts.
 
-Every database here is a SQLite file under the test's temporary folder, created
-from the ORM models. tests/unit/server/test_server_cli.py checks separately that
-the Alembic migrations build the same schema.
+Every database here comes from the database_url fixture: a SQLite file under the
+test's temporary folder, or the PostgreSQL or MySQL test database named by
+EVISEAL_TEST_DATABASE_URL. The tables are created from the ORM models.
+tests/unit/server/test_server_cli.py checks separately that the Alembic
+migrations build the same schema.
 
 Owner: Faisal Alhisan (@kwmx)
 Design: docs/testing.md
@@ -12,6 +14,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+from sqlalchemy import make_url
 
 from eviseal.core.clock import FixedClock
 from eviseal.core.keys import KeyRole, create_key_files
@@ -47,10 +50,10 @@ def server_key_files(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 
 @pytest.fixture
-def server_settings(tmp_path: Path, server_key_files: Path) -> Settings:
-    """Settings with a temporary database, test keys, a low scrypt cost and short limits."""
+def server_settings(tmp_path: Path, database_url: str, server_key_files: Path) -> Settings:
+    """Settings with an empty test database, test keys, a low scrypt cost and short limits."""
     return Settings(
-        database_url=f"sqlite:///{tmp_path / 'eviseal.db'}",
+        database_url=database_url,
         data_dir=tmp_path / "data",
         system_key_file=server_key_files / "system.key",
         checkpoint_key_file=server_key_files / "checkpoint.key",
@@ -60,6 +63,14 @@ def server_settings(tmp_path: Path, server_key_files: Path) -> Settings:
         login_max_failures=3,
         login_lockout_seconds=600,
     )
+
+
+@pytest.fixture
+def mysql_database_url(database_url: str) -> str:
+    """The test database URL if it names MySQL. Skips the test on other databases."""
+    if make_url(database_url).get_backend_name() != "mysql":
+        pytest.skip("MySQL only: set EVISEAL_TEST_DATABASE_URL to a MySQL test database.")
+    return database_url
 
 
 @pytest.fixture

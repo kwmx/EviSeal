@@ -4,7 +4,7 @@ This page describes schema `eviseal-0.1`: how records are encoded, signed, linke
 
 The models in `src/eviseal/core/records.py` are the authoritative field definitions. This page explains them and records the choices behind them.
 
-Status: proposed for the 6 December 2026 freeze (A1 objective O3). Task FAI-1 settled Faisal's open items and built the codec, the Merkle functions and the key files described here. Saeed's two items were settled on 6 December. The freeze is complete once Adel sends Faisal his decisions on the two items still marked open at the end of this page. After the freeze, any change needs a new schema version and Faisal's approval in the pull request.
+Status: frozen on 6 December 2026 (A1 objective O3). Task FAI-1 settled Faisal's items and built the codec, the Merkle functions and the key files described here. Saeed's and Adel's items were settled the same day; "Freeze decisions" at the end of this page lists every decision. Any change now needs a new schema version and Faisal's approval in the pull request ("Changing the format").
 
 ## Encoding
 
@@ -71,11 +71,29 @@ A model rejects a malformed digest, a float or an unknown field. It accepts a ma
 
 | Value | Meaning |
 | --- | --- |
-| `opaque` | Preserved and hashed only. Internal content is unsupported. |
-| `complete` | The inventory lists every in-scope file under the profile. |
-| `incomplete` | Indexing ran but could not read everything in scope. Claims that depend on the gap stay unresolved (I1b). |
+| `opaque` | Preserved and hashed only. The item is not a supported raw ext4 image, or indexing did not run. |
+| `complete` | The inventory lists every in-scope path under the profile. |
+| `incomplete` | Indexing ran, but something in scope was not read: a tool error or timeout, an unreadable file, a name or link target that is not valid UTF-8, or a size that fls and icat disagree on. Claims that depend on the gap stay unresolved (I1b). |
 
 For an indexed image the certificate also binds `profile`, `leaf_count` and `merkle_root`. If indexing finishes after intake, a linked `Inventory` record carries those values and the original certificate stays as issued (A4 section A.1).
+
+### The raw-ext4-1 profile
+
+`raw-ext4-1` is the only image profile in the pilot (A4 Appendix B.7). A later profile gets a new name, so every inventory says which rules built it.
+
+| Rule | raw-ext4-1 |
+| --- | --- |
+| Input | One raw ext4 filesystem image with no partition table. Anything else is `opaque`. |
+| In scope | Every path to an allocated regular file or symbolic link reachable from the root directory, including files under `lost+found`. |
+| Out of scope | Deleted and unallocated entries, directories, device files, FIFOs, sockets, and the virtual entries The Sleuth Kit adds, such as `$OrphanFiles`. Leaving them out does not make coverage `incomplete`, and a claim on one is Inconclusive (I1b). |
+| Path | Relative to the filesystem root, with `/` between names and no leading `/` (for example `home/user/notes.txt`). Compared exactly as stored, with no Unicode normalization. |
+| Regular file | `size` and `sha256` of its content as icat reads it. `link_target` is null. |
+| Symbolic link | Never followed. `size` is the length of the target in bytes, `sha256` is null and `link_target` is the target text. |
+| Hard links | One row per path, each with the shared `inode` (I4). |
+| Not valid UTF-8 | A file whose name or link target is not valid UTF-8 is left out, and coverage is `incomplete`. `FileEntry.path` and `link_target` are UTF-8 strings, so such a name is never signed and no record changes. fls may show bytes it cannot print as `^`, so the indexer checks every name containing `^` against the debugfs listing and treats a name it cannot confirm as not valid UTF-8. |
+| Tools | fls and icat run on an isolated read-only copy of the image, with fixed arguments, no shell and a time limit for each run. |
+
+The receiver reads an inventory whole, so its canonical form must fit `MAX_INVENTORY_BYTES` in `core/constants.py`. The package builder refuses to export a larger one.
 
 ## Custody chain
 
@@ -205,7 +223,7 @@ A public key file names no roles on purpose. The verifier's own policy says whic
 
 ## Freeze decisions
 
-Settled in FAI-1:
+Every item is settled: Faisal's in FAI-1, and Saeed's and Adel's on 6 December.
 
 | Item | Decision |
 | --- | --- |
@@ -219,17 +237,11 @@ Settled in FAI-1:
 | Report field for inapplicable checks | `inapplicable_checks`, a list of check names, following the rules under "Checks in a report". Settled with Saeed on 6 December. |
 | CLI exit codes | 0 Accept, 3 Hold and 4 Reject (A4 view 03). 2 when an input is missing, unreadable, too large, cut off while being frozen, malformed or invalid: the ZIP, the policy file, a trusted key file, the receiver key file with its passphrase and role, or the command-line arguments. 1 when signing the receipt fails, the store commit fails, or the command is not built yet. Neither 1 nor 2 publishes a report or receipt or moves the receiver store. A checkpoint problem never ends the run; it leaves `history` Inconclusive. A fully read ZIP with unsafe content is Reject (4) with a receipt. `eviseal check-receipt` uses 0 for a valid receipt, 4 for an invalid one and 2 for an input error. Settled with Saeed on 6 December. |
 | ZIP limits | The receiver policy's `zip_limits`, with the defaults and outcome rules in `docs/security.md` ("ZIP handling at the receiver"). The caps on record members are fixed in `core/constants.py`, so the package builder and the receiver use the same values. Settled with Saeed on 6 December. |
-
-Still open. Adel sends his decisions to Faisal by 7 December:
-
-| Item | Proposal | Decides |
-| --- | --- | --- |
-| Coverage values | opaque, complete, incomplete | Adel |
-| ext4 profile name, and how a path that is not valid UTF-8 is written | `raw-ext4-1`; encoding to be chosen | Adel |
+| Coverage values | `opaque`, `complete` and `incomplete`, with the meanings under "Intake certificate and inventory". Settled with Adel on 6 December. |
+| ext4 profile | `raw-ext4-1`, with the rules under "The raw-ext4-1 profile". A name or link target that is not valid UTF-8 is not written in any encoding: the indexer leaves the file out and marks coverage `incomplete`, so a claim on it stays Inconclusive (I1b). Settled with Adel on 6 December. |
 
 ## Changing the format
 
-1. Open a pull request that changes `records.py`, `constants.py` and this page together.
-2. Before the freeze, any member can propose a change; the owner listed above decides.
-3. After the freeze, bump `SCHEMA_VERSION`, explain the change in the pull request and get Faisal's approval. Say in the pull request which members' code the change affects, so they can update it. Regenerate the JSON Schema files in `schemas/`.
-4. Rerun the 8 December integration fixture to confirm that both ends still produce the same canonical bytes (A4 Appendix D, integration risk).
+1. Open a pull request that changes `records.py`, `constants.py` and this page together. Any member can propose one.
+2. Bump `SCHEMA_VERSION`, explain the change in the pull request and get Faisal's approval. Say in the pull request which members' code the change affects, so they can update it. Regenerate the JSON Schema files in `schemas/`.
+3. Rerun the 8 December integration fixture to confirm that both ends still produce the same canonical bytes (A4 Appendix D, integration risk).
