@@ -11,6 +11,10 @@ Who may do what:
     Request   an investigator or team lead on the case.
     Decide    a team lead on the case who did not make the request. Refusing
               needs a reason; approving takes an optional note.
+    Revoke    a team lead on the case withdraws an approved grant, with a
+              reason. It is logged as a refuse entry naming the approval
+              (docs/records.md, custody chain), and release and export refuse
+              the grant from then on.
     List      "mine", your own requests: investigators and team leads.
               "waiting" and "decided", the case's pending and decided
               requests: team leads. A team lead's own pending request is in
@@ -91,6 +95,7 @@ REQUEST_ROLES: Final = frozenset({Role.INVESTIGATOR, Role.LEADER})
 PENDING: Final = "pending"
 APPROVED: Final = "approved"
 REFUSED: Final = "refused"
+REVOKED: Final = "revoked"
 
 # The custody detail that names why an attempt was refused.
 DENIAL_REASON_DETAIL: Final = "denial_reason"
@@ -133,6 +138,9 @@ class RequestView:
     decided_at: str | None
     decision_note: str | None
     approval_id: str | None
+    revoked_by: str | None = None
+    revoked_at: str | None = None
+    revocation_reason: str | None = None
 
 
 @dataclass(frozen=True)
@@ -190,14 +198,14 @@ def request_item(
         NotFoundError: If the case has no such item version.
         ConflictError: If the caller already has the same request pending.
     """
-    _check_identifier(case_id, "Case")
-    _check_identifier(item_id, "Item")
-    _check_version(version)
+    check_identifier(case_id, "Case")
+    check_identifier(item_id, "Item")
+    check_version(version)
     wanted = _parse_action(action)
     text = _required_note(reason, "reason")
     try:
         with db.scope() as session:
-            case_exists = _lock_case(session, case_id)
+            case_exists = lock_case(session, case_id)
             roles = roles_on_case(session, ctx.actor.username, case_id)
             if not roles & REQUEST_ROLES:
                 # The signed log names the item only if the case holds it, so
@@ -297,13 +305,13 @@ def decide_request(
             lead on the case.
         SigningError, KeyMaterialError: If the system key cannot sign.
     """
-    _check_identifier(case_id, "Case")
-    _check_identifier(request_id, "Request")
+    check_identifier(case_id, "Case")
+    check_identifier(request_id, "Request")
     text = _optional_note(note, "note") if approve else _required_note(note, "reason for refusing")
     custody_action = CustodyAction.APPROVE if approve else CustodyAction.REFUSE
     try:
         with db.scope() as session:
-            case_exists = _lock_case(session, case_id)
+            case_exists = lock_case(session, case_id)
             row = session.get(ItemRequest, request_id)
             if row is not None and row.case_id != case_id:
                 row = None
@@ -360,6 +368,98 @@ def decide_request(
     return decision
 
 
+def revoke_grant(
+    db: Database,
+    settings: Settings,
+    ctx: RequestContext,
+    *,
+    case_id: str,
+    approval_id: str,
+    reason: str,
+) -> RequestView:
+    """Withdraw an approved grant as a team lead of the case.
+
+    The request moves from approved to revoked, and a refuse entry naming the
+    approval is logged. Release and export refuse a revoked grant
+    (verify_grant). Any team lead on the case may revoke, including the one
+    who approved.
+
+    Raises:
+        InvalidRequestError: If an ID or the reason breaks a rule.
+        AuthorizationError: If the caller is not on the case (A6) or not a
+            team lead on it (A5). Logged when the case exists.
+        NotFoundError: If the case has no such approval.
+        ConflictError: If the grant was already revoked.
+    """
+    check_identifier(case_id, "Case")
+    check_identifier(approval_id, "Approval")
+    text = _required_note(reason, "reason for revoking")
+    try:
+        with db.scope() as session:
+            case_exists = lock_case(session, case_id)
+            grant_row = session.get(ApprovalGrant, approval_id)
+            if grant_row is not None and grant_row.case_id != case_id:
+                grant_row = None
+            row = session.get(ItemRequest, grant_row.request_id) if grant_row else None
+            roles = roles_on_case(session, ctx.actor.username, case_id)
+            if not roles:
+                raise _denied_decision(
+                    "A6", f"You are not assigned to case {case_id}.", case_exists, row
+                )
+            if Role.LEADER not in roles:
+                raise _denied_decision(
+                    "A5",
+                    f"Only a team lead on case {case_id} can revoke its approvals.",
+                    case_exists,
+                    row,
+                )
+            if grant_row is None or row is None:
+                raise NotFoundError(f"Case {case_id} has no approval {approval_id}.")
+            result = session.execute(
+                update(ItemRequest)
+                .where(ItemRequest.request_id == row.request_id, ItemRequest.status == APPROVED)
+                .values(
+                    status=REVOKED,
+                    revoked_by=ctx.actor.username,
+                    revoked_at=ctx.clock.now(),
+                    revocation_reason=text,
+                )
+                .execution_options(synchronize_session=False)
+            )
+            if cast(CursorResult[Any], result).rowcount != 1:
+                raise ConflictError(f"Approval {approval_id} was already revoked.")
+            entry = custody_log.record(
+                session,
+                settings,
+                custody_log.new_event(
+                    ctx,
+                    case_id=case_id,
+                    action=CustodyAction.REFUSE,
+                    result=CustodyResult.SUCCESS,
+                    item_id=row.item_id,
+                    version=row.version,
+                    request_id=row.request_id,
+                    details={
+                        REQUESTED_ACTION_DETAIL: row.action,
+                        APPROVAL_ID_DETAIL: approval_id,
+                    },
+                ),
+            )
+            session.execute(
+                update(ItemRequest)
+                .where(ItemRequest.request_id == row.request_id)
+                .values(revocation_entry=entry.entry_number)
+                .execution_options(synchronize_session=False)
+            )
+            session.refresh(row)
+            view = _view(row, approval_id=approval_id)
+    except _DeniedError as denied:
+        _log_denial(db, settings, ctx, case_id, CustodyAction.REFUSE, denied)
+        raise AuthorizationError(denied.message) from None
+    logger.info("%s revoked approval %s of case %s.", ctx.actor.username, approval_id, case_id)
+    return view
+
+
 def list_requests(
     db: Database, ctx: RequestContext, case_id: str, which: RequestList
 ) -> list[RequestView]:
@@ -375,7 +475,7 @@ def list_requests(
         AuthorizationError: If the caller may not see that list, or the case
             does not exist.
     """
-    _check_identifier(case_id, "Case")
+    check_identifier(case_id, "Case")
     allowed = REQUEST_ROLES if which == RequestList.MINE else frozenset({Role.LEADER})
     with db.scope() as session:
         roles = roles_on_case(session, ctx.actor.username, case_id)
@@ -460,7 +560,8 @@ def verify_grant(
     custody_log.record_denial, and lets the error reach the caller.
 
     Raises:
-        GrantRefusedError: With reason A2 (no such grant), A1 (another
+        GrantRefusedError: With reason A2 (no such grant), revoked (a team
+            lead withdrew it), A1 (another
             requester), not_assigned or role (the requester is no longer an
             investigator or team lead on the case), A6 or A5 (the approver is
             no longer a team lead on it), A3 (another action), A7 (another
@@ -472,6 +573,11 @@ def verify_grant(
     if row is None or row.case_id != case_id:
         raise GrantRefusedError("A2", f"Case {case_id} has no approval {approval_id}.")
     grant = _stored_grant(row, settings)
+    request = session.get(ItemRequest, grant.request_id)
+    if request is None:
+        raise StorageError(f"Approval {approval_id} names a request the server does not hold.")
+    if request.status == REVOKED:
+        raise GrantRefusedError("revoked", f"Approval {approval_id} was revoked.")
     if grant.requester != actor:
         raise GrantRefusedError(
             "A1", f"Approval {approval_id} was granted to another person than the one using it."
@@ -491,9 +597,6 @@ def verify_grant(
             reason = "A5"
             message = f"Approver {grant.approver} is on the case but not as a team lead."
         raise GrantRefusedError(reason, message)
-    request = session.get(ItemRequest, grant.request_id)
-    if request is None:
-        raise StorageError(f"Approval {approval_id} names a request the server does not hold.")
     logged = approval.match_request(
         grant, _logged_request(session, settings, case_id, request.request_entry)
     )
@@ -505,7 +608,7 @@ def verify_grant(
     return grant
 
 
-def _lock_case(session: Session, case_id: str) -> bool:
+def lock_case(session: Session, case_id: str) -> bool:
     """Lock the case row for this unit of work and say whether the case exists.
 
     Every request and decision takes this lock before anything else, so the
@@ -756,6 +859,9 @@ def _view(row: ItemRequest, *, approval_id: str | None) -> RequestView:
         decided_at=format_timestamp(row.decided_at) if row.decided_at else None,
         decision_note=row.decision_note,
         approval_id=approval_id,
+        revoked_by=row.revoked_by,
+        revoked_at=format_timestamp(row.revoked_at) if row.revoked_at else None,
+        revocation_reason=row.revocation_reason,
     )
 
 
@@ -806,13 +912,13 @@ def _optional_note(value: str | None, what: str) -> str | None:
     return text
 
 
-def _check_identifier(value: str, what: str) -> None:
+def check_identifier(value: str, what: str) -> None:
     """Refuse an ID that breaks the identifier rule."""
     if not is_identifier(value):
         raise InvalidRequestError(f"{what} IDs use {IDENTIFIER_RULE}.")
 
 
-def _check_version(version: int) -> None:
+def check_version(version: int) -> None:
     """Refuse a version that is not a whole number from 1 to MAX_ITEM_VERSION."""
     if type(version) is not int or not 1 <= version <= MAX_ITEM_VERSION:
         raise InvalidRequestError(

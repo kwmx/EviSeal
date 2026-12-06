@@ -6,9 +6,12 @@
         One of the three request lists.
     POST /api/v1/cases/<case_id>/requests/<request_id>/decision
         Approve or refuse a pending request.
+    POST /api/v1/cases/<case_id>/approvals/<approval_id>/revocation
+        Withdraw an approved grant.
 
 An investigator or team lead on the case may request. Only a team lead on the
-case who did not make the request may decide it. The rules live in
+case who did not make the request may decide it, and any team lead on the case
+may revoke a grant. The rules live in
 eviseal.server.services.approvals.
 
 Owner: Faisal Alhisan (@kwmx), task FAI-5
@@ -26,6 +29,7 @@ from eviseal.contracts.api import (
     ItemRequestCreate,
     ItemRequestListResponse,
     ItemRequestView,
+    RevocationCreate,
 )
 from eviseal.server.api.deps import ContextDep, DatabaseDep, SettingsDep
 from eviseal.server.services import approvals
@@ -90,6 +94,22 @@ def decide_request(
         note=body.note,
     )
     return DecisionResponse(request=_to_contract(decision.request), approval=decision.grant)
+
+
+@router.post("/{case_id}/approvals/{approval_id}/revocation")
+def revoke_approval(
+    case_id: str,
+    approval_id: str,
+    body: RevocationCreate,
+    ctx: ContextDep,
+    db: DatabaseDep,
+    settings: SettingsDep,
+) -> ItemRequestView:
+    """Withdraw an approved grant. Release and export refuse it from then on."""
+    view = approvals.revoke_grant(
+        db, settings, ctx, case_id=case_id, approval_id=approval_id, reason=body.reason
+    )
+    return _to_contract(view)
 
 
 def _to_contract(view: approvals.RequestView) -> ItemRequestView:

@@ -141,9 +141,11 @@ class ItemRequestCreate(ApiModel):
 class ItemRequestView(ApiModel):
     """One request as the requests screen shows it.
 
-    ``status`` is pending, approved or refused. ``decision_note`` is the
-    optional approval note or the refusal reason. ``approval_id`` names the
-    signed grant of an approved request. Times are UTC record timestamps.
+    ``status`` is pending, approved, refused or revoked. ``decision_note`` is
+    the optional approval note or the refusal reason. ``approval_id`` names
+    the signed grant of an approved or revoked request. The ``revoked_``
+    fields say who withdrew a grant, when and why. Times are UTC record
+    timestamps.
     """
 
     request_id: str
@@ -154,11 +156,14 @@ class ItemRequestView(ApiModel):
     reason: str
     requester: str
     requested_at: str
-    status: Literal["pending", "approved", "refused"]
+    status: Literal["pending", "approved", "refused", "revoked"]
     decided_by: str | None
     decided_at: str | None
     decision_note: str | None
     approval_id: str | None
+    revoked_by: str | None = None
+    revoked_at: str | None = None
+    revocation_reason: str | None = None
 
 
 class ItemRequestListResponse(ApiModel):
@@ -182,3 +187,25 @@ class DecisionResponse(ApiModel):
 
     request: ItemRequestView
     approval: Approval | None
+
+
+class RevocationCreate(ApiModel):
+    """Body of POST /api/v1/cases/<case_id>/approvals/<approval_id>/revocation."""
+
+    reason: str = Field(min_length=1, max_length=REQUEST_NOTE_MAX_LENGTH)
+
+
+class DownloadCreate(ApiModel):
+    """Body of POST /api/v1/cases/<case_id>/items/<item_id>/versions/<version>/download.
+
+    The approval must be the caller's own download grant for that item version.
+    """
+
+    approval_id: str = Field(min_length=1, max_length=128)
+
+
+# Headers on a working-copy download. The body is the copy's bytes; these say
+# which release it was and the SHA-256 the copy must have (from the item's
+# signed intake certificate), so the client can check what it saved.
+RELEASE_ID_HEADER: Final = "X-Eviseal-Release-Id"
+CONTENT_SHA256_HEADER: Final = "X-Eviseal-Content-SHA256"

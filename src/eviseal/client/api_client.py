@@ -26,11 +26,13 @@ Design: docs/architecture.md (HTTP API)
 """
 
 import base64
+import hmac
 import time
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from types import TracebackType
-from typing import Final, Self
+from typing import BinaryIO, Final, Self
 from urllib.parse import quote
 
 import httpx
@@ -38,6 +40,8 @@ from pydantic import BaseModel, ValidationError
 
 from eviseal.contracts.api import (
     API_PREFIX,
+    CONTENT_SHA256_HEADER,
+    RELEASE_ID_HEADER,
     TUS_VERSION,
     UPLOAD_ID_PATTERN,
     UPLOADS_PATH,
@@ -52,6 +56,7 @@ from eviseal.contracts.api import (
     SessionResponse,
     UserInfo,
 )
+from eviseal.core import codec
 from eviseal.core.errors import EvisealError
 from eviseal.core.records import Checkpoint
 
@@ -59,6 +64,8 @@ MIB: Final = 1024 * 1024
 DEFAULT_CHUNK_BYTES: Final = 8 * MIB
 # A chunk can take far longer than an ordinary request on a slow link.
 UPLOAD_TIMEOUT_SECONDS: Final = 300.0
+# Longest wait for each piece of a working-copy download.
+DOWNLOAD_TIMEOUT_SECONDS: Final = 300.0
 # The longest pause between upload retries; the pause doubles up to this.
 MAX_RETRY_WAIT_SECONDS: Final = 30.0
 
@@ -88,6 +95,23 @@ class UploadError(EvisealError):
     For example, the local file changed size, or the upload ID being resumed
     belongs to a file of a different length.
     """
+
+
+class DownloadError(EvisealError):
+    """A download could not be saved or did not match what the backend promised.
+
+    Nothing is left at the destination when this is raised.
+    """
+
+
+@dataclass(frozen=True)
+class DownloadedCopy:
+    """A working copy saved by download_working_copy, after checking its SHA-256."""
+
+    path: Path
+    release_id: str
+    size: int
+    sha256: str
 
 
 class EvisealClient:
@@ -220,6 +244,85 @@ class EvisealClient:
             DecisionResponse,
             json={"decision": "approve" if approve else "refuse", "note": note},
         )
+
+    def revoke_approval(self, case_id: str, approval_id: str, reason: str) -> ItemRequestView:
+        """Withdraw an approved grant as a team lead of the case, with a reason."""
+        return self._request(
+            "POST",
+            f"{self._case_path(case_id)}/approvals/{quote(approval_id, safe='')}/revocation",
+            ItemRequestView,
+            json={"reason": reason},
+        )
+
+    def download_working_copy(
+        self, case_id: str, item_id: str, version: int, approval_id: str, destination: Path
+    ) -> DownloadedCopy:
+        """Release a working copy under a download grant and save it at ``destination``.
+
+        The backend checks the grant again and sends the copy with the SHA-256
+        from the item's signed intake certificate. The saved file is hashed
+        and compared with it. ``destination`` must not exist yet; nothing is
+        ever overwritten, and nothing is left behind if the download fails.
+
+        Raises:
+            DownloadError: If ``destination`` exists or cannot be written, or
+                the saved copy does not match the SHA-256 the backend sent.
+            BackendUnavailableError: If the backend could not be reached.
+            ApiError: If the backend refused the download.
+        """
+        path = (
+            f"{self._case_path(case_id)}/items/{quote(item_id, safe='')}"
+            f"/versions/{version}/download"
+        )
+        try:
+            target = destination.open("xb")
+        except FileExistsError as exc:
+            raise DownloadError(f"{destination} already exists. Choose a new file name.") from exc
+        except OSError as exc:
+            raise DownloadError(f"Could not create {destination}.") from exc
+        saved = False
+        try:
+            with target:
+                release_id, expected = self._stream_into(path, {"approval_id": approval_id}, target)
+            with destination.open("rb") as written:
+                digest, size = codec.digest_stream(written)
+            if not expected or not hmac.compare_digest(digest, expected):
+                raise DownloadError(
+                    "The downloaded copy does not match the SHA-256 the backend sent, "
+                    "so it was deleted."
+                )
+            saved = True
+            return DownloadedCopy(path=destination, release_id=release_id, size=size, sha256=digest)
+        finally:
+            if not saved:
+                destination.unlink(missing_ok=True)
+
+    def _stream_into(self, path: str, body: Mapping[str, str], target: BinaryIO) -> tuple[str, str]:
+        """POST ``body`` and write the reply's bytes to ``target`` as they arrive.
+
+        Returns the release ID and the promised SHA-256 from the reply headers.
+
+        Raises:
+            BackendUnavailableError: If the request could not be completed.
+            ApiError: If the backend replied with an error status.
+        """
+        try:
+            with self._http.stream(
+                "POST", path, json=body, timeout=DOWNLOAD_TIMEOUT_SECONDS
+            ) as response:
+                if response.is_error:
+                    response.read()
+                    raise _api_error_from(response)
+                for chunk in response.iter_bytes(DEFAULT_CHUNK_BYTES):
+                    target.write(chunk)
+                return (
+                    response.headers.get(RELEASE_ID_HEADER, ""),
+                    response.headers.get(CONTENT_SHA256_HEADER, ""),
+                )
+        except httpx.TransportError as exc:
+            raise BackendUnavailableError(
+                f"Could not reach the eviSeal backend at {self._http.base_url}."
+            ) from exc
 
     @staticmethod
     def _case_path(case_id: str) -> str:
