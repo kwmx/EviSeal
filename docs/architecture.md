@@ -81,6 +81,8 @@ Every endpoint except `/health` and sign-in needs `Authorization: Bearer <token>
 | `POST /api/v1/cases/<case_id>/requests` | Ask for one action (`access`, `download` or `export`) on one item version, with a reason. Investigator or team lead on the case | FAI-5 |
 | `GET /api/v1/cases/<case_id>/requests` | One request list: `?view=mine` (default) for your own requests, `waiting` or `decided` for a team lead. `waiting` includes the team lead's own pending requests, which the screen shows without buttons | FAI-5 |
 | `POST /api/v1/cases/<case_id>/requests/<request_id>/decision` | Approve, with an optional note, or refuse, with a reason. A team lead on the case who did not make the request; an approval returns the signed grant | FAI-5 |
+| `POST /api/v1/cases/<case_id>/approvals/<approval_id>/revocation` | Withdraw an approved grant, with a reason. Any team lead on the case; logged as a `refuse` entry naming the approval | FAI-6 |
+| `POST /api/v1/cases/<case_id>/items/<item_id>/versions/<version>/download` | Release a working copy under the caller's download grant (`approval_id` in the body) and send its bytes, with `X-Eviseal-Release-Id` and `X-Eviseal-Content-SHA256` | FAI-6 |
 | `OPTIONS /api/v1/uploads` | The tus version, extensions and size limit (no session needed) | FAI-4 |
 | `POST /api/v1/uploads` | Open a resumable upload for a case (tus creation) | FAI-4 |
 | `HEAD /api/v1/uploads/<id>` | How many bytes of an upload have arrived | FAI-4 |
@@ -95,7 +97,7 @@ A4 keeps working copies and formal exports apart.
 
 ### Working copy
 
-An investigator asks for a download of one item version (A4 view 13). The request stays Pending until the assigned leader approves or refuses it. At download time the backend rechecks the user, grant, item, version and action, releases a separate copy and logs the release. There is no ZIP and no Accept, Hold or Reject decision.
+An investigator asks for a download of one item version (A4 view 13). The request stays Pending until the assigned leader approves or refuses it. At download time the backend rechecks the user, grant, item, version and action (`approvals.verify_grant`), copies the original through the evidence store, checks the copy against the item's signed intake certificate and logs the release. A team lead can revoke a grant; release then refuses it. There is no ZIP and no Accept, Hold or Reject decision.
 
 ### Formal export
 

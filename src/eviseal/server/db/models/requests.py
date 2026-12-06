@@ -12,9 +12,12 @@ so the tables behave the same on SQLite, PostgreSQL and MySQL.
 Release and export read it back with eviseal.core.codec.parse_record and check
 its signature before using it. The other columns repeat its fields for listing.
 
-``reason`` and ``decision_note`` are what people typed. They stay here for the
-requests screen and never enter a signed record or the custody log, which an
-export carries to another team.
+A team lead can revoke an approved request's grant; the request then shows
+``revoked``, and release and export refuse the grant.
+
+``reason``, ``decision_note`` and ``revocation_reason`` are what people typed.
+They stay here for the requests screen and never enter a signed record or the
+custody log, which an export carries to another team.
 
 A request names one item version with a composite foreign key to
 ``item_versions``. ``request_entry`` and ``decision_entry`` are the numbers of
@@ -55,13 +58,20 @@ class ItemRequest(Base):
     reason: Mapped[str] = mapped_column(String(REQUEST_NOTE_MAX_LENGTH))
     requested_at: Mapped[datetime] = mapped_column(UtcDateTime)
     request_entry: Mapped[int] = mapped_column(Integer)
-    # pending, approved or refused. Only a pending request can be decided.
+    # pending, approved, refused or revoked. Only a pending request can be
+    # decided, and only an approved one revoked.
     status: Mapped[str] = mapped_column(String(16), index=True)
     decided_by: Mapped[str | None] = mapped_column(ForeignKey("users.username"))
     decided_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
     # The optional approval note, or the required refusal reason.
     decision_note: Mapped[str | None] = mapped_column(String(REQUEST_NOTE_MAX_LENGTH))
     decision_entry: Mapped[int | None] = mapped_column(Integer)
+    # Set when a team lead withdraws the grant of an approved request. The
+    # custody chain logs it as a refuse entry naming the approval.
+    revoked_by: Mapped[str | None] = mapped_column(ForeignKey("users.username"))
+    revoked_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
+    revocation_reason: Mapped[str | None] = mapped_column(String(REQUEST_NOTE_MAX_LENGTH))
+    revocation_entry: Mapped[int | None] = mapped_column(Integer)
 
 
 class ApprovalGrant(Base):

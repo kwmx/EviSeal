@@ -26,7 +26,15 @@ from eviseal import __version__
 from eviseal.contracts.api import UPLOADS_PATH
 from eviseal.core.clock import Clock, SystemClock
 from eviseal.server.api.errors import register_error_handlers
-from eviseal.server.api.routes import cases, custody, health, requests, sessions, uploads
+from eviseal.server.api.routes import (
+    cases,
+    custody,
+    downloads,
+    health,
+    requests,
+    sessions,
+    uploads,
+)
 from eviseal.server.api.security import BodySizeLimitMiddleware, SecurityHeadersMiddleware
 from eviseal.server.api.tus import TusResumableHeaderMiddleware
 from eviseal.server.config import Settings, get_settings
@@ -115,5 +123,6 @@ def create_app(
     app.include_router(cases.router)
     app.include_router(custody.router)
     app.include_router(requests.router)
+    app.include_router(downloads.router)
     app.include_router(uploads.router)
     return app
