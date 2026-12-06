@@ -23,13 +23,21 @@ from collections.abc import Iterable, Sequence
 from pathlib import Path
 from typing import Final
 
-from eviseal.core.errors import NotBuiltError
+from eviseal.core import merkle
+from eviseal.core.errors import NotBuiltError, RecordFormatError
 from eviseal.core.package import ObservedFile
-from eviseal.core.records import ExtractionClaim, FileEntry, Inventory
+from eviseal.core.records import ExtractionClaim, FileEntry, Inventory, RecordType
 from eviseal.core.results import CheckResult
 
-# Name of the one supported profile. Draft value; Adel freezes it with the schema.
+# Name of the one supported profile (docs/records.md, freeze decisions). A later
+# profile gets a new name, so an inventory always says which rules built it.
 RAW_EXT4_PROFILE: Final = "raw-ext4-1"
+
+SUPPORTED_PROFILES: Final = frozenset({RAW_EXT4_PROFILE})
+
+# Check name in a VerificationReport for check_claim (docs/records.md, checks in
+# a report). The receiver's check catalogue imports it from here.
+CLAIM_CHECK: Final = "image_claim"
 
 
 def enumerate_files(image: Path, profile: str) -> list[FileEntry]:
@@ -42,13 +50,36 @@ def enumerate_files(image: Path, profile: str) -> list[FileEntry]:
 
 
 def order(entries: Iterable[FileEntry], profile: str) -> list[FileEntry]:
-    """Return ``entries`` in image tree order for ``profile``."""
-    raise NotBuiltError("ADL-3", "ext4.order")
+    """Return ``entries`` in image tree order for ``profile`` (UTF-8 path bytes).
+
+    raw-ext4-1 sorts with merkle.order_by_path, the same rule as the package
+    tree. Hard links stay as separate rows, one per path. Duplicate paths are
+    kept: ext4 cannot hold two entries with one path, so the indexer never
+    makes them, and a claim check that finds them reports it.
+
+    Raises:
+        RecordFormatError: If ``profile`` is not supported, or a path is not
+            valid UTF-8.
+    """
+    if profile not in SUPPORTED_PROFILES:
+        raise RecordFormatError("The image profile is not supported.")
+    return merkle.order_by_path(entries, lambda entry: entry.path)
+
+
+def encode_entry(entry: FileEntry) -> bytes:
+    """Return the leaf bytes of one inventory row: a file-entry TreeLeaf in JCS."""
+    return merkle.encode_leaf(RecordType.FILE_ENTRY, entry)
 
 
 def root(ordered_entries: Sequence[FileEntry]) -> str:
-    """Return the Merkle root of rows already in image tree order."""
-    raise NotBuiltError("ADL-3", "ext4.root")
+    """Return the Merkle root of rows already in image tree order.
+
+    The caller orders the rows with ``order`` first. Hashing them in any other
+    order gives a different root, so the order is bound by the signature on the
+    certificate or inventory that holds the root. An empty image gives the root
+    of an empty tree, the SHA-256 of no bytes.
+    """
+    return merkle.merkle_root([encode_entry(entry) for entry in ordered_entries])
 
 
 def check_claim(claim: ExtractionClaim, inventory: Inventory, copy: ObservedFile) -> CheckResult:
