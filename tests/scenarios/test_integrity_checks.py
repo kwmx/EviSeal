@@ -7,8 +7,8 @@ scenario's reason, and the catalogue must expect Reject for it. C3 passes
 package_members and fails at the manifest signature.
 
 The full decision for each scenario is tested once eviseal verify exists
-(SAE-3 part 2). Until the archive screen lands (SAE-1), members are measured
-with support.observed.
+(SAE-3 part 2). Members are measured by the archive screen, which must pass
+each changed ZIP so the scenario reaches the check that owns it.
 
 Owner: Saeed Alzahrani (@salza93), tasks SAE-3 and SAE-7
 Design: A4 Appendix B, docs/testing.md, evaluation/expected/scenarios.csv
@@ -19,12 +19,12 @@ from pathlib import Path
 
 import pytest
 
+from eviseal.cli.screen import DEFAULT_ZIP_LIMITS, screen_zip
 from eviseal.core import codec, package
 from eviseal.core.custody import CHAIN_CHECK, check_chain
-from eviseal.core.package import MEMBERS_CHECK, check_members
+from eviseal.core.package import MEMBERS_CHECK, ObservedFile, check_members
 from eviseal.core.records import Manifest
 from eviseal.core.results import CheckResult, CheckStatus
-from support.observed import observe
 from support.scenarios import expected_outcome
 from support.transfers import ITEM_ID, VERSION, N1Transfer, build_n1
 
@@ -46,6 +46,13 @@ def rewrite_zip(
             if info.filename == drop:
                 continue
             new.writestr(info, replace.get(info.filename, old.read(info)))
+
+
+def screened_members(zip_path: Path, tmp_path: Path) -> list[ObservedFile]:
+    """Screen ``zip_path``, check that it passed, and return its members."""
+    screened = screen_zip(zip_path, tmp_path / "frozen.zip", DEFAULT_ZIP_LIMITS)
+    assert (screened.result.status, screened.result.reason) == (CheckStatus.VERIFIED, "ok")
+    return list(screened.observed)
 
 
 def flip_first_bit(data: bytes) -> bytes:
@@ -70,7 +77,9 @@ def changed_exhibit_zip(n1: N1Transfer, tmp_path: Path) -> Path:
 def test_t1_one_changed_bit_in_an_exhibit_fails_package_members(
     n1: N1Transfer, tmp_path: Path
 ) -> None:
-    result = check_members(observe(changed_exhibit_zip(n1, tmp_path)), n1.package.manifest)
+    result = check_members(
+        screened_members(changed_exhibit_zip(n1, tmp_path), tmp_path), n1.package.manifest
+    )
     assert_owned_failure(result, MEMBERS_CHECK, "T1", "T1")
 
 
@@ -78,7 +87,7 @@ def test_t1_one_changed_bit_in_an_exhibit_fails_package_members(
 def test_t2_a_missing_listed_member_fails_package_members(n1: N1Transfer, tmp_path: Path) -> None:
     target = tmp_path / "missing.zip"
     rewrite_zip(n1.zip_path, target, drop=EXHIBIT)
-    result = check_members(observe(target), n1.package.manifest)
+    result = check_members(screened_members(target, tmp_path), n1.package.manifest)
     assert_owned_failure(result, MEMBERS_CHECK, "T2", "T2")
 
 
@@ -87,7 +96,7 @@ def test_c3_recomputed_rows_pass_package_members_but_not_the_signature(
     n1: N1Transfer, tmp_path: Path
 ) -> None:
     target = changed_exhibit_zip(n1, tmp_path)
-    observed = {member.path: member for member in observe(target)}
+    observed = {member.path: member for member in screened_members(target, tmp_path)}
     old = n1.package.manifest
     rows = [
         row.model_copy(update={"sha256": observed[row.path].sha256}) if row.path == EXHIBIT else row
@@ -110,7 +119,9 @@ def test_c3_recomputed_rows_pass_package_members_but_not_the_signature(
 def test_p8_the_exhibit_mismatch_fails_package_members(n1: N1Transfer, tmp_path: Path) -> None:
     # P8 is an exhibit mismatch with no trusted checkpoint. package_members
     # reports the mismatch as T1; history's Inconclusive part comes with SAE-4.
-    result = check_members(observe(changed_exhibit_zip(n1, tmp_path)), n1.package.manifest)
+    result = check_members(
+        screened_members(changed_exhibit_zip(n1, tmp_path), tmp_path), n1.package.manifest
+    )
     assert_owned_failure(result, MEMBERS_CHECK, "T1", "P8")
 
 

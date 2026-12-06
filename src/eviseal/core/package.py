@@ -14,6 +14,7 @@ Split of work (A4 section 8):
     order, encode_member, root            Faisal, task FAI-7
     member paths, custody log encoding    Faisal, task FAI-7
     check_members                         Saeed, task SAE-3, built on order and root
+    record_cap                            Saeed, task SAE-1, for the archive screen
 
 Owner: Faisal Alhisan (@kwmx) and Saeed Alzahrani (@salza93)
 Design: A4 section 3.4, Appendix A.2 and view 07, docs/records.md (ZIP layout)
@@ -26,6 +27,11 @@ from itertools import pairwise
 from typing import Final
 
 from eviseal.core import codec, merkle
+from eviseal.core.constants import (
+    MAX_CUSTODY_LOG_BYTES,
+    MAX_INVENTORY_BYTES,
+    MAX_RECORD_MEMBER_BYTES,
+)
 from eviseal.core.errors import RecordFormatError
 from eviseal.core.records import (
     IDENTIFIER_RULE,
@@ -42,6 +48,10 @@ from eviseal.core.results import CheckResult
 MANIFEST_PATH: Final = "manifest.json"
 # The full case log from entry 1, one canonical signed entry per line.
 CUSTODY_LOG_PATH: Final = "records/custody.jsonl"
+# Folders of the other record members.
+CERTIFICATES_FOLDER: Final = "records/certificates/"
+INVENTORIES_FOLDER: Final = "records/inventories/"
+APPROVALS_FOLDER: Final = "records/approvals/"
 
 # Check name in a VerificationReport for check_members (docs/records.md, checks
 # in a report).
@@ -104,12 +114,12 @@ def exhibit_path(item_id: str, version: int) -> str:
 
 def certificate_path(item_id: str, version: int) -> str:
     """Return the member path of an exhibit's intake certificate."""
-    return f"records/certificates/{_item_key(item_id, version)}.json"
+    return f"{CERTIFICATES_FOLDER}{_item_key(item_id, version)}.json"
 
 
 def inventory_path(item_id: str, version: int) -> str:
     """Return the member path of an image inventory."""
-    return f"records/inventories/{_item_key(item_id, version)}.json"
+    return f"{INVENTORIES_FOLDER}{_item_key(item_id, version)}.json"
 
 
 def approval_path(approval_id: str) -> str:
@@ -120,7 +130,23 @@ def approval_path(approval_id: str) -> str:
     """
     if not is_identifier(approval_id):
         raise RecordFormatError(f"Approval IDs use {IDENTIFIER_RULE}.")
-    return f"records/approvals/{approval_id}.json"
+    return f"{APPROVALS_FOLDER}{approval_id}.json"
+
+
+def record_cap(path: str) -> int | None:
+    """Return the size cap for the record member at ``path``, or None if it has none.
+
+    The receiver reads record members whole into memory, so each kind has a
+    fixed cap in eviseal.core.constants. Exhibits and any other path are only
+    streamed, so the receiver policy's zip_limits cover them instead.
+    """
+    if path == CUSTODY_LOG_PATH:
+        return MAX_CUSTODY_LOG_BYTES
+    if path.startswith(INVENTORIES_FOLDER):
+        return MAX_INVENTORY_BYTES
+    if path == MANIFEST_PATH or path.startswith((CERTIFICATES_FOLDER, APPROVALS_FOLDER)):
+        return MAX_RECORD_MEMBER_BYTES
+    return None
 
 
 def encode_custody_log(entries: Sequence[CustodyEntry]) -> bytes:
