@@ -208,12 +208,9 @@ def freeze(source: Path, dest: Path, limits: ZipLimits, *, clock: Clock = time.m
         descriptor = os.open(source, _OPEN_FLAGS)
     except OSError as exc:
         raise UnsafeInputError(f"The ZIP {source} cannot be opened: {exc.strerror}.") from exc
-    with os.fdopen(descriptor, "rb") as handle:
+    handle = _open_regular(descriptor, source)
+    with handle:
         expected = os.fstat(handle.fileno())
-        if not stat.S_ISREG(expected.st_mode):
-            raise UnsafeInputError(
-                f"The ZIP {source} is not a regular file. Save it to a file and verify that."
-            )
         if expected.st_size > limits.max_archive_bytes:
             raise UnsafeInputError(
                 f"The ZIP is {expected.st_size:,} bytes, over the max_archive_bytes limit "
@@ -240,6 +237,27 @@ def freeze(source: Path, dest: Path, limits: ZipLimits, *, clock: Clock = time.m
             dest.unlink(missing_ok=True)
             raise
     return Frozen(path=dest, sha256=sha256, size=size, deadline=deadline.at)
+
+
+def _open_regular(descriptor: int, source: Path) -> BinaryIO:
+    """Return a file object for ``descriptor`` once os.fstat shows a regular file.
+
+    The check runs on the descriptor itself, before a file object exists: on
+    Linux, opening a folder succeeds and only the file object refuses it. The
+    descriptor is closed if anything fails.
+
+    Raises:
+        UnsafeInputError: If ``descriptor`` is not a regular file.
+    """
+    try:
+        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            raise UnsafeInputError(
+                f"The ZIP {source} is not a regular file. Save it to a file and verify that."
+            )
+        return os.fdopen(descriptor, "rb")
+    except BaseException:
+        os.close(descriptor)
+        raise
 
 
 def screen(frozen: Frozen, limits: ZipLimits, *, clock: Clock = time.monotonic) -> Screened:
