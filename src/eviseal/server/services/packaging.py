@@ -27,6 +27,11 @@ ZIP format choices (docs/records.md, ZIP layout):
     same inputs give the same ZIP bytes on Linux and Windows.
     No directory entries, links or encryption, and the manifest comes last.
 
+Receiver limits (docs/security.md, ZIP handling at the receiver):
+    No two member names are equal ignoring case, and no record member is
+    larger than its cap in eviseal.core.constants. A receiver rejects either
+    (scenarios S2 and S3), so the builder refuses them before writing.
+
 Owner: Faisal Alhisan (@kwmx), task FAI-7
 Design: A4 section 3.4, Appendix A.2, views 04 and 08, docs/records.md (ZIP layout)
 """
@@ -44,6 +49,11 @@ from typing import BinaryIO, Final
 from pydantic import ValidationError
 
 from eviseal.core import codec, package
+from eviseal.core.constants import (
+    MAX_CUSTODY_LOG_BYTES,
+    MAX_INVENTORY_BYTES,
+    MAX_RECORD_MEMBER_BYTES,
+)
 from eviseal.core.custody import entry_hash
 from eviseal.core.errors import ConflictError, InvalidRequestError, StorageError
 from eviseal.core.keys import KeyRing, SigningKey
@@ -143,8 +153,9 @@ def build_package(
     Raises:
         InvalidRequestError: If the inputs do not describe one consistent
             transfer, such as a record from another case, a record whose
-            signature does not verify, a missing approval or two members with
-            the same path.
+            signature does not verify, a missing approval, two member paths
+            that are equal or differ only in case, or a record member larger
+            than a receiver accepts (eviseal.core.constants).
         ConflictError: If ``out_path`` already exists. Nothing is written.
         StorageError: If an exhibit no longer matches its certificate, or the
             ZIP cannot be written. The partial file is deleted.
@@ -171,9 +182,16 @@ def build_package(
     except ValidationError as exc:
         raise InvalidRequestError(codec.describe_validation_error(Manifest, exc)) from exc
     manifest = codec.sign(unsigned, key)
+    manifest_bytes = codec.canonicalize(manifest)
+    if len(manifest_bytes) > MAX_RECORD_MEMBER_BYTES:
+        raise InvalidRequestError(
+            f"The manifest takes {len(manifest_bytes):,} bytes, over the "
+            f"{MAX_RECORD_MEMBER_BYTES:,}-byte limit a receiver reads. Split the export "
+            "into smaller transfers."
+        )
 
     by_path = {member.row.path: member for member in members}
-    _write_zip(out_path, [by_path[row.path] for row in ordered], codec.canonicalize(manifest))
+    _write_zip(out_path, [by_path[row.path] for row in ordered], manifest_bytes)
     try:
         with out_path.open("rb") as finished:
             sha256, length = codec.digest_stream(finished)
@@ -246,6 +264,8 @@ def _collect_members(request: PackageRequest, ring: KeyRing) -> list[_Member]:
             _record_member(
                 package.certificate_path(certificate.item_id, certificate.version),
                 codec.canonicalize(certificate),
+                cap=MAX_RECORD_MEMBER_BYTES,
+                label=f"intake certificate of {certificate.item_id} v{certificate.version}",
             )
         )
 
@@ -255,23 +275,49 @@ def _collect_members(request: PackageRequest, ring: KeyRing) -> list[_Member]:
             _record_member(
                 package.inventory_path(inventory.item_id, inventory.version),
                 codec.canonicalize(inventory),
+                cap=MAX_INVENTORY_BYTES,
+                label=f"inventory of {inventory.item_id} v{inventory.version}",
             )
         )
     for approval in request.approvals:
         _check_signed(approval, request.case_id, "approval", ring)
         members.append(
             _record_member(
-                package.approval_path(approval.approval_id), codec.canonicalize(approval)
+                package.approval_path(approval.approval_id),
+                codec.canonicalize(approval),
+                cap=MAX_RECORD_MEMBER_BYTES,
+                label=f"approval {approval.approval_id}",
             )
         )
     members.append(
-        _record_member(package.CUSTODY_LOG_PATH, package.encode_custody_log(request.custody_log))
+        _record_member(
+            package.CUSTODY_LOG_PATH,
+            package.encode_custody_log(request.custody_log),
+            cap=MAX_CUSTODY_LOG_BYTES,
+            label="case log",
+        )
     )
+    _check_paths([member.row.path for member in members])
+    return members
 
-    paths = [member.row.path for member in members]
+
+def _check_paths(paths: Sequence[str]) -> None:
+    """Refuse two member paths that are equal, or equal ignoring case.
+
+    IDs may mix upper and lower case, but names that differ only in case
+    collide on Windows and macOS, so a receiver rejects them (scenario S2).
+    Member paths are built from ASCII IDs, so case folding is the whole rule.
+    """
     if len(set(paths)) != len(paths):
         raise InvalidRequestError("Two members of the transfer would share one ZIP path.")
-    return members
+    seen: dict[str, str] = {}
+    for path in paths:
+        earlier = seen.setdefault(path.casefold(), path)
+        if earlier != path:
+            raise InvalidRequestError(
+                f"The ZIP paths {earlier} and {path} differ only in case, which a receiver "
+                "rejects. Item and approval IDs in one transfer must differ by more than case."
+            )
 
 
 def _check_log(case_id: str, log: Sequence[CustodyEntry], ring: KeyRing) -> None:
@@ -310,8 +356,20 @@ def _check_signed(
         raise InvalidRequestError(f"This {label} is unsigned or its signature does not verify.")
 
 
-def _record_member(path: str, content: bytes) -> _Member:
-    """Return a member for record bytes held in memory."""
+def _record_member(path: str, content: bytes, *, cap: int, label: str) -> _Member:
+    """Return a member for record bytes held in memory, if a receiver can read them.
+
+    A receiver reads each record member whole, so eviseal.core.constants caps
+    its size; a larger one fails the receiver's archive screen (scenario S3).
+
+    Raises:
+        InvalidRequestError: If ``content`` is larger than ``cap``.
+    """
+    if len(content) > cap:
+        raise InvalidRequestError(
+            f"The {label} takes {len(content):,} bytes, over the {cap:,}-byte limit "
+            "a receiver reads."
+        )
     return _Member(
         row=_row(path, size=len(content), sha256=codec.digest_bytes(content)), content=content
     )

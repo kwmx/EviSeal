@@ -135,7 +135,7 @@ Build member paths with `package.exhibit_path`, `certificate_path`, `inventory_p
 - An exhibit row takes `request_id` and `approval_id` from its export grant, and `approved_investigator` is that grant's requester. Rows for record members leave the item, request and grant fields `null`.
 - Members are written in package tree order with `manifest.json` last. Every member is stored without compression, with the timestamp 1980-01-01 00:00:00, Unix file mode 0644 and Unix as the creating system, so the same inputs give the same ZIP bytes on Linux and Windows.
 
-The ZIP has no directory entries, links or encrypted members. The builder copies each exhibit from the store and checks it against its intake certificate as it goes; a mismatch deletes the half-written ZIP. After the ZIP is finalized, the server hashes the whole file. That hash appears in the receipt, never inside the ZIP.
+The ZIP has no directory entries, links or encrypted members. No two member names are equal ignoring case, and no record member is larger than its cap in `core/constants.py`; the builder refuses a transfer that would break either, because a receiver rejects it (S2, S3). The builder copies each exhibit from the store and checks it against its intake certificate as it goes; a mismatch deletes the half-written ZIP. After the ZIP is finalized, the server hashes the whole file. That hash appears in the receipt, never inside the ZIP.
 
 ## Receiver records
 

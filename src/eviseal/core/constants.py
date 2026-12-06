@@ -43,7 +43,7 @@ DEFAULT_MAX_CHECKPOINT_AGE_SECONDS: Final = 86_400
 
 # Largest record members in an export ZIP. The receiver reads each one whole into
 # memory, so these caps are fixed here rather than in the receiver policy, and the
-# package builder must never write a larger member. At the receiver, a member over
+# package builder refuses to write a larger member. At the receiver, a member over
 # its cap fails the archive screen with reason S3 (docs/security.md, ZIP handling).
 # The manifest, each intake certificate and each approval. A manifest row is at
 # most 908 bytes without an image claim, so 1,000 members fit.
