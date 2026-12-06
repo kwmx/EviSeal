@@ -10,6 +10,7 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from alembic.script import ScriptDirectory
+from sqlalchemy import inspect
 
 from eviseal.core import codec
 from eviseal.core.clock import SystemClock
@@ -17,7 +18,7 @@ from eviseal.core.custody import CustodyEvent
 from eviseal.core.records import Checkpoint, CustodyAction, CustodyResult
 from eviseal.server.cli import main
 from eviseal.server.config import get_settings
-from eviseal.server.db.session import Database
+from eviseal.server.db.session import Database, create_db_engine
 from eviseal.server.services import custody_log, identity
 from support.accounts import TEST_PASSWORD
 
@@ -64,14 +65,20 @@ def test_db_upgrade_needs_alembic_ini(
     assert "alembic.ini" in capsys.readouterr().err
 
 
-def test_db_upgrade_runs_on_fresh_sqlite(
+def test_db_upgrade_runs_on_an_empty_database(
     server_env: Path, repo_root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.chdir(repo_root)
     assert main(["db", "upgrade"]) == 0
-    assert (server_env / "eviseal.db").is_file()
+    engine = create_db_engine(get_settings())
+    try:
+        tables = set(inspect(engine).get_table_names())
+    finally:
+        engine.dispose()
+    assert {"alembic_version", "users", "cases", "custody_entries"} <= tables
 
 
+@pytest.mark.database  # Runs in the PostgreSQL and MySQL jobs with the other migration tests.
 def test_migrations_have_a_single_head(repo_root: Path) -> None:
     # Two branches that each add a migration create two heads. Merge them with
     # "alembic merge heads" before merging the second pull request.

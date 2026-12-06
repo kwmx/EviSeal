@@ -10,34 +10,25 @@ foreign keys enforced, that drop would delete or block rows in other tables, so
 foreign keys are switched off on the migration connection only. The app's own
 connections keep them on (eviseal.server.db.session).
 
+Two hooks from eviseal.server.db.migration_hooks shape autogenerate: render_item
+writes UtcDateTime columns with SQLAlchemy's own types, and compare_type also
+checks string collations and fractional seconds on MySQL, which Alembic skips.
+
 Owner: Faisal Alhisan (@kwmx)
 Design: docs/setup.md (database migrations)
 """
 
 from logging.config import fileConfig
-from typing import Any
 
 from alembic import context
-from alembic.autogenerate.api import AutogenContext
 
 import eviseal.server.db.models  # noqa: F401  Registers every table on Base.metadata.
 from eviseal.server.config import get_settings
-from eviseal.server.db.base import Base, UtcDateTime
+from eviseal.server.db.base import Base
+from eviseal.server.db.migration_hooks import compare_type, render_item
 from eviseal.server.db.session import create_db_engine
 
 target_metadata = Base.metadata
-
-
-def render_item(type_: str, obj: Any, autogen_context: AutogenContext) -> str | bool:
-    """Write UtcDateTime columns as plain sa.DateTime() in new migrations.
-
-    The stored column is an ordinary timestamp; UtcDateTime only converts values
-    in Python. Rendering the plain type keeps migrations free of app imports, so
-    an old migration still runs after the app code changes.
-    """
-    if type_ == "type" and isinstance(obj, UtcDateTime):
-        return "sa.DateTime()"
-    return False
 
 
 # Use the logging levels from alembic.ini, but keep the app's existing loggers.
@@ -53,6 +44,7 @@ def run_migrations_offline() -> None:
         literal_binds=True,
         render_as_batch=True,
         render_item=render_item,
+        compare_type=compare_type,
     )
     with context.begin_transaction():
         context.run_migrations()
@@ -71,6 +63,7 @@ def run_migrations_online() -> None:
             target_metadata=target_metadata,
             render_as_batch=True,
             render_item=render_item,
+            compare_type=compare_type,
         )
         with context.begin_transaction():
             context.run_migrations()

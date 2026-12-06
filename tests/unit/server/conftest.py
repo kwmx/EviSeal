@@ -1,8 +1,10 @@
 """Fixtures for backend tests: settings, a throwaway database and test accounts.
 
-Every database here is a SQLite file under the test's temporary folder, created
-from the ORM models. tests/unit/server/test_server_cli.py checks separately that
-the Alembic migrations build the same schema.
+Every database here comes from the database_url fixture: a SQLite file under the
+test's temporary folder, or the PostgreSQL or MySQL test database named by
+EVISEAL_TEST_DATABASE_URL. The tables are created from the ORM models.
+tests/unit/server/test_server_cli.py checks separately that the Alembic
+migrations build the same schema.
 
 Owner: Faisal Alhisan (@kwmx)
 Design: docs/testing.md
@@ -47,10 +49,10 @@ def server_key_files(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 
 @pytest.fixture
-def server_settings(tmp_path: Path, server_key_files: Path) -> Settings:
-    """Settings with a temporary database, test keys, a low scrypt cost and short limits."""
+def server_settings(tmp_path: Path, database_url: str, server_key_files: Path) -> Settings:
+    """Settings with an empty test database, test keys, a low scrypt cost and short limits."""
     return Settings(
-        database_url=f"sqlite:///{tmp_path / 'eviseal.db'}",
+        database_url=database_url,
         data_dir=tmp_path / "data",
         system_key_file=server_key_files / "system.key",
         checkpoint_key_file=server_key_files / "checkpoint.key",

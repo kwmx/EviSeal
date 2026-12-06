@@ -10,7 +10,13 @@ import pytest
 from sqlalchemy import text
 
 from eviseal.server.config import Settings, get_settings
-from eviseal.server.db.session import create_db_engine, make_session_factory, session_scope
+from eviseal.server.db.session import (
+    SERVER_ISOLATION_LEVEL,
+    Database,
+    create_db_engine,
+    make_session_factory,
+    session_scope,
+)
 
 
 def test_settings_read_environment(server_env: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -47,3 +53,11 @@ def test_session_scope_rolls_back_on_error(tmp_path: Path) -> None:
 
     with session_scope(factory) as session:
         assert session.execute(text("SELECT COUNT(*) FROM notes")).scalar() == 0
+
+
+def test_server_databases_read_committed_changes(database: Database) -> None:
+    # Sign-in rereads an account's lock and must see a parallel request's commit.
+    if database.engine.dialect.name == "sqlite":
+        pytest.skip("SQLite runs one writer at a time; isolation levels do not apply.")
+    with database.engine.connect() as connection:
+        assert connection.get_isolation_level() == SERVER_ISOLATION_LEVEL

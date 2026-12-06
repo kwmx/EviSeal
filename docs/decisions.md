@@ -79,3 +79,11 @@ Date: 5 December 2026. Decided by: Faisal, in FAI-1.
 The central server holds two keys: the system key for records inside the ZIP and a checkpoint key for case checkpoints. Public key files carry no roles; the verifier's policy says which roles each trusted key holds.
 
 Why: the checkpoint is the receiver's independent reference for freshness (A4 view 06). A separate key lets the receiver trust it for that purpose alone, and keeps the two signing duties apart if one key is exposed. Leaving roles out of key files means a key cannot claim more authority than the receiving team gave it.
+
+## D11. SQLite, PostgreSQL and MySQL, each tested in CI
+
+Date: 6 December 2026. Decided by: Faisal, in FAI-0.
+
+The backend supports SQLite, PostgreSQL 17 and MySQL 8.4 through `EVISEAL_DATABASE_URL`. CI applies the migrations and runs every database test on each. Compose stays on PostgreSQL, with no MySQL profile. Shared column types in `server/db/base.py` hide MySQL's differences: binary collation for IDs, `DATETIME(6)` for timestamps and `LONGTEXT` for large JSON. Server connections use `READ COMMITTED`.
+
+Why: SQLite-only CI passed a `VARCHAR(255)` column that PostgreSQL would reject for longer IDs (found reviewing #16), and the team may host on MySQL. On MySQL the code also misbehaved without raising any error: IDs matched regardless of case, timestamps lost their microseconds, the sign-in lock check read stale data, and accounts locked one wrong password early. SQLite cannot show differences like these, so each database gets its own CI job.

@@ -21,6 +21,9 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from eviseal.server.config import Settings
 
+# Transaction isolation for PostgreSQL and MySQL. See create_db_engine.
+SERVER_ISOLATION_LEVEL = "READ COMMITTED"
+
 
 class Database:
     """The case database: one engine and the factory for its sessions."""
@@ -49,11 +52,17 @@ def create_db_engine(settings: Settings) -> Engine:
 
     For a SQLite file, the parent folder is created first and foreign keys are
     switched on for every connection (SQLite leaves them off by default).
+
+    PostgreSQL and MySQL connections use READ COMMITTED, so a read inside a
+    transaction sees what other transactions have committed since it began.
+    That is PostgreSQL's default but not MySQL's (REPEATABLE READ), and the
+    services rely on it: sign-in reads an account's lock again after the slow
+    password check to catch a lock set by a parallel request in the meantime.
     """
     url = make_url(settings.database_url.get_secret_value())
 
     if url.get_backend_name() != "sqlite":
-        return create_engine(url, pool_pre_ping=True)
+        return create_engine(url, pool_pre_ping=True, isolation_level=SERVER_ISOLATION_LEVEL)
 
     if url.database and url.database != ":memory:":
         Path(url.database).parent.mkdir(parents=True, exist_ok=True)

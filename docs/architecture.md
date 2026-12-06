@@ -60,7 +60,7 @@ The backend has one place where permission decisions happen: `eviseal.server.ser
 | HTTP API | `server/api` | FastAPI routes authenticate the caller, parse the request into a model from `eviseal.contracts.api`, call one service function and return a contract model. A route holds no business rule. |
 | Admin commands | `server/cli.py` | The `eviseal-server` program sets up the pilot's users, cases and keys, runs migrations and starts the API. It calls the same services as the API. |
 | Services | `server/services` | Every role check, grant check and custody rule. The header of `server/services/__init__.py` lists the rules every service follows. |
-| Case database | `server/db` | SQLAlchemy ORM models, one module per area, with Alembic migrations. SQLite for tests and local work, PostgreSQL in Docker. |
+| Case database | `server/db` | SQLAlchemy ORM models, one module per area, with Alembic migrations. SQLite for tests and local work, PostgreSQL in Docker, MySQL supported; CI tests all three (D11). |
 | Evidence store | `server/storage` | Read-only originals, separate working copies, export ZIPs, and a staging area for unfinished uploads. |
 
 Services take a `RequestContext` (`server/services/context.py`) that carries the acting user and a clock. They never read the time from the system directly, which keeps age checks testable.

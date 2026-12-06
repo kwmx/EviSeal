@@ -14,7 +14,7 @@ from datetime import datetime
 from sqlalchemy import ForeignKey, String
 from sqlalchemy.orm import Mapped, mapped_column
 
-from eviseal.server.db.base import Base, UtcDateTime
+from eviseal.server.db.base import Base, UtcDateTime, id_string
 
 
 class Case(Base):
@@ -22,7 +22,7 @@ class Case(Base):
 
     __tablename__ = "cases"
 
-    case_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    case_id: Mapped[str] = mapped_column(id_string(128), primary_key=True)
     title: Mapped[str] = mapped_column(String(200))
     created_at: Mapped[datetime] = mapped_column(UtcDateTime)
 

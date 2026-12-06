@@ -34,7 +34,11 @@ server = [
   "uvicorn[standard]>=0.38,<1",
   "sqlalchemy>=2.0.40,<2.2",
   "alembic>=1.16,<2",
+  # Database drivers: psycopg for PostgreSQL, PyMySQL for MySQL. PyMySQL is
+  # pure Python, so it installs on Windows without a compiler. Its rsa extra
+  # handles MySQL 8's default caching_sha2_password sign-in without TLS.
   "psycopg[binary]>=3.2,<4",
+  "pymysql[rsa]>=1.2,<2",
   "pydantic-settings>=2.10,<3",
 ]
 frontend = ["eviseal[client]", "streamlit>=1.50,<2"]
@@ -113,6 +117,7 @@ markers = [
   "scenario(id): test for an A4 Appendix B scenario, for example scenario('T1')",
   "slow: takes more than a few seconds, such as large fixtures",
   "needs_sleuthkit: needs fls and icat from The Sleuth Kit on PATH",
+  "database: uses the test database; added automatically, and CI runs these on PostgreSQL and MySQL too",
 ]
 
 # ---------------------------------------------------------------------------
