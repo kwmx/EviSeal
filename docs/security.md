@@ -83,15 +83,15 @@ The receiver parses one record member at a time and holds at most one inventory 
 
 ### How each problem ends
 
-An input error (exit 2) ends the run with no decision and no receipt. That happens when the input is missing or unreadable, larger than `max_archive_bytes`, cut off while being frozen, or not a readable ZIP, or when the screen runs past `max_screen_seconds`.
+An input error (exit 2) ends the run with no decision and no receipt. That happens when the input is missing or unreadable, not a regular file (such as a pipe or a device), larger than `max_archive_bytes`, cut off while being frozen, or not a readable ZIP, or when the screen runs past `max_screen_seconds`. The time limit is checked between chunks, so a read that blocks forever would never reach it. The freeze therefore opens the input with `O_NONBLOCK` on POSIX and checks it with `os.fstat` on the open handle before reading.
 
 Anything found in a fully read central directory, or while streaming a member, fails the `archive_screen` check. The decision is Reject, with the reason recorded and a signed receipt (A4 Appendix B.7).
 
 | Reason | What it covers |
 | --- | --- |
-| S1, unsafe member | An absolute path, a `..` or empty segment, a drive letter, a backslash, a control character, a name over `max_name_bytes`, a directory entry, a link, an encrypted member, compression other than stored or deflate, a local header name that differs from the central directory, or member data that overlaps another member |
+| S1, unsafe member | An absolute path, a `..` or empty segment, a drive letter, a backslash, a control character, a name that is not valid UTF-8, a name over `max_name_bytes`, a directory entry, a link, an encrypted member, compression other than stored or deflate, a local header whose name, compression method or sizes differ from the central directory, bytes left after a member's deflate stream ends, member data that overlaps another member, bytes that belong to no member (before the first member, between members, or after the end record), or a non-empty archive comment |
 | S2, duplicate or colliding names | The same name twice, names equal after Unicode NFC normalization and case folding (they would collide on Windows and macOS), or a name that is also used as a folder of another member |
-| S3, limits | More than `max_entries` members, more than `max_expanded_bytes` in total, a member over `max_member_ratio`, a record member over its cap, or a member that expands past its declared size |
+| S3, limits | More than `max_entries` members, a central directory larger than `max_entries` members can need, more than `max_expanded_bytes` in total, a member over `max_member_ratio`, a record member over its cap, or a member that expands past its declared size |
 
 ## Database
 

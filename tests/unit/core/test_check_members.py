@@ -1,6 +1,6 @@
 """Tests for package.check_members, the receiver's check of the ZIP member list.
 
-Each test starts from the N1 ZIP as measured by support.observed and its signed
+Each test starts from the N1 ZIP as measured by the archive screen and its signed
 manifest, changes one thing and checks the status and reason. Scenario-level
 tests for T1, T2, C3 and P8 are in tests/scenarios/test_integrity_checks.py.
 
@@ -12,11 +12,11 @@ from dataclasses import replace
 
 import pytest
 
+from eviseal.cli.screen import DEFAULT_ZIP_LIMITS, screen_zip
 from eviseal.core import package
 from eviseal.core.package import MANIFEST_PATH, MEMBERS_CHECK, ObservedFile, check_members
 from eviseal.core.records import Manifest, PackageMember
 from eviseal.core.results import CheckResult, CheckStatus
-from support.observed import observe
 from support.transfers import ITEM_ID, VERSION, N1Transfer, build_n1
 
 OTHER_DIGEST = "cd" * 32
@@ -28,8 +28,11 @@ def n1(tmp_path_factory: pytest.TempPathFactory) -> N1Transfer:
 
 
 @pytest.fixture(scope="module")
-def observed(n1: N1Transfer) -> list[ObservedFile]:
-    return observe(n1.zip_path)
+def observed(n1: N1Transfer, tmp_path_factory: pytest.TempPathFactory) -> list[ObservedFile]:
+    frozen = tmp_path_factory.mktemp("screen") / "frozen.zip"
+    screened = screen_zip(n1.zip_path, frozen, DEFAULT_ZIP_LIMITS)
+    assert screened.result.status == CheckStatus.VERIFIED
+    return list(screened.observed)
 
 
 def manifest_of(n1: N1Transfer) -> Manifest:
