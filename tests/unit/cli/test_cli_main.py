@@ -12,6 +12,7 @@ from eviseal.cli import verifier
 from eviseal.cli.main import main
 from eviseal.core.errors import StorageError
 from eviseal.core.results import ExitCode
+from support.policies import RECEIVER_PASSPHRASE, write_receiver_files
 
 
 def test_help_exits_cleanly(capsys: pytest.CaptureFixture[str]) -> None:
@@ -41,12 +42,33 @@ def verify_args(tmp_path: Path) -> list[str]:
     ]
 
 
-def test_unbuilt_verify_returns_service_error(
+def test_verify_with_valid_inputs_reaches_the_unbuilt_step(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    files = write_receiver_files(tmp_path)
+    monkeypatch.setenv(verifier.RECEIVER_KEY_PASSPHRASE_ENV, RECEIVER_PASSPHRASE)
+    args = verify_args(tmp_path)
+    args[args.index("--signing-key") + 1] = str(files.signing_key_path)
+    assert main(args) == ExitCode.SERVICE_ERROR
+    assert "SAE-3" in capsys.readouterr().err
+
+
+def test_verify_with_a_missing_policy_exits_2(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    code = main(verify_args(tmp_path))
-    assert code == ExitCode.SERVICE_ERROR
-    assert "SAE-3" in capsys.readouterr().err
+    assert main(verify_args(tmp_path)) == ExitCode.INPUT_ERROR
+    assert "Could not read the policy file" in capsys.readouterr().err
+
+
+def test_verify_with_a_wrong_passphrase_exits_2(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    files = write_receiver_files(tmp_path)
+    monkeypatch.setenv(verifier.RECEIVER_KEY_PASSPHRASE_ENV, "not the passphrase")
+    args = verify_args(tmp_path)
+    args[args.index("--signing-key") + 1] = str(files.signing_key_path)
+    assert main(args) == ExitCode.INPUT_ERROR
+    assert "Check the passphrase" in capsys.readouterr().err
 
 
 def test_storage_failure_is_a_clean_service_error(

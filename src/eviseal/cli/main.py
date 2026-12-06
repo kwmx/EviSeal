@@ -14,11 +14,17 @@ the EVISEAL_RECEIVER_KEY_PASSPHRASE environment variable, or asked for at the
 terminal, and never taken as a command-line argument where it would show in the
 shell history and process list.
 
-Exit codes come from eviseal.core.results.ExitCode: 0 Accept, 3 Hold, 4 Reject,
-1 when signing or storage fails (or a command is not built yet), 2 for a missing,
-unreadable or oversized input. argparse also exits with 2 on bad arguments.
-check-receipt uses 0 for a valid receipt and 4 for an invalid one
-(eviseal.cli.check_receipt).
+Exit codes come from eviseal.core.results.ExitCode, and docs/records.md has
+the full rules. 0 is Accept, 3 Hold and 4 Reject. 2 means an input is missing,
+unreadable, too large, cut off while being frozen, malformed or invalid: the
+ZIP, the policy file, a trusted key file, the receiver key file with its
+passphrase and role, or the command line (argparse also exits with 2). 1 means
+signing the receipt or committing to the store failed after the inputs were
+accepted, or the command is not built yet. Neither 1 nor 2 publishes a report
+or receipt. A checkpoint problem never ends a run, and a fully read ZIP with
+unsafe content is Reject with a receipt. Ctrl+C exits with 130.
+check-receipt uses 0 for a valid receipt, 4 for an invalid one and 2 for an
+input error (eviseal.cli.check_receipt).
 
 Owner: Saeed Alzahrani (@salza93)
 Design: A4 section 3.5, view 05

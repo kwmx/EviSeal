@@ -1,0 +1,44 @@
+{
+  "policy_version": "receiver-policy-1",
+  "required_checks": [
+    "archive_screen",
+    "package_members",
+    "signature",
+    "custody_chain",
+    "transfer_context",
+    "history",
+    "approval_leader",
+    "approval_request",
+    "approval_item",
+    "export_actor",
+    "image_claim"
+  ],
+  "case_id": "case-001",
+  "sender": "eviseal-central",
+  "recipient": "receiving-team",
+  "transfer_id": "transfer-001",
+  "items": [
+    {"item_id": "item-001", "version": 1}
+  ],
+  "roster": {
+    "version": "roster-1",
+    "leaders": ["leader.one"],
+    "investigators": ["investigator.one"],
+    "export_actors": ["investigator.one"]
+  },
+  "trusted_keys": [
+    {"key_id": "eviseal-system", "file": "keys/eviseal-system.pub.json", "roles": ["system"]},
+    {"key_id": "eviseal-checkpoint", "file": "keys/eviseal-checkpoint.pub.json", "roles": ["checkpoint"]}
+  ],
+  "checkpoint_key_ids": ["eviseal-checkpoint"],
+  "profiles": ["raw-ext4-1"],
+  "zip_limits": {
+    "max_archive_bytes": 2147483648,
+    "max_entries": 1000,
+    "max_expanded_bytes": 2147483648,
+    "max_member_ratio": 100,
+    "max_name_bytes": 512,
+    "max_screen_seconds": 300
+  },
+  "max_checkpoint_age_s": 86400
+}
