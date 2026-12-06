@@ -19,12 +19,14 @@ Owner: Faisal Alhisan (@kwmx) and Saeed Alzahrani (@salza93)
 Design: A4 section 3.4, Appendix A.2 and view 07, docs/records.md (ZIP layout)
 """
 
+import hmac
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+from itertools import pairwise
 from typing import Final
 
 from eviseal.core import codec, merkle
-from eviseal.core.errors import NotBuiltError, RecordFormatError
+from eviseal.core.errors import RecordFormatError
 from eviseal.core.records import (
     IDENTIFIER_RULE,
     CustodyEntry,
@@ -40,6 +42,14 @@ from eviseal.core.results import CheckResult
 MANIFEST_PATH: Final = "manifest.json"
 # The full case log from entry 1, one canonical signed entry per line.
 CUSTODY_LOG_PATH: Final = "records/custody.jsonl"
+
+# Check name in a VerificationReport for check_members (docs/records.md, checks
+# in a report).
+MEMBERS_CHECK: Final = "package_members"
+
+# Longest member path quoted in a check message. CheckResult messages hold at
+# most 500 characters, and a layout path is at most 172.
+_MAX_QUOTED_PATH: Final = 200
 
 
 @dataclass(frozen=True)
@@ -147,12 +157,91 @@ def parse_custody_log(data: bytes) -> list[CustodyEntry]:
 def check_members(observed: Sequence[ObservedFile], manifest: Manifest) -> CheckResult:
     """Compare the received members with the manifest's list, count and root.
 
-    Fails on a missing, extra or changed member (T1, T2), and on a signed count
-    or root that does not match the listed rows (A4 Appendix B.7, member list,
-    count and root). In C3 the rows and root are recomputed to match, so only
-    the manifest signature check catches it.
+    ``observed`` holds one row per ZIP member, measured by the archive screen;
+    the manifest's own row is skipped. The caller verifies the manifest first.
+
+    Checks run in this order, and the first failure is returned (A4 Appendix
+    B.7, member list, count and root):
+        member_count     the signed count differs from the number of rows.
+        package_root     the signed root differs from the root of the rows.
+        duplicate_row    two rows name the same path.
+        T2               a listed member did not arrive.
+        T1               a listed member arrived with another size or digest.
+        unlisted_member  a member arrived that no row lists.
+
+    In C3 the rows and root are recomputed to match the changed exhibit, so
+    this check passes and only the manifest signature catches it. P8 shows here
+    as T1. P6 is not reported here until its trigger is agreed.
     """
-    raise NotBuiltError("SAE-3", "package.check_members")
+    rows = manifest.members
+    if manifest.member_count != len(rows):
+        return CheckResult.failed(
+            MEMBERS_CHECK,
+            "member_count",
+            f"The manifest signs a count of {manifest.member_count} but lists {len(rows)} rows.",
+        )
+    try:
+        ordered = order(rows)
+        computed_root = root(ordered)
+    except RecordFormatError:
+        return CheckResult.failed(
+            MEMBERS_CHECK,
+            "package_root",
+            "A manifest row has a path that is not valid UTF-8, so the root cannot be computed.",
+        )
+    if not hmac.compare_digest(computed_root, manifest.package_root):
+        return CheckResult.failed(
+            MEMBERS_CHECK, "package_root", "The signed package root does not match the listed rows."
+        )
+    for earlier, later in pairwise(ordered):
+        if earlier.path == later.path:
+            return CheckResult.failed(
+                MEMBERS_CHECK, "duplicate_row", f"The manifest lists {_label(later)} twice."
+            )
+
+    # Received members by path, with their 1-based position in ``observed``.
+    received: dict[str, tuple[int, ObservedFile]] = {}
+    unlisted: list[int] = []
+    for position, member in enumerate(observed, start=1):
+        if member.path == MANIFEST_PATH:
+            continue
+        if member.path in received:
+            unlisted.append(position)
+        else:
+            received[member.path] = (position, member)
+    for row in ordered:
+        found = received.pop(row.path, None)
+        if found is None:
+            return CheckResult.failed(
+                MEMBERS_CHECK, "T2", f"The ZIP has no member for {_label(row)}."
+            )
+        _, member = found
+        if member.size != row.size or not hmac.compare_digest(member.sha256, row.sha256):
+            return CheckResult.failed(
+                MEMBERS_CHECK, "T1", f"The received {_label(row)} differs from the manifest."
+            )
+    unlisted.extend(position for position, _ in received.values())
+    if unlisted:
+        # The member's name is not authenticated, so only its position is quoted.
+        return CheckResult.failed(
+            MEMBERS_CHECK,
+            "unlisted_member",
+            f"ZIP member {min(unlisted)} is not listed in the manifest.",
+        )
+    return CheckResult.verified(
+        MEMBERS_CHECK,
+        f"All {len(ordered)} listed members arrived unchanged, and the signed count and root "
+        "match.",
+    )
+
+
+def _label(row: PackageMember) -> str:
+    """Name a manifest row in a message: an exhibit by item and version, a record by path."""
+    if row.item_id is not None and row.version is not None:
+        return f"exhibit {row.item_id} v{row.version}"
+    if len(row.path) > _MAX_QUOTED_PATH:
+        return f"member {row.path[:_MAX_QUOTED_PATH]}..."
+    return f"member {row.path}"
 
 
 def _item_key(item_id: str, version: int) -> str:
