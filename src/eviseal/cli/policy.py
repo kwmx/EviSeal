@@ -63,9 +63,6 @@ MANDATORY_CHECKS: Final = frozenset(
 # image_claim joins them only for a row that carries an extraction claim.
 ITEM_CHECKS: Final = frozenset({approval.LEADER_CHECK, approval.REQUEST_CHECK, approval.ITEM_CHECK})
 
-# Image profiles the receiver knows how to check.
-KNOWN_PROFILES: Final = frozenset({ext4.RAW_EXT4_PROFILE})
-
 # A policy is a few kilobytes. Anything this large is not a policy file.
 MAX_POLICY_BYTES: Final = 1024 * 1024
 
@@ -235,7 +232,7 @@ def _check_rules(policy: ReceiverPolicy) -> None:
     _refuse_repeats("roster.investigators", policy.roster.investigators)
     _refuse_repeats("roster.export_actors", policy.roster.export_actors)
     _refuse_repeats("profiles", policy.profiles)
-    unknown = [profile for profile in policy.profiles if profile not in KNOWN_PROFILES]
+    unknown = [profile for profile in policy.profiles if profile not in ext4.SUPPORTED_PROFILES]
     if unknown:
         raise UnsafeInputError(f"The policy names unknown image profiles: {', '.join(unknown)}.")
     _check_key_roles(policy)
