@@ -117,7 +117,7 @@ def test_p8_the_exhibit_mismatch_fails_package_members(n1: N1Transfer, tmp_path:
 @pytest.mark.scenario("P6")
 @pytest.mark.skip(
     reason="Not run: P6 has no agreed trigger yet. Every member of a fully read ZIP gets "
-    "an ObservedFile row, and an unreadable member is S1, S3 or exit 2 (SAE-3, #28)."
+    "an ObservedFile row, and an unreadable member is S1, S3 or exit 2 (open question #30)."
 )
 def test_p6_unavailable_external_bytes_hold() -> None:
     raise AssertionError("P6 is not defined yet.")
