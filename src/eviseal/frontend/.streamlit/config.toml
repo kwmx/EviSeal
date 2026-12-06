@@ -1,0 +1,89 @@
+# Streamlit settings for the eviSeal frontend.
+#
+# Streamlit reads this file because it sits in .streamlit/ beside app.py, so
+# the same settings apply to `streamlit run` on a laptop and in the frontend
+# container. Flags on the command line still win.
+#
+# The colours and fonts are the UI kit's (static/eviseal.css), given to
+# Streamlit so its own inputs and buttons match the kit's HTML. Change them in
+# the kit first.
+#
+# Owner: Adel Alrashdi (@adel14saad), task ADL-5
+# Design: UI kit AGENTS.md section 4 (The pilot frontend is Streamlit), docs/security.md
+
+[server]
+# Serves static/ at app/static/ so the fonts load from this app, never a CDN.
+enableStaticServing = true
+
+[browser]
+gatherUsageStats = false
+
+[client]
+# The browser sees a generic message when the app fails. Tracebacks and
+# exception text stay in the server log (docs/security.md).
+showErrorDetails = "none"
+toolbarMode = "minimal"
+showSidebarNavigation = false
+
+[theme]
+base = "light"
+primaryColor = "#2459D6"
+backgroundColor = "#F5F6F8"
+secondaryBackgroundColor = "#EEF1F4"
+textColor = "#0F1B2A"
+linkColor = "#2459D6"
+borderColor = "#DDE1E7"
+font = "Tajawal, Cairo, sans-serif"
+headingFont = "Cairo, Tajawal, sans-serif"
+baseFontSize = 15
+baseRadius = "6px"
+showWidgetBorder = true
+
+[theme.sidebar]
+backgroundColor = "#0F1B2A"
+secondaryBackgroundColor = "#1A2A3D"
+textColor = "#FFFFFF"
+primaryColor = "#3565DE"
+borderColor = "#2B3D54"
+
+[[theme.fontFaces]]
+family = "Cairo"
+url = "app/static/fonts/Cairo-400.woff2"
+weight = 400
+style = "normal"
+
+[[theme.fontFaces]]
+family = "Cairo"
+url = "app/static/fonts/Cairo-500.woff2"
+weight = 500
+style = "normal"
+
+[[theme.fontFaces]]
+family = "Cairo"
+url = "app/static/fonts/Cairo-600.woff2"
+weight = 600
+style = "normal"
+
+[[theme.fontFaces]]
+family = "Cairo"
+url = "app/static/fonts/Cairo-700.woff2"
+weight = 700
+style = "normal"
+
+[[theme.fontFaces]]
+family = "Tajawal"
+url = "app/static/fonts/Tajawal-400.woff2"
+weight = 400
+style = "normal"
+
+[[theme.fontFaces]]
+family = "Tajawal"
+url = "app/static/fonts/Tajawal-500.woff2"
+weight = 500
+style = "normal"
+
+[[theme.fontFaces]]
+family = "Tajawal"
+url = "app/static/fonts/Tajawal-700.woff2"
+weight = 700
+style = "normal"

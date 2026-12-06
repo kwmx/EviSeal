@@ -1,0 +1,35 @@
+/* Layout rules that fit the UI kit to Streamlit's page.
+   eviseal.css stays a plain copy of the kit's stylesheet; anything specific to
+   Streamlit goes here, and uses only the kit's variables.
+   Owner: Adel Alrashdi (@adel14saad), task ADL-5
+   Design: UI kit AGENTS.md section 4, mockup-pilot sign-in.html */
+
+/* The kit's HTML sits inside Streamlit blocks, which add their own spacing. */
+[data-testid="stHtml"] p { margin-block: 0; }
+.es-note { margin: 0; }
+
+/* Sign-in: the navy panel beside the form. */
+.es-signin-panel { min-height: 78vh; padding: var(--es-7); border-radius: var(--es-r-lg); background: var(--es-navy); color: var(--es-on-navy); display: flex; flex-direction: column; justify-content: space-between; gap: var(--es-6); }
+.es-signin-panel .es-brand { padding-inline: 0; }
+.es-signin-copy { display: flex; flex-direction: column; gap: var(--es-4); max-width: 440px; }
+.es-signin-copy p { color: var(--es-on-navy-2); }
+.es-signin-copy .es-signin-lead { font-size: 28px; line-height: 1.3; font-weight: 500; letter-spacing: -0.01em; color: var(--es-on-navy); }
+.es-signin-panel .es-xs { color: var(--es-on-navy-2); }
+
+/* Sidebar: Streamlit buttons drawn as the kit's navigation rows. */
+[data-testid="stSidebar"] .es-brand { padding-inline: 0; }
+[data-testid="stSidebar"] .stButton button, [data-testid="stSidebar"] .stButton button > div { justify-content: flex-start; }
+[data-testid="stSidebar"] .stButton button { min-height: 44px; padding-inline: var(--es-3); font-family: var(--es-font-head); font-weight: 500; color: #D6DCE4; }
+[data-testid="stSidebar"] .stButton button:hover { background: var(--es-navy-2); color: #FFFFFF; }
+[data-testid="stSidebar"] .stButton button[kind="primary"] { background: #223650; color: #FFFFFF; border: 0; box-shadow: inset 0 0 0 1px #35507A; }
+[data-testid="stSidebar"] .es-side-case { margin-inline: 0; }
+[data-testid="stSidebar"] .es-nav-label { display: block; padding-inline: var(--es-3); padding-block: var(--es-2) 0; }
+[data-testid="stSidebar"] .es-side-foot { padding-inline: var(--es-3); }
+
+/* The header row spans the page like the kit's top bar. */
+.es-top { padding-inline: var(--es-4); border: 1px solid var(--es-line); border-radius: var(--es-r-lg); }
+
+/* Case list rows: the kit's table look on Streamlit columns. */
+.es-row-head { padding-block: 2px; }
+.st-key-case-list > [data-testid="stLayoutWrapper"] + [data-testid="stLayoutWrapper"] { border-block-start: 1px solid var(--es-line); padding-block-start: var(--es-3); }
+.es-case-actions { display: flex; justify-content: flex-end; }
