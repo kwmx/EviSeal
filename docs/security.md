@@ -18,7 +18,7 @@ From A1 section 1.3 and A4 section 7:
 - Keys are separated by role (system, checkpoint, receiver), and each record type can be signed only by its role's key (`codec.SIGNER_ROLE`). The receiving team's key never sits on the central server.
 - Private key files hold the key as PKCS#8 encrypted with a passphrase of at least 12 characters. They are created with owner-only permissions (mode 0600) and never overwritten. On Windows, keep them in a folder only you can open.
 - Loading refuses a private key file that you own and that your group or other users can access (anything other than mode 0600), the way ssh does. Files mounted into a container belong to another user and are not checked.
-- Passphrases come from a file (for Docker secrets and scripts) or a prompt, never from a command-line argument, where they would show in shell history and the process list.
+- Passphrases come from a file (for Docker secrets and scripts) or a prompt, never from a command-line argument, where they would show in shell history and the process list. A command that needs a passphrase it was not given, and has no terminal to ask on, stops with a message that says how to supply it.
 - Only public keys are shared. A public key file carries no roles; each verifier assigns roles to the keys it trusts in its own policy file, so a key file cannot grant itself authority.
 - `SigningKey` hides the private key from `repr()`. Keep it that way, and never log key material.
 - Test keys are generated per test run or per repetition and thrown away afterwards (A4 section 5.3).
