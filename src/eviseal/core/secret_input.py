@@ -44,7 +44,8 @@ def read_secret(
 
     Raises:
         InvalidRequestError: If the file cannot be read or is too large, the
-            secret is empty, or the two prompted entries differ.
+            secret is empty, the two prompted entries differ, or a prompt is
+            needed but there is no terminal and no input.
     """
     if source_file is not None:
         try:
@@ -57,9 +58,32 @@ def read_secret(
     elif env_var is not None and os.environ.get(env_var):
         value = os.environ[env_var].encode()
     else:
+        value = _prompt(label, env_var=env_var, confirm=confirm)
+    if not value:
+        raise InvalidRequestError(f"The {label} is empty.")
+    return value
+
+
+def _prompt(label: str, *, env_var: str | None, confirm: bool) -> bytes:
+    """Ask for the secret at the terminal, twice when ``confirm`` is set.
+
+    With no terminal, getpass reads standard input instead, and raises EOFError
+    when nothing is piped in: in a script, a scheduled job or a container
+    started without a terminal. That ends in an InvalidRequestError that says
+    how else to give the secret, instead of a traceback.
+
+    Raises:
+        InvalidRequestError: If there is no terminal and no input, or the two
+            entries differ.
+    """
+    try:
         value = getpass.getpass(f"{label.capitalize()}: ").encode()
         if confirm and getpass.getpass(f"Repeat the {label}: ").encode() != value:
             raise InvalidRequestError(f"The two {label} entries do not match.")
-    if not value:
-        raise InvalidRequestError(f"The {label} is empty.")
+    except EOFError as exc:
+        other_way = f"set {env_var}" if env_var else f"give a {label} file"
+        raise InvalidRequestError(
+            f"No {label} was given and there is no terminal to ask for it. "
+            f"Run the command in a terminal, or {other_way}."
+        ) from exc
     return value
