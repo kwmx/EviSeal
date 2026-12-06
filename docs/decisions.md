@@ -84,6 +84,6 @@ Why: the checkpoint is the receiver's independent reference for freshness (A4 vi
 
 Date: 6 December 2026. Decided by: Faisal, in FAI-0.
 
-The backend supports SQLite, PostgreSQL 17 and MySQL 8.4 through `EVISEAL_DATABASE_URL`. CI applies the migrations and runs every database test on each. Compose stays on PostgreSQL, with no MySQL profile. Shared column types in `server/db/base.py` hide MySQL's differences: binary collation for IDs, `DATETIME(6)` for timestamps and `LONGTEXT` for large JSON. Server connections use `READ COMMITTED`.
+The backend supports SQLite, PostgreSQL 17 and MySQL 8.4 through `EVISEAL_DATABASE_URL`. CI applies the migrations and runs every database test on each. Compose stays on PostgreSQL, with no MySQL profile. Shared column types in `server/db/base.py` hide MySQL's differences: the `utf8mb4_0900_bin` collation for IDs, `DATETIME(6)` for timestamps and `LONGTEXT` for large JSON. Server connections use `READ COMMITTED`, and MySQL connections set a strict `sql_mode` and refuse a database that is not utf8mb4.
 
 Why: SQLite-only CI passed a `VARCHAR(255)` column that PostgreSQL would reject for longer IDs (found reviewing #16), and the team may host on MySQL. On MySQL the code also misbehaved without raising any error: IDs matched regardless of case, timestamps lost their microseconds, the sign-in lock check read stale data, and accounts locked one wrong password early. SQLite cannot show differences like these, so each database gets its own CI job.

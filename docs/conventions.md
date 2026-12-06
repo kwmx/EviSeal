@@ -86,7 +86,7 @@ Two examples from the stub design. Both trees sort rows by UTF-8 path bytes, so 
 
 - One model module per area under `server/db/models/`, imported in that package's `__init__.py` so Alembic finds it.
 - Use `UtcDateTime` from `server/db/base.py` for every timestamp column. It stores UTC and returns aware datetimes, which SQLite cannot do on its own, and keeps microseconds on MySQL.
-- Use `id_string(<length>)` from `server/db/base.py` for every column that holds an ID, a username or a hash, so it compares case-sensitively on MySQL too. A column that only references another table through `ForeignKey` copies that column's type and needs none of its own.
+- Use `id_string(<length>)` from `server/db/base.py` for every column that holds an ID, a username or a hash, so it compares byte for byte on MySQL too. A column that only references another table through `ForeignKey` copies that column's type and needs none of its own.
 - Use `long_text()` from `server/db/base.py` for JSON documents that may pass 64 KiB, such as signed records, certificates and inventories. Plain `Text` is limited to 64 KiB on MySQL.
 - In an `UPDATE` whose `SET` expressions read other columns of the same row, use `ordered_values` and assign the columns that are read last. MySQL assigns left to right, and a later expression sees the new value; SQLite and PostgreSQL use the old row for all of them. `identity._record_failure` shows the pattern.
 - Service entry points take the `Database` and open a unit of work with `database.scope()`. A helper that must see the same transaction as its caller takes the caller's `Session`, as `cases.roles_on_case` does.

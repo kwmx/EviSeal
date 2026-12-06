@@ -30,21 +30,21 @@ Run everything with `pytest`. Run one area with `pytest tests/unit/core`. CI run
 
 Backend tests get their database from the `database_url` fixture in `tests/conftest.py`. By default it is a new SQLite file in the test's temporary folder, so `pytest` needs no setup.
 
-Set `EVISEAL_TEST_DATABASE_URL` to run the same tests on PostgreSQL or MySQL. Every test starts by dropping all tables in that database, so its name must contain `test`; pytest refuses to start otherwise. CI's `postgresql` and `mysql` jobs run `alembic upgrade head` and then `pytest -m "database and not slow"` this way, which also covers the migration tests.
+Set `EVISEAL_TEST_DATABASE_URL` to run the same tests on PostgreSQL or MySQL. Every test starts by dropping all tables in that database, so its name must contain `test`; pytest refuses to start otherwise. CI's `postgresql` and `mysql` jobs run `alembic upgrade head` and then `pytest -m "database and not slow"` this way, which also covers the migration tests. They also set `EVISEAL_TEST_DATABASE_DIALECT` to `postgresql` or `mysql`, and pytest stops if the URL names another database or is missing. A few tests check MySQL-only behavior, such as strict mode and the utf8mb4 guard, and are skipped elsewhere.
 
 To run them locally:
 
 1. Start a throwaway server. Use a password that exists only for this container.
 
    ```bash
-   docker run -d --rm --name eviseal-test-postgres -e POSTGRES_DB=eviseal_test -e POSTGRES_USER=eviseal -e POSTGRES_PASSWORD=<test password> -p 127.0.0.1:5432:5432 postgres:17-alpine
+   docker run -d --rm --name eviseal-test-postgres -e POSTGRES_DB=eviseal_test -e POSTGRES_USER=eviseal -e POSTGRES_PASSWORD=<test password> -p 127.0.0.1:5432:5432 postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
    ```
 
    ```bash
-   docker run -d --rm --name eviseal-test-mysql -e MYSQL_DATABASE=eviseal_test -e MYSQL_USER=eviseal -e MYSQL_PASSWORD=<test password> -e MYSQL_RANDOM_ROOT_PASSWORD=yes -p 127.0.0.1:3306:3306 mysql:8.4
+   docker run -d --rm --name eviseal-test-mysql -e MYSQL_DATABASE=eviseal_test -e MYSQL_USER=eviseal -e MYSQL_PASSWORD=<test password> -e MYSQL_RANDOM_ROOT_PASSWORD=yes -p 127.0.0.1:3306:3306 mysql:8.4@sha256:dda33f32f0a2dce4cdbf3ffc3ea4db2a99d8f3fa4f22ad41986995f5b9fa46e5
    ```
 
-   MySQL takes about 30 seconds to accept connections the first time.
+   These are the images and digests CI uses. MySQL takes about 30 seconds to accept connections the first time.
 
 2. Point the tests at it and run the database tests.
 
