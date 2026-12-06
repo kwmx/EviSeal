@@ -164,6 +164,19 @@ def case_log(session: Session, case_id: str) -> list[CustodyEntry]:
     return entries
 
 
+def logged_entry(session: Session, case_id: str, entry_number: int) -> CustodyEntry:
+    """Return one stored entry of a case's log, after the same row checks.
+
+    Raises:
+        NotFoundError: If the case's log has no entry with that number.
+        StorageError: If the stored row fails a check (see the module docstring).
+    """
+    row = session.get(CustodyRecord, (case_id, entry_number))
+    if row is None:
+        raise NotFoundError(f"The custody log of case {case_id} has no entry {entry_number}.")
+    return _from_row(row)
+
+
 def _to_row(entry: CustodyEntry) -> CustodyRecord:
     """Store a signed entry with its exact canonical bytes and search columns."""
     return CustodyRecord(
