@@ -14,6 +14,7 @@ from typing import Final, Literal
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
 from eviseal.core.records import Approval, Checkpoint, CustodyEntry, GrantAction, Role
+from eviseal.core.results import CheckResult
 
 API_VERSION: Final = "v1"
 # Every business endpoint lives under this prefix. /health sits outside it so
@@ -113,11 +114,17 @@ class CustodyLogResponse(ApiModel):
     stored, so the frontend can offer it for download with
     ``package.encode_custody_log``. ``latest_checkpoint`` is the newest
     checkpoint the server issued for the case, or null.
+
+    ``chain_check`` is the chain status: the result of ``custody.check_chain``
+    over the whole log, from entry 1 to the newest entry, even when only one
+    item's entries are shown. Verified means every signature and link holds;
+    Failed carries C2 or P5. It is null for an empty log.
     """
 
     case_id: str
     entries: list[CustodyLogEntry]
     latest_checkpoint: Checkpoint | None
+    chain_check: CheckResult | None = None
 
 
 # Longest request reason, approval note or refusal reason, in characters.

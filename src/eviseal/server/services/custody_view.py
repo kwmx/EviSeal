@@ -16,9 +16,10 @@ custody_log (storage and read-back checks) and checkpoints (signing):
 
 Reading the log runs custody_log's stored-row checks on every entry, so a row
 edited, moved, renumbered or deleted in the database fails the request with
-StorageError instead of showing a doctored log. A full link and signature
-check is custody.check_chain (task SAE-3); a chain status joins the reply when
-it lands, rather than a second copy of that check here.
+StorageError instead of showing a doctored log. The reply also carries the
+result of custody.check_chain over the whole log (every signature and link),
+which the frontend shows as the chain status. It reuses the receiver's check
+rather than a second copy of it.
 
 Refusals go to the server log only: reading the log and issuing a checkpoint
 have no custody action of their own in the frozen action list.
@@ -40,7 +41,16 @@ from eviseal.core.errors import (
     RecordFormatError,
     StorageError,
 )
-from eviseal.core.records import IDENTIFIER_RULE, Checkpoint, CustodyEntry, Role, is_identifier
+from eviseal.core.keys import KeyRole
+from eviseal.core.records import (
+    IDENTIFIER_RULE,
+    Checkpoint,
+    CustodyEntry,
+    LogExcerpt,
+    Role,
+    is_identifier,
+)
+from eviseal.core.results import CheckResult
 from eviseal.server.config import Settings
 from eviseal.server.db.models.custody import CheckpointRecord
 from eviseal.server.db.session import Database
@@ -48,6 +58,7 @@ from eviseal.server.services import checkpoints
 from eviseal.server.services.cases import roles_on_case
 from eviseal.server.services.context import RequestContext
 from eviseal.server.services.custody_log import case_log
+from eviseal.server.signing import server_key
 
 logger = logging.getLogger(__name__)
 
@@ -67,12 +78,22 @@ class CaseLogView:
     case_id: str
     entries: list[LoggedEntry]
     latest_checkpoint: Checkpoint | None
+    chain_check: CheckResult | None
 
 
 def read_case_log(
-    db: Database, ctx: RequestContext, case_id: str, *, item_id: str | None = None
+    db: Database,
+    settings: Settings,
+    ctx: RequestContext,
+    case_id: str,
+    *,
+    item_id: str | None = None,
 ) -> CaseLogView:
     """Return a case's log from entry 1, or only one item's entries, for a case member.
+
+    The reply also carries ``chain_check``: custody.check_chain run over the
+    whole stored log, every signature and link from entry 1 to the newest
+    entry, even when only one item's entries are shown.
 
     Raises:
         InvalidRequestError: If the case or item ID breaks the identifier rule.
@@ -98,6 +119,7 @@ def read_case_log(
         case_id=case_id,
         entries=[LoggedEntry(entry, custody.entry_hash(entry)) for entry in shown],
         latest_checkpoint=latest,
+        chain_check=_chain_check(entries, settings),
     )
 
 
@@ -133,6 +155,26 @@ def issue_checkpoint_as_leader(
         ctx.actor.username,
     )
     return signed
+
+
+def _chain_check(entries: list[CustodyEntry], settings: Settings) -> CheckResult | None:
+    """Check every signature and link of the stored log, or return None if it is empty.
+
+    The tip is the newest stored entry, so this proves the log is intact up to
+    it. Removing the newest entries cannot be seen this way; a published
+    checkpoint catches that (A4 view 06). The server's own system key is the
+    only trusted key, so an entry signed by any other key, such as one from
+    before a key change, is reported as untrusted_signer.
+    """
+    if not entries:
+        return None
+    tip = entries[-1]
+    key = server_key(settings, KeyRole.SYSTEM).verification_key()
+    return custody.check_chain(
+        entries,
+        LogExcerpt(last_entry=tip.entry_number, last_entry_hash=custody.entry_hash(tip)),
+        {key.key_id: key},
+    )
 
 
 def _latest_checkpoint(session: Session, case_id: str) -> Checkpoint | None:
