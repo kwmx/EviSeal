@@ -14,7 +14,7 @@ import os
 import sqlite3
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Any, Final
+from typing import Final
 
 import pytest
 
@@ -23,24 +23,18 @@ from eviseal.cli.store import (
     DATABASE_NAME,
     INCOMING_FOLDER,
     Attempt,
-    Commit,
     CommitRefusedError,
     ReceiverStore,
 )
 from eviseal.core import codec
 from eviseal.core.errors import StorageError
 from eviseal.core.keys import KeyRole
-from eviseal.core.receipt import sign_receipt
 from eviseal.core.records import Checkpoint
 from eviseal.core.results import Decision
-from support.receipts import build_report
+from support.stores import CASE_ID, SENDER, TRANSFER_ID, commit_run, prepare_run, reopen
 from support.transfers import seeded_key
 
-RECEIVER_KEY: Final = seeded_key("receiver-test", KeyRole.RECEIVER)
 CHECKPOINT_KEY: Final = seeded_key("checkpoint-test", KeyRole.CHECKPOINT)
-SENDER: Final = "sending-team"
-CASE_ID: Final = "case-001"
-TRANSFER_ID: Final = "transfer-001"
 HASH_A: Final = "aa" * 32
 HASH_B: Final = "bb" * 32
 
@@ -62,57 +56,6 @@ def checkpoint(entry_number: int, entry_hash: str = HASH_A, case_id: str = CASE_
         entry_hash=entry_hash,
     )
     return codec.sign(unsigned, CHECKPOINT_KEY)
-
-
-def prepare_run(
-    store: ReceiverStore,
-    archive: bytes = b"archive one",
-    decision: Decision = Decision.ACCEPT,
-    *,
-    authenticated: bool = True,
-    transfer_id: str = TRANSFER_ID,
-    trusted: Checkpoint | None = None,
-    revision: int | None = None,
-) -> Commit:
-    """Freeze ``archive`` into a new attempt and return the commit for it."""
-    attempt = store.new_attempt()
-    attempt.frozen_path.write_bytes(archive)
-    report = build_report(archive, decision)
-    receipt = sign_receipt(
-        report,
-        receipt_id=f"receipt-{attempt.attempt_id[:8]}",
-        receiver_id="receiving-team",
-        case_id=CASE_ID if authenticated else None,
-        transfer_id=transfer_id if authenticated else None,
-        time="2026-12-07T10:00:00Z",
-        key=RECEIVER_KEY,
-    )
-    if trusted is not None and revision is None:
-        revision = store.case_state(trusted.case_id).revision
-    return Commit(
-        attempt=attempt,
-        report=report,
-        receipt=receipt,
-        sender=SENDER if authenticated else None,
-        trusted_checkpoint=trusted,
-        state_revision=revision,
-    )
-
-
-def commit_run(
-    store: ReceiverStore,
-    archive: bytes = b"archive one",
-    decision: Decision = Decision.ACCEPT,
-    **options: Any,
-) -> Commit:
-    commit = prepare_run(store, archive, decision, **options)
-    store.commit(commit)
-    return commit
-
-
-def reopen(store: ReceiverStore) -> ReceiverStore:
-    store.close()
-    return ReceiverStore.open(store.root)
 
 
 def files_in(store: ReceiverStore, folder: str) -> list[str]:
