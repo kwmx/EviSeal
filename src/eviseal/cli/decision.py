@@ -50,10 +50,10 @@ def decide(
         inapplicable: Required checks that do not apply to this transfer.
     """
     counted = [row for row in checks if row.check in required and row.check not in inapplicable]
-    failed = [explain(row) for row in counted if row.status is CheckStatus.FAILED]
+    failed = [explain(row) for row in counted if row.status == CheckStatus.FAILED]
     if failed:
         return Outcome(Decision.REJECT, tuple(failed))
-    unresolved = [explain(row) for row in counted if row.status is CheckStatus.INCONCLUSIVE]
+    unresolved = [explain(row) for row in counted if row.status == CheckStatus.INCONCLUSIVE]
     reported = {row.check for row in checks}
     unresolved += [
         f"{check} {MISSING_REASON}: The check reported no result."

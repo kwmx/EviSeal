@@ -102,16 +102,16 @@ def test_the_report_carries_the_run_and_its_own_digest() -> None:
 
 def test_the_decision_and_reasons_come_from_the_rows() -> None:
     report = build(ORDERED)
-    assert report.decision is Decision.HOLD
+    assert report.decision == Decision.HOLD
     assert report.reasons == ["history F0: No checkpoint was supplied."]
-    assert build(all_verified()).decision is Decision.ACCEPT
+    assert build(all_verified()).decision == Decision.ACCEPT
 
 
 def test_inapplicable_checks_are_sorted_without_repeats() -> None:
     rows = [row for row in all_verified() if row.result.check != "export_actor"]
     report = build(rows, ["image_claim", "export_actor", "image_claim"])
     assert report.inapplicable_checks == ["export_actor", "image_claim"]
-    assert report.decision is Decision.ACCEPT
+    assert report.decision == Decision.ACCEPT
 
 
 def test_a_not_reached_row_holds_the_transfer() -> None:
@@ -121,7 +121,7 @@ def test_a_not_reached_row_holds_the_transfer() -> None:
     assert (result.status, result.reason) == (CheckStatus.INCONCLUSIVE, NOT_REACHED)
     assert "the manifest signature" in result.message
     rows = [r for r in all_verified() if r.result.check != "history"] + [row]
-    assert build(rows).decision is Decision.HOLD
+    assert build(rows).decision == Decision.HOLD
 
 
 def test_a_finished_report_can_be_signed() -> None:
@@ -136,7 +136,7 @@ def test_a_finished_report_can_be_signed() -> None:
         key=seeded_key("receiver-test", KeyRole.RECEIVER),
     )
     assert receipt.report_sha256 == report.report_sha256
-    assert receipt.decision is report.decision
+    assert receipt.decision == report.decision
 
 
 @pytest.mark.parametrize(

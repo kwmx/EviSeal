@@ -4,6 +4,8 @@ Owner: Saeed Alzahrani (@salza93), task SAE-5
 Design: A4 view 03, docs/records.md (Checks in a report)
 """
 
+import pytest
+
 from eviseal.cli.decision import Outcome, decide
 from eviseal.core.results import CheckResult, Decision
 
@@ -59,7 +61,7 @@ def test_a_required_check_with_no_row_is_hold() -> None:
 
 def test_one_failed_row_among_verified_rows_of_a_check_is_reject() -> None:
     rows = [ok(check) for check in REQUIRED] + [failed("history", "F4")]
-    assert decide(rows, REQUIRED).decision is Decision.REJECT
+    assert decide(rows, REQUIRED).decision == Decision.REJECT
 
 
 def test_inapplicable_checks_do_not_count() -> None:
@@ -75,3 +77,14 @@ def test_checks_the_policy_does_not_require_do_not_count() -> None:
         unresolved("approval_leader"),
     ]
     assert decide(rows, REQUIRED) == Outcome(Decision.ACCEPT, ())
+
+
+@pytest.mark.parametrize(
+    ("status", "decision"),
+    [("Failed", Decision.REJECT), ("Inconclusive", Decision.HOLD)],
+)
+def test_a_status_given_as_a_plain_string_still_counts(status: str, decision: Decision) -> None:
+    # model_construct skips validation, so the status stays a str, not a CheckStatus.
+    row = CheckResult.model_construct(check="history", status=status, reason="F5", message="M.")
+    rows = [ok("archive_screen"), ok("signature"), row, ok("image_claim")]
+    assert decide(rows, REQUIRED).decision == decision
