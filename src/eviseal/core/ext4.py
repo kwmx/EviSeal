@@ -35,6 +35,10 @@ RAW_EXT4_PROFILE: Final = "raw-ext4-1"
 
 SUPPORTED_PROFILES: Final = frozenset({RAW_EXT4_PROFILE})
 
+# Check name in a VerificationReport for check_claim (docs/records.md, checks in
+# a report). The receiver's check catalogue imports it from here.
+CLAIM_CHECK: Final = "image_claim"
+
 
 def enumerate_files(image: Path, profile: str) -> list[FileEntry]:
     """List the in-scope files of a read-only image copy under ``profile``.
