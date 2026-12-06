@@ -39,6 +39,7 @@ Design: A4 section 3.3, views 07 and 08, docs/records.md (approval checks)
 
 import logging
 import secrets
+import unicodedata
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any, Final, cast
@@ -47,11 +48,10 @@ from pydantic import ValidationError
 from sqlalchemy import CursorResult, select, update
 from sqlalchemy.orm import Session
 
-from eviseal.contracts.api import REQUEST_NOTE_MAX_LENGTH
+from eviseal.contracts.api import MAX_ITEM_VERSION, REQUEST_NOTE_MAX_LENGTH
 from eviseal.core import approval, codec
 from eviseal.core.approval import REQUESTED_ACTION_DETAIL, Roster
 from eviseal.core.clock import format_timestamp
-from eviseal.core.constants import MAX_SAFE_INTEGER
 from eviseal.core.errors import (
     AuthorizationError,
     ConflictError,
@@ -65,6 +65,7 @@ from eviseal.core.records import (
     IDENTIFIER_RULE,
     Approval,
     CustodyAction,
+    CustodyEntry,
     CustodyResult,
     GrantAction,
     Role,
@@ -95,6 +96,12 @@ REFUSED: Final = "refused"
 DENIAL_REASON_DETAIL: Final = "denial_reason"
 # The custody detail that names the grant an approve entry created.
 APPROVAL_ID_DETAIL: Final = "approval_id"
+
+# Bidirectional embedding, override and isolate characters. They reorder how
+# text is shown, so a note could read differently from what it holds.
+_BIDI_CONTROLS: Final = frozenset(
+    chr(code) for code in (*range(0x202A, 0x202F), *range(0x2066, 0x206A))
+)
 
 # Roster.version for a roster read from the case database at the moment of a
 # check. The receiver's roster carries its policy's version instead.
@@ -190,8 +197,15 @@ def request_item(
     text = _required_note(reason, "reason")
     try:
         with db.scope() as session:
+            case_exists = _lock_case(session, case_id)
             roles = roles_on_case(session, ctx.actor.username, case_id)
             if not roles & REQUEST_ROLES:
+                # The signed log names the item only if the case holds it, so
+                # a refused caller cannot write text of their choice into it.
+                known = (
+                    case_exists
+                    and session.get(EvidenceItemVersion, (case_id, item_id, version)) is not None
+                )
                 raise _DeniedError(
                     reason="role" if roles else "not_assigned",
                     message=(
@@ -199,9 +213,9 @@ def request_item(
                         if roles
                         else f"You are not assigned to case {case_id}."
                     ),
-                    case_exists=session.get(Case, case_id) is not None,
-                    item_id=item_id,
-                    version=version,
+                    case_exists=case_exists,
+                    item_id=item_id if known else None,
+                    version=version if known else None,
                     action=wanted.value,
                 )
             if session.get(EvidenceItemVersion, (case_id, item_id, version)) is None:
@@ -278,7 +292,9 @@ def decide_request(
             team lead on it (A5), or made the request (A4). Logged when the
             case exists.
         NotFoundError: If the case has no such request.
-        ConflictError: If the request was already decided.
+        ConflictError: If the request was already decided, or an approval is
+            asked for a requester who is no longer an investigator or team
+            lead on the case.
         SigningError, KeyMaterialError: If the system key cannot sign.
     """
     _check_identifier(case_id, "Case")
@@ -287,24 +303,26 @@ def decide_request(
     custody_action = CustodyAction.APPROVE if approve else CustodyAction.REFUSE
     try:
         with db.scope() as session:
+            case_exists = _lock_case(session, case_id)
             row = session.get(ItemRequest, request_id)
             if row is not None and row.case_id != case_id:
                 row = None
+            # Roles come before the lookup, so only a team lead learns whether
+            # a request ID exists, and every other attempt is logged.
             roles = roles_on_case(session, ctx.actor.username, case_id)
             if not roles:
                 raise _denied_decision(
-                    "A6", f"You are not assigned to case {case_id}.", session, case_id, row
+                    "A6", f"You are not assigned to case {case_id}.", case_exists, row
                 )
-            if row is None:
-                raise NotFoundError(f"Case {case_id} has no request {request_id}.")
             if Role.LEADER not in roles:
                 raise _denied_decision(
                     "A5",
                     f"Only a team lead on case {case_id} can decide its requests.",
-                    session,
-                    case_id,
+                    case_exists,
                     row,
                 )
+            if row is None:
+                raise NotFoundError(f"Case {case_id} has no request {request_id}.")
             candidate = _grant_for(
                 row,
                 approver=ctx.actor.username,
@@ -318,9 +336,14 @@ def decide_request(
                     if leader.reason == "A4"
                     else leader.message
                 )
-                raise _denied_decision(leader.reason, message, session, case_id, row)
+                raise _denied_decision(leader.reason, message, case_exists, row)
             if row.status != PENDING:
                 raise ConflictError(f"Request {request_id} was already {row.status}.")
+            if approve and not roles_on_case(session, row.requester, case_id) & REQUEST_ROLES:
+                raise ConflictError(
+                    f"{row.requester} is no longer an investigator or team lead on case "
+                    f"{case_id}, so request {request_id} can only be refused."
+                )
             decision = _record_decision(
                 session, settings, ctx, row, candidate, approve=approve, note=text
             )
@@ -343,8 +366,9 @@ def list_requests(
     """Return one of the three request lists for a case.
 
     "mine" is the caller's own requests, newest first. "waiting" is the
-    case's pending requests, oldest first. "decided" is its decided requests,
-    most recently decided first.
+    case's pending requests, oldest first, including a team lead's own: the
+    screen shows those without buttons, since another team lead must decide
+    them. "decided" is its decided requests, most recently decided first.
 
     Raises:
         InvalidRequestError: If the case ID is malformed.
@@ -352,7 +376,7 @@ def list_requests(
             does not exist.
     """
     _check_identifier(case_id, "Case")
-    allowed = REQUEST_ROLES if which is RequestList.MINE else frozenset({Role.LEADER})
+    allowed = REQUEST_ROLES if which == RequestList.MINE else frozenset({Role.LEADER})
     with db.scope() as session:
         roles = roles_on_case(session, ctx.actor.username, case_id)
         if not roles & allowed:
@@ -366,7 +390,7 @@ def list_requests(
                 raise AuthorizationError(f"You are not assigned to case {case_id}.")
             raise AuthorizationError(
                 "Only a team lead on the case can see its waiting and decided requests."
-                if which is not RequestList.MINE
+                if which != RequestList.MINE
                 else f"Only an investigator or team lead on case {case_id} has requests."
             )
         query = (
@@ -374,11 +398,11 @@ def list_requests(
             .outerjoin(ApprovalGrant, ApprovalGrant.request_id == ItemRequest.request_id)
             .where(ItemRequest.case_id == case_id)
         )
-        if which is RequestList.MINE:
+        if which == RequestList.MINE:
             query = query.where(ItemRequest.requester == ctx.actor.username).order_by(
                 ItemRequest.requested_at.desc(), ItemRequest.request_id
             )
-        elif which is RequestList.WAITING:
+        elif which == RequestList.WAITING:
             query = query.where(ItemRequest.status == PENDING).order_by(
                 ItemRequest.requested_at, ItemRequest.request_id
             )
@@ -426,8 +450,9 @@ def verify_grant(
 
     Release (FAI-6) and export (FAI-8) call this inside the unit of work that
     releases. The grant must exist for the case, carry a valid system
-    signature, match the request logged in the custody chain, name ``actor``
-    as its requester, still have an assigned team lead as approver, and cover
+    signature, name ``actor`` as its requester while ``actor`` is still an
+    investigator or team lead on the case, still have an assigned team lead as
+    approver, match the signed request logged in the custody chain, and cover
     exactly this item, version and action. Each action needs its own grant.
 
     On GrantRefusedError the caller lets its unit of work roll back, logs a denied
@@ -435,9 +460,11 @@ def verify_grant(
     custody_log.record_denial, and lets the error reach the caller.
 
     Raises:
-        GrantRefusedError: With reason A2 (no such grant), A1 (another requester),
-            A6 or A5 (the approver is no longer a team lead), A3 (another
-            action), A7 (another version) or item_mismatch.
+        GrantRefusedError: With reason A2 (no such grant), A1 (another
+            requester), not_assigned or role (the requester is no longer an
+            investigator or team lead on the case), A6 or A5 (the approver is
+            no longer a team lead on it), A3 (another action), A7 (another
+            version) or item_mismatch.
         StorageError: If the stored grant or its logged request fails a check,
             which means the database was changed outside the server.
     """
@@ -449,14 +476,26 @@ def verify_grant(
         raise GrantRefusedError(
             "A1", f"Approval {approval_id} was granted to another person than the one using it."
         )
+    requester_roles = roles_on_case(session, actor, case_id)
+    if not requester_roles & REQUEST_ROLES:
+        raise GrantRefusedError(
+            "role" if requester_roles else "not_assigned",
+            f"{actor} is no longer an investigator or team lead on case {case_id}.",
+        )
     leader = approval.check_leader(grant, case_roster(session, case_id))
     if leader.status != CheckStatus.VERIFIED:
-        raise GrantRefusedError(leader.reason, leader.message)
+        reason, message = leader.reason, leader.message
+        if reason == "A6" and roles_on_case(session, grant.approver, case_id):
+            # check_leader counts only investigators and export actors as on the
+            # case; here a seizing officer is on it too.
+            reason = "A5"
+            message = f"Approver {grant.approver} is on the case but not as a team lead."
+        raise GrantRefusedError(reason, message)
     request = session.get(ItemRequest, grant.request_id)
     if request is None:
         raise StorageError(f"Approval {approval_id} names a request the server does not hold.")
     logged = approval.match_request(
-        grant, custody_log.logged_entry(session, case_id, request.request_entry)
+        grant, _logged_request(session, settings, case_id, request.request_entry)
     )
     if logged.status != CheckStatus.VERIFIED:
         raise StorageError(f"Approval {approval_id} does not match its logged request.")
@@ -464,6 +503,45 @@ def verify_grant(
     if covers.status != CheckStatus.VERIFIED:
         raise GrantRefusedError(covers.reason, covers.message)
     return grant
+
+
+def _lock_case(session: Session, case_id: str) -> bool:
+    """Lock the case row for this unit of work and say whether the case exists.
+
+    Every request and decision takes this lock before anything else, so the
+    changes to one case run one at a time on PostgreSQL and MySQL. Taking it
+    any later deadlocks two decisions: inserting a grant or a request takes a
+    shared lock on the case row through its foreign key, and custody_log.record
+    then asks for the exclusive one. The lock also makes the duplicate-request
+    check and the insert that follows one step. SQLite allows one writer at a
+    time and ignores the lock.
+    """
+    case = session.get(Case, case_id, with_for_update=True, populate_existing=True)
+    return case is not None
+
+
+def _logged_request(
+    session: Session, settings: Settings, case_id: str, entry_number: int
+) -> CustodyEntry:
+    """Read a signed request entry back and check its system signature.
+
+    custody_log's read-back checks catch a row edited without recomputing its
+    hash. Recomputing the hash needs no key, so the signature is checked too
+    before the entry's fields are trusted.
+
+    Raises:
+        StorageError: If the entry is missing or its signature fails.
+    """
+    try:
+        entry = custody_log.logged_entry(session, case_id, entry_number)
+    except NotFoundError as exc:
+        raise StorageError(
+            f"The custody log of case {case_id} has no entry {entry_number}."
+        ) from exc
+    key = server_key(settings, KeyRole.SYSTEM).verification_key()
+    if codec.verify(entry, key).status != CheckStatus.VERIFIED:
+        raise StorageError(f"Entry {entry_number} of case {case_id} fails its signature check.")
+    return entry
 
 
 def _record_decision(
@@ -502,7 +580,7 @@ def _record_decision(
         # The grant is built from the request row; checking it against the
         # signed request entry catches a row changed outside the server (A1).
         logged = approval.match_request(
-            grant, custody_log.logged_entry(session, row.case_id, row.request_entry)
+            grant, _logged_request(session, settings, row.case_id, row.request_entry)
         )
         if logged.status != CheckStatus.VERIFIED:
             raise StorageError(
@@ -590,13 +668,13 @@ def _stored_grant(row: ApprovalGrant, settings: Settings) -> Approval:
 
 
 def _denied_decision(
-    reason: str, message: str, session: Session, case_id: str, row: ItemRequest | None
+    reason: str, message: str, case_exists: bool, row: ItemRequest | None
 ) -> _DeniedError:
     """Describe a refused decision, naming the request only if it is in the case."""
     return _DeniedError(
         reason=reason,
         message=message,
-        case_exists=session.get(Case, case_id) is not None,
+        case_exists=case_exists,
         item_id=row.item_id if row else None,
         version=row.version if row else None,
         request_id=row.request_id if row else None,
@@ -709,19 +787,22 @@ def _required_note(value: str | None, what: str) -> str:
 def _optional_note(value: str | None, what: str) -> str | None:
     """Trim a typed reason or note and check its length and characters.
 
-    Returns None for a blank note. Newlines and tabs are allowed. Other control
-    characters are refused: PostgreSQL refuses NUL in text, and none belongs in
-    a note.
+    Returns None for a blank note. Windows and old Mac line breaks become
+    newlines. Newlines and tabs are allowed; other control characters (C0, DEL
+    and C1) and the bidirectional embedding, override and isolate characters
+    are refused. PostgreSQL refuses NUL in text, and the others can disguise
+    what a note says on screen or in a terminal.
     """
-    text = (value or "").strip()
+    text = (value or "").replace("\r\n", "\n").replace("\r", "\n").strip()
     if not text:
         return None
     if len(text) > REQUEST_NOTE_MAX_LENGTH:
         raise InvalidRequestError(
             f"Keep the {what} to {REQUEST_NOTE_MAX_LENGTH} characters or fewer."
         )
-    if any((ord(char) < 32 and char not in "\n\t") or ord(char) == 127 for char in text):
-        raise InvalidRequestError(f"The {what} contains a control character.")
+    for char in text:
+        if char in _BIDI_CONTROLS or (unicodedata.category(char) == "Cc" and char not in "\n\t"):
+            raise InvalidRequestError(f"The {what} contains a control character.")
     return text
 
 
@@ -732,6 +813,8 @@ def _check_identifier(value: str, what: str) -> None:
 
 
 def _check_version(version: int) -> None:
-    """Refuse a version that is not a whole number from 1."""
-    if type(version) is not int or not 1 <= version <= MAX_SAFE_INTEGER:
-        raise InvalidRequestError("The item version must be a whole number of at least 1.")
+    """Refuse a version that is not a whole number from 1 to MAX_ITEM_VERSION."""
+    if type(version) is not int or not 1 <= version <= MAX_ITEM_VERSION:
+        raise InvalidRequestError(
+            f"The item version must be a whole number from 1 to {MAX_ITEM_VERSION}."
+        )

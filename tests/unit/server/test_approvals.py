@@ -4,13 +4,15 @@ Owner: Faisal Alhisan (@kwmx), task FAI-5
 Design: A4 section 3.3 and Appendix B.4, docs/records.md (approval checks)
 """
 
+import contextlib
+import threading
 from collections.abc import Callable
 from datetime import datetime
 
 import pytest
 from sqlalchemy import update
 
-from eviseal.core import approval, codec
+from eviseal.core import approval, codec, custody
 from eviseal.core.clock import FixedClock
 from eviseal.core.errors import (
     AuthorizationError,
@@ -23,6 +25,7 @@ from eviseal.core.keys import KeyRole
 from eviseal.core.records import CustodyAction, CustodyEntry, CustodyResult, GrantAction, Role
 from eviseal.core.results import CheckStatus
 from eviseal.server.config import Settings
+from eviseal.server.db.models.custody import CustodyRecord
 from eviseal.server.db.models.evidence import EvidenceItem, EvidenceItemVersion
 from eviseal.server.db.models.requests import ApprovalGrant, ItemRequest
 from eviseal.server.db.session import Database
@@ -53,13 +56,19 @@ def team(
     create_user("leader.two")
     cases.assign_role(database, admin_ctx, case_id=CASE, username="leader.two", role=Role.LEADER)
     create_user("outsider.one")
+    add_item(database, CASE, versions=(1, 2))
+    return CASE
+
+
+def add_item(database: Database, case_id: str, *, versions: tuple[int, ...] = (1,)) -> None:
+    """Store item-001 in ``case_id`` with the given versions."""
     with database.scope() as session:
-        session.add(EvidenceItem(case_id=CASE, item_id=ITEM, created_at=INTAKE_TIME))
+        session.add(EvidenceItem(case_id=case_id, item_id=ITEM, created_at=INTAKE_TIME))
         session.flush()
-        for version in (1, 2):
+        for version in versions:
             session.add(
                 EvidenceItemVersion(
-                    case_id=CASE,
+                    case_id=case_id,
                     item_id=ITEM,
                     version=version,
                     file_name="disk.img",
@@ -72,12 +81,11 @@ def team(
                     leaf_count=None,
                     merkle_root=None,
                     certificate_json="{}",
-                    storage_ref=f"originals/{CASE}/{ITEM}-v{version}",
+                    storage_ref=f"originals/{case_id}/{ITEM}-v{version}",
                     acquisition_details=None,
                     upload_id=None,
                 )
             )
-    return CASE
 
 
 def ask(
@@ -236,6 +244,9 @@ def test_the_same_pending_request_twice_is_a_conflict(
         pytest.param({"reason": "bad" + chr(0) + "byte"}, "control character", id="NUL"),
         pytest.param({"version": 0}, "whole number", id="version 0"),
         pytest.param({"version": True}, "whole number", id="version True"),
+        pytest.param({"version": 2**31}, "whole number", id="version past 32 bits"),
+        pytest.param({"reason": "x" + chr(0x9B) + "y"}, "control character", id="C1 control"),
+        pytest.param({"reason": "x" + chr(0x202E) + "y"}, "control character", id="bidi override"),
     ],
 )
 def test_request_input_rules(
@@ -263,11 +274,47 @@ def test_request_input_rules(
         )
 
 
+@pytest.mark.parametrize("line_break", ["\n", "\r\n", "\r"], ids=["LF", "CRLF", "CR"])
 def test_a_reason_may_span_lines(
+    database: Database, server_settings: Settings, team: str, act_as: ActAs, line_break: str
+) -> None:
+    reason = f"Line one.{line_break}Line two."
+    view = ask(database, server_settings, act_as("investigator.one"), reason=reason)
+    assert view.reason == "Line one.\nLine two."
+
+
+def test_an_oversized_version_is_refused_before_anything_is_logged(
     database: Database, server_settings: Settings, team: str, act_as: ActAs
 ) -> None:
-    view = ask(database, server_settings, act_as("investigator.one"), reason="Line one.\nLine two.")
-    assert view.reason == "Line one.\nLine two."
+    # The version columns are 32-bit on PostgreSQL and MySQL. A larger value
+    # must not reach the database, where it would make the denial fail.
+    for username in ("officer.one", "outsider.one", "investigator.one"):
+        with pytest.raises(InvalidRequestError, match="2147483647"):
+            ask(database, server_settings, act_as(username), version=2**31)
+    assert log_of(database) == []
+
+
+def test_a_refused_request_names_only_an_item_the_case_holds(
+    database: Database, server_settings: Settings, team: str, act_as: ActAs
+) -> None:
+    officer = act_as("officer.one")
+    with pytest.raises(AuthorizationError):
+        approvals.request_item(
+            database,
+            server_settings,
+            officer,
+            case_id=CASE,
+            item_id="text-of-my-choice",
+            version=1,
+            action="export",
+            reason="A reason.",
+        )
+    with pytest.raises(AuthorizationError):
+        ask(database, server_settings, officer)
+
+    unknown, known = log_of(database)
+    assert (unknown.item_id, unknown.version) == (None, None)
+    assert (known.item_id, known.version) == (ITEM, 1)
 
 
 # --- Decisions --------------------------------------------------------------
@@ -617,3 +664,342 @@ def test_the_live_roster_reads_the_case_assignments(database: Database, team: st
     assert roster.leaders == {"leader.one", "leader.two"}
     assert roster.investigators == {"investigator.one"}
     assert roster.export_actors == frozenset()
+
+
+# --- Decisions: refusals, removed people and tampering ------------------------
+
+
+def test_each_refused_decision_is_logged_once(
+    database: Database, server_settings: Settings, team: str, act_as: ActAs
+) -> None:
+    request = ask(database, server_settings, act_as("leader.two"))
+    for username in ("leader.two", "investigator.one", "outsider.one"):
+        before = len(log_of(database))
+        with pytest.raises(AuthorizationError):
+            decide(database, server_settings, act_as(username), request.request_id)
+        assert len(log_of(database)) == before + 1
+
+
+def test_a_non_team_lead_learns_nothing_from_a_request_id(
+    database: Database, server_settings: Settings, team: str, act_as: ActAs
+) -> None:
+    real = ask(database, server_settings, act_as("leader.two"))
+    investigator = act_as("investigator.one")
+    with pytest.raises(AuthorizationError) as unknown:
+        decide(database, server_settings, investigator, "request-0000000000000000")
+    with pytest.raises(AuthorizationError) as known:
+        decide(database, server_settings, investigator, real.request_id)
+
+    assert str(unknown.value) == str(known.value)
+    unknown_entry, known_entry = log_of(database)[-2:]
+    assert unknown_entry.details[approvals.DENIAL_REASON_DETAIL] == "A5"
+    assert unknown_entry.request_id is None
+    assert known_entry.request_id == real.request_id
+
+
+def test_a_decision_on_a_missing_case_reveals_nothing(
+    database: Database, server_settings: Settings, team: str, act_as: ActAs
+) -> None:
+    outsider = act_as("outsider.one")
+    with pytest.raises(AuthorizationError) as missing:
+        approvals.decide_request(
+            database,
+            server_settings,
+            outsider,
+            case_id="case-404",
+            request_id="request-0000000000000000",
+            approve=True,
+            note=None,
+        )
+    with pytest.raises(AuthorizationError) as existing:
+        decide(database, server_settings, outsider, "request-0000000000000000")
+    assert str(missing.value).replace("case-404", CASE) == str(existing.value)
+
+
+def test_a_request_from_someone_removed_can_only_be_refused(
+    database: Database,
+    server_settings: Settings,
+    team: str,
+    act_as: ActAs,
+    admin_ctx: RequestContext,
+) -> None:
+    request = ask(database, server_settings, act_as("investigator.one"))
+    cases.remove_role(
+        database, admin_ctx, case_id=CASE, username="investigator.one", role=Role.INVESTIGATOR
+    )
+    leader = act_as("leader.one")
+
+    with pytest.raises(ConflictError, match="can only be refused"):
+        decide(database, server_settings, leader, request.request_id)
+    assert stored_request(database, request.request_id).status == "pending"
+    refused = decide(
+        database, server_settings, leader, request.request_id, approve=False, note="Left the case."
+    )
+    assert refused.request.status == "refused"
+
+
+def test_a_forged_request_entry_is_never_signed(
+    database: Database, server_settings: Settings, team: str, act_as: ActAs
+) -> None:
+    # Someone with database access rewrites the request row and its custody
+    # entry, and recomputes the entry hash. Only the signature can tell.
+    request = ask(database, server_settings, act_as("investigator.one"))
+    with database.scope() as session:
+        row = session.get(ItemRequest, request.request_id)
+        assert row is not None
+        stored = session.get(CustodyRecord, (CASE, row.request_entry))
+        assert stored is not None
+        forged = codec.parse_record(stored.record_json.encode(), CustodyEntry).model_copy(
+            update={"actor": "leader.two"}
+        )
+        stored.record_json = codec.canonicalize(forged).decode()
+        stored.entry_hash = custody.entry_hash(forged)
+        stored.actor = "leader.two"
+        row.requester = "leader.two"
+    entries = len(log_of(database))
+
+    with pytest.raises(StorageError, match="signature"):
+        decide(database, server_settings, act_as("leader.one"), request.request_id)
+    assert stored_request(database, request.request_id).status == "pending"
+    assert len(log_of(database)) == entries
+    with database.scope() as session:
+        assert session.query(ApprovalGrant).count() == 0
+
+
+def test_a_missing_request_entry_is_a_storage_error(
+    database: Database, server_settings: Settings, team: str, act_as: ActAs
+) -> None:
+    request = ask(database, server_settings, act_as("investigator.one"))
+    with database.scope() as session:
+        session.execute(
+            update(ItemRequest)
+            .where(ItemRequest.request_id == request.request_id)
+            .values(request_entry=999)
+        )
+    with pytest.raises(StorageError, match="no entry 999"):
+        decide(database, server_settings, act_as("leader.one"), request.request_id)
+
+
+def test_losing_a_decision_race_is_a_conflict(
+    database: Database, server_settings: Settings, team: str, act_as: ActAs
+) -> None:
+    # Another decision moves the request out of pending after this one checked
+    # its status: the conditional update finds nothing and nothing is written.
+    request = ask(database, server_settings, act_as("investigator.one"))
+    leader = act_as("leader.one")
+    entries = len(log_of(database))
+    with pytest.raises(ConflictError, match="just now"), database.scope() as session:
+        row = session.get(ItemRequest, request.request_id)
+        assert row is not None
+        candidate = approvals._grant_for(
+            row,
+            approver="leader.one",
+            ctx=leader,
+            signer_key_id=server_key(server_settings, KeyRole.SYSTEM).key_id,
+        )
+        session.execute(
+            update(ItemRequest)
+            .where(ItemRequest.request_id == request.request_id)
+            .values(status="refused")
+            .execution_options(synchronize_session=False)
+        )
+        approvals._record_decision(
+            session, server_settings, leader, row, candidate, approve=True, note=None
+        )
+    assert len(log_of(database)) == entries
+
+
+# --- The grant at release time: people who left ------------------------------
+
+
+@pytest.mark.parametrize(
+    ("new_role", "reason"),
+    [(None, "not_assigned"), (Role.SEIZING_OFFICER, "role")],
+    ids=["removed", "now a seizing officer"],
+)
+def test_a_grant_lapses_when_its_requester_leaves(
+    database: Database,
+    server_settings: Settings,
+    team: str,
+    act_as: ActAs,
+    admin_ctx: RequestContext,
+    new_role: Role | None,
+    reason: str,
+) -> None:
+    approval_id = approved(database, server_settings, act_as)
+    cases.remove_role(
+        database, admin_ctx, case_id=CASE, username="investigator.one", role=Role.INVESTIGATOR
+    )
+    if new_role is not None:
+        cases.assign_role(
+            database, admin_ctx, case_id=CASE, username="investigator.one", role=new_role
+        )
+
+    with pytest.raises(GrantRefusedError) as refused:
+        check(database, server_settings, approval_id)
+    assert refused.value.reason == reason
+
+
+def test_a_team_lead_moved_to_seizing_officer_is_a5_at_release(
+    database: Database,
+    server_settings: Settings,
+    team: str,
+    act_as: ActAs,
+    admin_ctx: RequestContext,
+) -> None:
+    approval_id = approved(database, server_settings, act_as)
+    cases.remove_role(database, admin_ctx, case_id=CASE, username="leader.one", role=Role.LEADER)
+    cases.assign_role(
+        database, admin_ctx, case_id=CASE, username="leader.one", role=Role.SEIZING_OFFICER
+    )
+
+    with pytest.raises(GrantRefusedError) as refused:
+        check(database, server_settings, approval_id)
+    assert refused.value.reason == "A5"
+
+
+def test_a_grant_from_another_case_is_a2(
+    database: Database,
+    server_settings: Settings,
+    team: str,
+    act_as: ActAs,
+    admin_ctx: RequestContext,
+) -> None:
+    cases.create_case(database, admin_ctx, case_id="case-002", title="Second case")
+    for username, role in (("leader.one", Role.LEADER), ("investigator.one", Role.INVESTIGATOR)):
+        cases.assign_role(database, admin_ctx, case_id="case-002", username=username, role=role)
+    add_item(database, "case-002")
+    other = approvals.request_item(
+        database,
+        server_settings,
+        act_as("investigator.one"),
+        case_id="case-002",
+        item_id=ITEM,
+        version=1,
+        action="download",
+        reason="A reason.",
+    )
+    grant = approvals.decide_request(
+        database,
+        server_settings,
+        act_as("leader.one"),
+        case_id="case-002",
+        request_id=other.request_id,
+        approve=True,
+        note=None,
+    ).grant
+    assert grant is not None
+
+    with pytest.raises(GrantRefusedError) as refused:
+        check(database, server_settings, grant.approval_id)
+    assert refused.value.reason == "A2"
+
+
+def test_a_grant_whose_request_entry_is_gone_is_a_storage_error(
+    database: Database, server_settings: Settings, team: str, act_as: ActAs
+) -> None:
+    approval_id = approved(database, server_settings, act_as)
+    with database.scope() as session:
+        session.execute(update(ItemRequest).values(request_entry=999))
+    with pytest.raises(StorageError, match="no entry 999"):
+        check(database, server_settings, approval_id)
+
+
+def test_lists_compare_by_value(
+    database: Database, server_settings: Settings, team: str, act_as: ActAs
+) -> None:
+    ask(database, server_settings, act_as("investigator.one"))
+    # A plain string from a caller other than the route still picks the list.
+    views = approvals.list_requests(database, act_as("leader.one"), CASE, "waiting")  # type: ignore[arg-type]
+    assert len(views) == 1
+
+
+# --- Concurrency (PostgreSQL and MySQL) --------------------------------------
+
+
+@pytest.fixture
+def server_database(database: Database) -> Database:
+    """The test database, when it is PostgreSQL or MySQL."""
+    if database.engine.dialect.name == "sqlite":
+        pytest.skip(
+            "SQLite allows one writer at a time; these locks apply to PostgreSQL and MySQL."
+        )
+    return database
+
+
+def run_together(*calls: Callable[[], object]) -> list[BaseException | None]:
+    """Run each call in its own thread and return what each raised, if anything."""
+    outcomes: list[BaseException | None] = [None] * len(calls)
+
+    def run(index: int, call: Callable[[], object]) -> None:
+        try:
+            call()
+        except BaseException as exc:
+            outcomes[index] = exc
+
+    threads = [threading.Thread(target=run, args=pair) for pair in enumerate(calls)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(60)
+    return outcomes
+
+
+def test_two_team_leads_approving_at_once_both_succeed(
+    server_database: Database,
+    server_settings: Settings,
+    team: str,
+    act_as: ActAs,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    investigator = act_as("investigator.one")
+    first = ask(server_database, server_settings, investigator)
+    second = ask(server_database, server_settings, investigator, action="export")
+    # Hold both decisions just before they log, which is where taking the case
+    # lock late used to deadlock. With the lock taken first, the second waits
+    # at the start and the barrier times out instead.
+    barrier = threading.Barrier(2, timeout=2)
+    real_record = custody_log.record
+
+    def held(*args: object, **kwargs: object) -> CustodyEntry:
+        with contextlib.suppress(threading.BrokenBarrierError):
+            barrier.wait()
+        return real_record(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(custody_log, "record", held)
+    outcomes = run_together(
+        lambda: decide(server_database, server_settings, act_as("leader.one"), first.request_id),
+        lambda: decide(server_database, server_settings, act_as("leader.two"), second.request_id),
+    )
+
+    assert outcomes == [None, None]
+    with server_database.scope() as session:
+        assert session.query(ApprovalGrant).count() == 2
+
+
+def test_two_identical_requests_at_once_make_one(
+    server_database: Database,
+    server_settings: Settings,
+    team: str,
+    act_as: ActAs,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    barrier = threading.Barrier(2, timeout=2)
+    real_has_pending = approvals._has_pending
+
+    def held(*args: object) -> bool:
+        found = real_has_pending(*args)  # type: ignore[arg-type]
+        with contextlib.suppress(threading.BrokenBarrierError):
+            barrier.wait()
+        return found
+
+    monkeypatch.setattr(approvals, "_has_pending", held)
+    investigator = act_as("investigator.one")
+    outcomes = run_together(
+        lambda: ask(server_database, server_settings, investigator),
+        lambda: ask(server_database, server_settings, investigator),
+    )
+
+    assert sorted(type(outcome).__name__ for outcome in outcomes) == ["ConflictError", "NoneType"]
+    with server_database.scope() as session:
+        assert session.query(ItemRequest).count() == 1

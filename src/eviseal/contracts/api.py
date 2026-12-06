@@ -13,7 +13,6 @@ from typing import Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
-from eviseal.core.constants import MAX_SAFE_INTEGER
 from eviseal.core.records import Approval, Checkpoint, CustodyEntry, GrantAction, Role
 
 API_VERSION: Final = "v1"
@@ -124,12 +123,17 @@ class CustodyLogResponse(ApiModel):
 # Longest request reason, approval note or refusal reason, in characters.
 REQUEST_NOTE_MAX_LENGTH: Final = 1000
 
+# Highest item version the server accepts. The records allow versions up to
+# MAX_SAFE_INTEGER, but the case database stores versions in 32-bit integer
+# columns on PostgreSQL and MySQL.
+MAX_ITEM_VERSION: Final = 2**31 - 1
+
 
 class ItemRequestCreate(ApiModel):
     """Body of POST /api/v1/cases/<case_id>/requests: one action on one item version."""
 
     item_id: str = Field(min_length=1, max_length=128)
-    version: int = Field(ge=1, le=MAX_SAFE_INTEGER, strict=True)
+    version: int = Field(ge=1, le=MAX_ITEM_VERSION, strict=True)
     action: GrantAction
     reason: str = Field(min_length=1, max_length=REQUEST_NOTE_MAX_LENGTH)
 

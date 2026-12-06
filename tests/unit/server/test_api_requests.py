@@ -160,6 +160,10 @@ def test_an_unknown_request_is_not_found(client: TestClient) -> None:
         ),
         pytest.param({"item_id": ITEM, "version": 1, "action": "access"}, id="no reason"),
         pytest.param(
+            {"item_id": ITEM, "version": 2**31, "action": "access", "reason": "R"},
+            id="huge version",
+        ),
+        pytest.param(
             {"item_id": ITEM, "version": 1, "action": "access", "reason": "R", "x": 1}, id="extra"
         ),
     ],
