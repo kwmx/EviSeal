@@ -52,11 +52,43 @@ From A1 section 1.3 and A4 section 7:
 From A4 section 3.5 and Appendix B.7:
 
 - Freeze the exact received bytes within an input size limit, then hash and measure that frozen copy. Every later check reads the frozen copy.
-- Reject absolute paths, `..` segments, drive letters and backslashes, duplicate or colliding names, links, encrypted members and members whose expansion ratio is too high.
-- Enforce limits on entry count, total expanded size and processing time while streaming.
-- Never extract to a path chosen by the ZIP, never unpack nested archives, and never run anything from the ZIP.
-- An interrupted read, an unreadable ZIP or an oversized input ends with an input error and no decision or receipt.
-- A fully read ZIP with unsafe content gets a Reject decision, with the reason recorded and a signed receipt (A4 Appendix B.7).
+- Never extract to a path chosen by the ZIP, never unpack nested archives, and never run anything from the ZIP. Stop reading a member as soon as it proves unsafe.
+- Enforce the limits below while streaming. The time limit starts when the freeze starts, and the elapsed time is checked between chunks, so a slow or trickling input also stops at the limit.
+
+### Limits
+
+The receiver policy sets these under `zip_limits`, and the example policy uses the defaults below. A receiving team may lower them, or raise them for large images: the server accepts uploads up to 64 GiB by default, and the 2 GiB default suits the pilot. When `max_archive_bytes` goes up, `max_expanded_bytes` and `max_screen_seconds` usually need to go up with it.
+
+| Limit | Default | Why |
+| --- | --- | --- |
+| `max_archive_bytes` | 2 GiB | The largest pilot exhibit is the DFR-15 image at about 318 MiB. |
+| `max_entries` | 1,000 members, manifest included | N1 has 5. |
+| `max_expanded_bytes` | 2 GiB in total | The package builder stores members, so the expanded size is close to the archive size. |
+| `max_member_ratio` | 100:1 for a compressed member | A stored member has a ratio of 1. |
+| `max_name_bytes` | 512 bytes of UTF-8 | The longest name the layout can produce is 172 bytes: a certificate path with a 128-character item ID and the largest version. |
+| `max_screen_seconds` | 300 | From the start of the freeze to the last `ObservedFile` row. Hashing 2 GiB from a slow disk takes about 70 seconds. |
+
+Record members are read whole into memory, so their caps are fixed in `core/constants.py` instead of the policy. The package builder must never write a larger member.
+
+| Constant | Cap | Covers |
+| --- | --- | --- |
+| `MAX_RECORD_MEMBER_BYTES` | 1 MiB | The manifest, each certificate and each approval |
+| `MAX_CUSTODY_LOG_BYTES` | 8 MiB | `records/custody.jsonl`, about 15,000 entries |
+| `MAX_INVENTORY_BYTES` | 16 MiB | Each inventory |
+
+The receiver parses one record member at a time and holds at most one inventory at once, to stay within the 256 MiB peak memory target in `evaluation/README.md`. Task SAE-8 measures peak memory on a package at the maximum sizes.
+
+### How each problem ends
+
+An input error (exit 2) ends the run with no decision and no receipt. That happens when the input is missing or unreadable, larger than `max_archive_bytes`, cut off while being frozen, or not a readable ZIP, or when the screen runs past `max_screen_seconds`.
+
+Anything found in a fully read central directory, or while streaming a member, fails the `archive_screen` check. The decision is Reject, with the reason recorded and a signed receipt (A4 Appendix B.7).
+
+| Reason | What it covers |
+| --- | --- |
+| S1, unsafe member | An absolute path, a `..` or empty segment, a drive letter, a backslash, a control character, a name over `max_name_bytes`, a directory entry, a link, an encrypted member, compression other than stored or deflate, a local header name that differs from the central directory, or member data that overlaps another member |
+| S2, duplicate or colliding names | The same name twice, names equal after Unicode NFC normalization and case folding (they would collide on Windows and macOS), or a name that is also used as a folder of another member |
+| S3, limits | More than `max_entries` members, more than `max_expanded_bytes` in total, a member over `max_member_ratio`, a record member over its cap, or a member that expands past its declared size |
 
 ## Database
 

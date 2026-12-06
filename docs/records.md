@@ -4,7 +4,7 @@ This page describes schema `eviseal-0.1`: how records are encoded, signed, linke
 
 The models in `src/eviseal/core/records.py` are the authoritative field definitions. This page explains them and records the choices behind them.
 
-Status: proposed for the 6 December 2026 freeze (A1 objective O3). Task FAI-1 settled Faisal's open items and built the codec, the Merkle functions and the key files described here. The freeze is complete once Adel and Saeed send Faisal their decisions on the four items still marked open at the end of this page. After the freeze, any change needs a new schema version and Faisal's approval in the pull request.
+Status: proposed for the 6 December 2026 freeze (A1 objective O3). Task FAI-1 settled Faisal's open items and built the codec, the Merkle functions and the key files described here. Saeed's two items were settled on 6 December. The freeze is complete once Adel sends Faisal his decisions on the two items still marked open at the end of this page. After the freeze, any change needs a new schema version and Faisal's approval in the pull request.
 
 ## Encoding
 
@@ -141,6 +141,35 @@ The ZIP has no directory entries, links or encrypted members. The builder copies
 
 `VerificationReport.report_sha256` is the SHA-256 of the canonical report without that field. Compute it only with `eviseal.core.receipt.report_digest`.
 
+### Checks in a report
+
+Every check the receiver runs has a fixed name. The receiver policy's `required_checks` lists names from this catalogue. The policy loader refuses an unknown name, and a list that leaves out a mandatory check, as an input error. Each name is defined once, as a constant in the module that builds the check (for example `codec.SIGNATURE_CHECK`), and `eviseal.cli.policy` builds the catalogue from those constants.
+
+| Check | Mandatory | Scenarios it reports |
+| --- | --- | --- |
+| `archive_screen` | Yes | S1, S2, S3 |
+| `package_members` | Yes | T1, T2, P6 (Inconclusive), P8, member count, package root |
+| `signature` | Yes | T3, T4 (Inconclusive), T5, T6, C1, C3 |
+| `custody_chain` | Yes | C2, T7, P5 |
+| `transfer_context` | Yes | P4, P7, expected items and versions |
+| `history` | | F0 to F5, P1, P2a, P2b, P3, N2; Inconclusive in P8 |
+| `approval_leader` | | A4, A5, A6, `case_mismatch` |
+| `approval_request` | | A1, A7, `item_mismatch`, `request_mismatch`, `action_mismatch`, `not_a_request` |
+| `approval_item` | | A2, A3r, A7, `item_mismatch` |
+| `export_actor` | | `unauthorized_export_actor` |
+| `image_claim` | | N3, I1a, I1b, I2, I3, I4 |
+
+The example policy requires all eleven. A3r is the A3 result of `approval.match_item` as the receiver reports it, and A2 is the receiver's own result when an exhibit carries no grant. X1 and X2 belong to the receiver store, and R0 to R3 to the `receipt` check of `eviseal check-receipt`.
+
+The models check only the shape of `checks` and `inapplicable_checks`. The receiver's report builder (`eviseal.cli.report`) enforces these rules:
+
+- Every required check appears in exactly one place: as one or more `CheckResult` rows in `checks`, or once in `inapplicable_checks`.
+- A check is inapplicable only when the authenticated contents leave it nothing to check. In the pilot that means `image_claim` when no exhibit row carries an `ExtractionClaim`. The receiver decides this only after the manifest signature verifies.
+- A missing input is never inapplicable. With no checkpoint supplied, `history` is Inconclusive with reason F0.
+- A required check that could not run, because an earlier step stopped the run or the manifest is not authenticated, gets one Inconclusive row with reason `not_reached`. Its message names the step that stopped.
+- Inapplicable checks do not count toward the decision.
+- `checks` is ordered by catalogue position, then by the item each row is about (item ID, then version), with case-wide rows first. `inapplicable_checks` is sorted with no repeats. The same run therefore always gives the same `report_sha256`.
+
 The receipt binds the archive's SHA-256 and length, the report digest, the decision, the reasons and the policy version the receiver applied. `case_id` and `transfer_id` hold authenticated values only, or `null` when the receiver could not authenticate them. A failed receipt check never changes the earlier transfer decision (A4 Appendix B.5).
 
 `receipt.sign_receipt` copies the archive, decision, reasons and policy version from the report, so a receipt cannot say something its report does not. It refuses a report whose own `report_sha256` no longer matches its contents.
@@ -187,15 +216,16 @@ Settled in FAI-1:
 | Checkpoint key | A separate key with the checkpoint role. The receiver policy lists the checkpoint key IDs it trusts. |
 | Signature encoding | Lowercase hex. |
 | Key file format | As described under "Key files". |
+| Report field for inapplicable checks | `inapplicable_checks`, a list of check names, following the rules under "Checks in a report". Settled with Saeed on 6 December. |
+| CLI exit codes | 0 Accept, 3 Hold and 4 Reject (A4 view 03). 2 when an input is missing, unreadable, too large, cut off while being frozen, malformed or invalid: the ZIP, the policy file, a trusted key file, the receiver key file with its passphrase and role, or the command-line arguments. 1 when signing the receipt fails, the store commit fails, or the command is not built yet. Neither 1 nor 2 publishes a report or receipt or moves the receiver store. A checkpoint problem never ends the run; it leaves `history` Inconclusive. A fully read ZIP with unsafe content is Reject (4) with a receipt. `eviseal check-receipt` uses 0 for a valid receipt, 4 for an invalid one and 2 for an input error. Settled with Saeed on 6 December. |
+| ZIP limits | The receiver policy's `zip_limits`, with the defaults and outcome rules in `docs/security.md` ("ZIP handling at the receiver"). The caps on record members are fixed in `core/constants.py`, so the package builder and the receiver use the same values. Settled with Saeed on 6 December. |
 
-Still open. Adel and Saeed send their decisions to Faisal before the 6 December freeze:
+Still open. Adel sends his decisions to Faisal by 7 December:
 
 | Item | Proposal | Decides |
 | --- | --- | --- |
 | Coverage values | opaque, complete, incomplete | Adel |
 | ext4 profile name, and how a path that is not valid UTF-8 is written | `raw-ext4-1`; encoding to be chosen | Adel |
-| Report field for inapplicable checks | `inapplicable_checks`, a list of check names | Saeed |
-| CLI exit codes for runs with no decision | 1 for signing or storage failure, 2 for input error | Saeed |
 
 ## Changing the format
 

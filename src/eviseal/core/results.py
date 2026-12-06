@@ -26,10 +26,17 @@ class CheckStatus(StrEnum):
 class ExitCode(IntEnum):
     """Process exit codes for the companion CLI.
 
-    0, 3 and 4 come from A4 view 03. Codes 1 and 2 cover runs that end without a
-    decision: a signing or storage failure (1) and a missing, unreadable or
-    oversized input (2). Codes 1 and 2 are proposals to confirm when the CLI
-    contract is frozen.
+    0, 3 and 4 come from A4 view 03. Codes 1 and 2 end a run without a decision:
+    no report or receipt is published and the receiver store does not change.
+
+    2 means an input is missing, unreadable, too large, cut off while being
+    frozen, malformed or invalid: the ZIP, the policy file, a trusted key file,
+    the receiver key file with its passphrase and role, or the command line.
+    1 means signing the receipt or committing to the store failed after the
+    inputs were accepted, or the command is not built yet.
+
+    A checkpoint problem never ends a run, and a fully read ZIP with unsafe
+    content is Reject (4) with a receipt. docs/records.md has the full rules.
     """
 
     ACCEPT = 0
@@ -60,7 +67,8 @@ class CheckResult(BaseModel):
     """Result of one named check, as stored in a VerificationReport.
 
     Attributes:
-        check: Stable check name, such as "package_root" or "custody_chain".
+        check: Stable check name from the catalogue in docs/records.md, such as
+            "package_members" or "custody_chain".
         status: Verified, Failed or Inconclusive.
         reason: Short machine-readable code. Use the A4 scenario or rule ID where
             one applies (for example "T3" or "F4"), otherwise a snake_case code.

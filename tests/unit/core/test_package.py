@@ -10,6 +10,7 @@ import json
 import pytest
 
 from eviseal.core import codec, custody, merkle, package
+from eviseal.core.constants import MAX_RECORD_MEMBER_BYTES, MAX_SAFE_INTEGER
 from eviseal.core.custody import CustodyEvent
 from eviseal.core.errors import RecordFormatError
 from eviseal.core.keys import KeyRole
@@ -19,6 +20,8 @@ from eviseal.core.records import (
     CustodyResult,
     FileEntry,
     FileType,
+    LogExcerpt,
+    Manifest,
     PackageMember,
     RecordType,
 )
@@ -123,6 +126,39 @@ def custody_log(length: int) -> list[CustodyEntry]:
         )
         log.append(custody.append(log, event, key))
     return log
+
+
+def test_a_manifest_at_the_default_entry_limit_fits_its_cap() -> None:
+    # 1,000 members is the receiver's default max_entries (docs/security.md). With
+    # every ID at its longest and no image claim, the signed manifest must still
+    # fit MAX_RECORD_MEMBER_BYTES, or a valid export would fail the screen with S3.
+    longest_id = "a" * 128
+    row = PackageMember(
+        path=package.certificate_path(longest_id, MAX_SAFE_INTEGER),
+        size=MAX_SAFE_INTEGER,
+        sha256=DIGEST,
+        item_id=longest_id,
+        version=MAX_SAFE_INTEGER,
+        request_id=longest_id,
+        approval_id=longest_id,
+        approved_investigator=longest_id,
+        claim=None,
+    )
+    manifest = Manifest(
+        signer_key_id=longest_id,
+        signature="cd" * 64,
+        sender=longest_id,
+        recipient=longest_id,
+        export_actor=longest_id,
+        case_id=longest_id,
+        transfer_id=longest_id,
+        policy_version=longest_id,
+        members=[row] * 999,
+        member_count=999,
+        package_root=DIGEST,
+        log_excerpt=LogExcerpt(last_entry=MAX_SAFE_INTEGER, last_entry_hash=DIGEST),
+    )
+    assert len(codec.canonicalize(manifest)) <= MAX_RECORD_MEMBER_BYTES
 
 
 def test_custody_log_round_trips_one_entry_per_line() -> None:

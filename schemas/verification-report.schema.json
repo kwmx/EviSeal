@@ -2,7 +2,7 @@
   "$defs": {
     "CheckResult": {
       "additionalProperties": false,
-      "description": "Result of one named check, as stored in a VerificationReport.\n\nAttributes:\n    check: Stable check name, such as \"package_root\" or \"custody_chain\".\n    status: Verified, Failed or Inconclusive.\n    reason: Short machine-readable code. Use the A4 scenario or rule ID where\n        one applies (for example \"T3\" or \"F4\"), otherwise a snake_case code.\n    message: One plain sentence a receiving analyst can act on.",
+      "description": "Result of one named check, as stored in a VerificationReport.\n\nAttributes:\n    check: Stable check name from the catalogue in docs/records.md, such as\n        \"package_members\" or \"custody_chain\".\n    status: Verified, Failed or Inconclusive.\n    reason: Short machine-readable code. Use the A4 scenario or rule ID where\n        one applies (for example \"T3\" or \"F4\"), otherwise a snake_case code.\n    message: One plain sentence a receiving analyst can act on.",
       "properties": {
         "check": {
           "maxLength": 64,
