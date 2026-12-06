@@ -89,7 +89,7 @@ Anything found in a fully read central directory, or while streaming a member, f
 
 | Reason | What it covers |
 | --- | --- |
-| S1, unsafe member | An absolute path, a `..` or empty segment, a drive letter, a backslash, a control character, a name that is not valid UTF-8, a name over `max_name_bytes`, a directory entry, a link, an encrypted member, compression other than stored or deflate, a local header name that differs from the central directory, member data that overlaps another member, bytes that belong to no member (before the first member, between members, or after the end record), or a non-empty archive comment |
+| S1, unsafe member | An absolute path, a `..` or empty segment, a drive letter, a backslash, a control character, a name that is not valid UTF-8, a name over `max_name_bytes`, a directory entry, a link, an encrypted member, compression other than stored or deflate, a local header whose name, compression method or sizes differ from the central directory, bytes left after a member's deflate stream ends, member data that overlaps another member, bytes that belong to no member (before the first member, between members, or after the end record), or a non-empty archive comment |
 | S2, duplicate or colliding names | The same name twice, names equal after Unicode NFC normalization and case folding (they would collide on Windows and macOS), or a name that is also used as a folder of another member |
 | S3, limits | More than `max_entries` members, a central directory larger than `max_entries` members can need, more than `max_expanded_bytes` in total, a member over `max_member_ratio`, a record member over its cap, or a member that expands past its declared size |
 

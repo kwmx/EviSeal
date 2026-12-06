@@ -11,6 +11,7 @@ Design: A4 section 3.5 and Appendix B.7, docs/security.md (ZIP handling)
 
 import io
 import os
+import random
 import stat
 import struct
 import zipfile
@@ -52,6 +53,8 @@ class Entry:
     """One member for build_zip. Defaults give a safe stored member.
 
     ``payload`` replaces the member data as written, for broken deflate data.
+    ``local_method`` and ``local_sizes`` (compressed, expanded) change only the
+    local header.
     """
 
     name: bytes
@@ -65,6 +68,8 @@ class Entry:
     extra: bytes = b""
     offset: int | None = None
     payload: bytes | None = None
+    local_method: int | None = None
+    local_sizes: tuple[int, int] | None = None
 
 
 def build_zip(
@@ -94,16 +99,17 @@ def build_zip(
         size = len(entry.data) if entry.declared_size is None else entry.declared_size
         offset = len(out) if entry.offset is None else entry.offset
         local_name = entry.name if entry.local_name is None else entry.local_name
+        local_method = entry.method if entry.local_method is None else entry.local_method
+        local_sizes = (len(stored), size) if entry.local_sizes is None else entry.local_sizes
         out += LOCAL.pack(
             b"PK\x03\x04",
             20,
             entry.flags,
-            entry.method,
+            local_method,
             0,
             0x21,
             crc,
-            len(stored),
-            size,
+            *local_sizes,
             len(local_name),
             0,
         )
@@ -245,6 +251,33 @@ def test_data_descriptors_pass(tmp_path: Path) -> None:
     screened = run(tmp_path, bytes(stream.data))
     assert_passed(screened)
     assert [member.size for member in screened.observed] == [len(MIXED), len(MIXED)]
+
+
+def test_zip64_local_sizes_pass(tmp_path: Path) -> None:
+    source = tmp_path / "received.zip"
+    with (
+        zipfile.ZipFile(source, "w") as archive,
+        archive.open("exhibits/a", "w", force_zip64=True) as member,
+    ):
+        member.write(MIXED)
+    assert_passed(screen_zip(source, tmp_path / "frozen.zip", DEFAULT_ZIP_LIMITS))
+
+
+@pytest.mark.parametrize("extra", [1, 2, 4, 61])
+def test_a_deflate_member_just_over_one_chunk_is_measured_whole(tmp_path: Path, extra: int) -> None:
+    # Half random, half zero: zlib can stop mid-match at the 1 MiB read limit
+    # with all input used, and the screen must still collect the rest.
+    size = screen.CHUNK_BYTES + extra
+    data = random.Random(size).randbytes(size // 2)  # noqa: S311  Test data, not a secret.
+    data += bytes(size - size // 2)
+    source = tmp_path / "received.zip"
+    with zipfile.ZipFile(source, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("exhibits/a", data)
+    screened = screen_zip(source, tmp_path / "frozen.zip", DEFAULT_ZIP_LIMITS)
+    assert_passed(screened)
+    assert screened.observed[0] == package.ObservedFile(
+        path="exhibits/a", size=size, sha256=codec.digest_bytes(data)
+    )
 
 
 def test_zip64_end_records_pass(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -427,6 +460,55 @@ def test_bytes_outside_every_member_are_s1(
 ) -> None:
     screened = run(tmp_path, build_zip([Entry(OK_NAME), Entry(b"exhibits/second")], **layout))
     assert message in assert_failed(screened, "S1")
+
+
+@pytest.mark.parametrize(
+    "trailing",
+    [
+        pytest.param(60, id="in-unused-data"),
+        pytest.param(screen.CHUNK_BYTES, id="not-read-yet"),
+    ],
+)
+def test_bytes_after_a_deflate_stream_are_s1(tmp_path: Path, trailing: int) -> None:
+    packer = zlib.compressobj(9, zlib.DEFLATED, -zlib.MAX_WBITS)
+    stream = packer.compress(MIXED) + packer.flush()
+    entry = Entry(
+        OK_NAME, data=MIXED, method=zipfile.ZIP_DEFLATED, payload=stream + bytes(trailing)
+    )
+    message = assert_failed(run(tmp_path, build_zip([entry])), "S1")
+    assert "after its deflate stream ends" in message
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        pytest.param({"local_method": zipfile.ZIP_DEFLATED}, "compression method", id="method"),
+        pytest.param({"local_sizes": (13, 99)}, "other sizes", id="expanded-size"),
+        pytest.param({"local_sizes": (12, 13)}, "other sizes", id="compressed-size"),
+    ],
+)
+def test_a_local_header_that_disagrees_is_s1(
+    tmp_path: Path, change: dict[str, Any], message: str
+) -> None:
+    screened = run(tmp_path, build_zip([Entry(OK_NAME, **change)]))
+    assert message in assert_failed(screened, "S1")
+
+
+def test_a_local_zip64_size_that_disagrees_is_s1(tmp_path: Path) -> None:
+    buffer = io.BytesIO()
+    with (
+        zipfile.ZipFile(buffer, "w") as archive,
+        archive.open("exhibits/a", "w", force_zip64=True) as member,
+    ):
+        member.write(MIXED)
+    data = bytearray(buffer.getvalue())
+    name_length, extra_length = struct.unpack_from("<2H", data, 26)
+    extra_at = LOCAL.size + name_length
+    field_id, _, expanded = struct.unpack_from("<2HQ", data, extra_at)
+    assert field_id == 1 and data[22:26] == b"\xff" * 4 and extra_length >= 12
+    struct.pack_into("<Q", data, extra_at + 4, expanded + 1)
+    message = assert_failed(run(tmp_path, bytes(data)), "S1")
+    assert "other sizes" in message
 
 
 def test_overlapping_members_are_s1(tmp_path: Path) -> None:

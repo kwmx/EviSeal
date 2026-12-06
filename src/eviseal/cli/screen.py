@@ -117,6 +117,8 @@ _ZIP64_LOCATOR_SIGNATURE: Final = b"PK\x06\x07"
 _ZIP64_END_SIGNATURE: Final = b"PK\x06\x06"
 _DESCRIPTOR_SIGNATURE: Final = b"PK\x07\x08"
 _ZIP64_EXTRA_ID: Final = 0x0001
+# A 4-byte size of this value means the real size is in the ZIP64 extra field.
+_ZIP64_SIZE: Final = 0xFFFFFFFF
 _MAX_COMMENT: Final = 0xFFFF
 # The ZIP64 end record's size field counts the bytes after its first 12. A
 # record with extensible data is larger, and zipfile would misplace the
@@ -616,7 +618,9 @@ def _check_layout(handle: BinaryIO, members: list[_Member], end: _End) -> dict[i
         if offset + _LOCAL_HEADER.size > end.directory_offset:
             raise _UnsafeZipError("S1", f"{label}'s local header runs into the central directory.")
         header = _LOCAL_HEADER.unpack(_read_at(handle, offset, _LOCAL_HEADER.size))
-        signature, flags, name_length, extra_length = header[0], header[2], header[9], header[10]
+        signature, _, flags, method, _, _, _, compressed, expanded, name_length, extra_length = (
+            header
+        )
         if signature != _LOCAL_SIGNATURE:
             raise _UnsafeZipError(
                 "S1", f"{label} has no local header where the central directory says."
@@ -627,6 +631,7 @@ def _check_layout(handle: BinaryIO, members: list[_Member], end: _End) -> dict[i
                 "S1", f"{label}'s local header name differs from the central directory."
             )
         extra = _read_at(handle, name_at + name_length, extra_length)
+        _check_local_header(member, method, flags, (compressed, expanded), extra)
         start = name_at + name_length + extra_length
         stop = start + member.info.compress_size
         if flags & _FLAG_DESCRIPTOR:
@@ -642,6 +647,32 @@ def _check_layout(handle: BinaryIO, members: list[_Member], end: _End) -> dict[i
             "before its central directory.",
         )
     return starts
+
+
+def _check_local_header(
+    member: _Member, method: int, flags: int, sizes: tuple[int, int], extra: bytes
+) -> None:
+    """Raise S1 if the local header describes the member differently.
+
+    A reader that walks local headers, such as a streaming unzip, would
+    otherwise see other bytes than the screen measured. The method must always
+    match. The sizes must match unless a data descriptor carries them; sizes of
+    0xFFFFFFFF are read from the ZIP64 extra field.
+    """
+    info, label = member.info, f"Member {member.position}"
+    if method != info.compress_type:
+        raise _UnsafeZipError("S1", f"{label}'s local header names another compression method.")
+    if flags & _FLAG_DESCRIPTOR:
+        return
+    compressed, expanded = sizes
+    if _ZIP64_SIZE in (compressed, expanded):
+        values = iter(_zip64_values(extra))
+        expanded = next(values, -1) if expanded == _ZIP64_SIZE else expanded
+        compressed = next(values, -1) if compressed == _ZIP64_SIZE else compressed
+    if (compressed, expanded) != (info.compress_size, info.file_size):
+        raise _UnsafeZipError(
+            "S1", f"{label}'s local header gives other sizes than the central directory."
+        )
 
 
 def _descriptor_length(handle: BinaryIO, member: _Member, at: int, *, zip64: bool) -> int:
@@ -710,7 +741,8 @@ class _MemberReader(io.RawIOBase):
 
     Corrupt deflate data, or data that ends early, ends the member: the bytes
     read so far are hashed and package_members reports the mismatch as T1.
-    Output past the declared size is S3.
+    Output past the declared size is S3, and compressed bytes left after the
+    deflate stream ends are S1.
     """
 
     def __init__(self, handle: BinaryIO, member: _Member, start: int, deadline: _Deadline) -> None:
@@ -741,11 +773,12 @@ class _MemberReader(io.RawIOBase):
         if self._inflate is None:
             return self._read_input(min(size, self._input_left))
         while not (self._inflate.eof or self._broken):
+            # Once the input is used up, zlib can still hold output from a match
+            # it stopped in at max_length, so it is asked again with b"" until
+            # it gives nothing more.
             source = self._inflate.unconsumed_tail or self._read_input(
                 min(CHUNK_BYTES, self._input_left)
             )
-            if not source:
-                return b""
             try:
                 output = self._inflate.decompress(source, min(size, self._output_left + 1))
             except zlib.error:
@@ -760,7 +793,14 @@ class _MemberReader(io.RawIOBase):
             self._output_left -= len(output)
             if output:
                 return output
+            if not source:
+                return b""
             self._deadline.check()
+        if self._inflate.eof and (self._inflate.unused_data or self._input_left):
+            raise _UnsafeZipError(
+                "S1",
+                f"Member {self._member.position} has bytes after its deflate stream ends.",
+            )
         return b""
 
     def _read_input(self, size: int) -> bytes:
@@ -805,12 +845,23 @@ def _fold(name: str) -> str:
     return unicodedata.normalize("NFC", unicodedata.normalize("NFC", name).casefold())
 
 
-def _has_zip64_extra(extra: bytes) -> bool:
-    """Return True if a local header's extra field holds a ZIP64 record."""
+def _zip64_field(extra: bytes) -> bytes | None:
+    """Return the data of the ZIP64 record in an extra field, or None."""
     at = 0
     while at + _EXTRA_HEADER.size <= len(extra):
         field_id, length = _EXTRA_HEADER.unpack_from(extra, at)
         if field_id == _ZIP64_EXTRA_ID:
-            return True
+            return extra[at + _EXTRA_HEADER.size : at + _EXTRA_HEADER.size + length]
         at += _EXTRA_HEADER.size + length
-    return False
+    return None
+
+
+def _has_zip64_extra(extra: bytes) -> bool:
+    """Return True if a local header's extra field holds a ZIP64 record."""
+    return _zip64_field(extra) is not None
+
+
+def _zip64_values(extra: bytes) -> list[int]:
+    """Return the 8-byte values of the ZIP64 record in an extra field, in order."""
+    data = _zip64_field(extra) or b""
+    return [value for (value,) in struct.iter_unpack("<Q", data[: len(data) // 8 * 8])]
