@@ -44,8 +44,11 @@ from eviseal.contracts.api import (
     CaseListResponse,
     CaseSummary,
     CustodyLogResponse,
+    DecisionResponse,
     ErrorResponse,
     HealthResponse,
+    ItemRequestListResponse,
+    ItemRequestView,
     SessionResponse,
     UserInfo,
 )
@@ -178,6 +181,45 @@ class EvisealClient:
         ZIP; ``codec.canonicalize(checkpoint)`` gives the bytes to save.
         """
         return self._request("POST", f"{self._case_path(case_id)}/checkpoints", Checkpoint)
+
+    def request_item(
+        self, case_id: str, item_id: str, version: int, action: str, reason: str
+    ) -> ItemRequestView:
+        """Ask for one action (access, download or export) on one item version.
+
+        The request starts pending. A team lead of the case who did not make it
+        approves or refuses it.
+        """
+        return self._request(
+            "POST",
+            f"{self._case_path(case_id)}/requests",
+            ItemRequestView,
+            json={"item_id": item_id, "version": version, "action": action, "reason": reason},
+        )
+
+    def requests(self, case_id: str, view: str = "mine") -> list[ItemRequestView]:
+        """Return one request list: "mine", or "waiting" or "decided" for a team lead."""
+        return self._request(
+            "GET",
+            f"{self._case_path(case_id)}/requests",
+            ItemRequestListResponse,
+            params={"view": view},
+        ).requests
+
+    def decide_request(
+        self, case_id: str, request_id: str, *, approve: bool, note: str | None = None
+    ) -> DecisionResponse:
+        """Approve or refuse a pending request as a team lead of the case.
+
+        Refusing needs a reason in ``note``. An approval's reply carries the
+        signed grant.
+        """
+        return self._request(
+            "POST",
+            f"{self._case_path(case_id)}/requests/{quote(request_id, safe='')}/decision",
+            DecisionResponse,
+            json={"decision": "approve" if approve else "refuse", "note": note},
+        )
 
     @staticmethod
     def _case_path(case_id: str) -> str:

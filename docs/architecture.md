@@ -78,6 +78,9 @@ Every endpoint except `/health` and sign-in needs `Authorization: Bearer <token>
 | `GET /api/v1/cases` | The cases the caller is assigned to, with the caller's roles | FAI-3 |
 | `GET /api/v1/cases/<case_id>/custody` | The case's signed custody log with entry hashes and the latest checkpoint; `?item_id=` keeps one item's entries. Any role on the case | FAI-2 |
 | `POST /api/v1/cases/<case_id>/checkpoints` | Sign a checkpoint for the case's current log tip. Team lead (`leader`) on the case only | FAI-2 |
+| `POST /api/v1/cases/<case_id>/requests` | Ask for one action (`access`, `download` or `export`) on one item version, with a reason. Investigator or team lead on the case | FAI-5 |
+| `GET /api/v1/cases/<case_id>/requests` | One request list: `?view=mine` (default) for your own requests, `waiting` or `decided` for a team lead | FAI-5 |
+| `POST /api/v1/cases/<case_id>/requests/<request_id>/decision` | Approve, with an optional note, or refuse, with a reason. A team lead on the case who did not make the request; an approval returns the signed grant | FAI-5 |
 | `OPTIONS /api/v1/uploads` | The tus version, extensions and size limit (no session needed) | FAI-4 |
 | `POST /api/v1/uploads` | Open a resumable upload for a case (tus creation) | FAI-4 |
 | `HEAD /api/v1/uploads/<id>` | How many bytes of an upload have arrived | FAI-4 |

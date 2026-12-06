@@ -13,7 +13,8 @@ from typing import Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
-from eviseal.core.records import Checkpoint, CustodyEntry, Role
+from eviseal.core.constants import MAX_SAFE_INTEGER
+from eviseal.core.records import Approval, Checkpoint, CustodyEntry, GrantAction, Role
 
 API_VERSION: Final = "v1"
 # Every business endpoint lives under this prefix. /health sits outside it so
@@ -118,3 +119,62 @@ class CustodyLogResponse(ApiModel):
     case_id: str
     entries: list[CustodyLogEntry]
     latest_checkpoint: Checkpoint | None
+
+
+# Longest request reason, approval note or refusal reason, in characters.
+REQUEST_NOTE_MAX_LENGTH: Final = 1000
+
+
+class ItemRequestCreate(ApiModel):
+    """Body of POST /api/v1/cases/<case_id>/requests: one action on one item version."""
+
+    item_id: str = Field(min_length=1, max_length=128)
+    version: int = Field(ge=1, le=MAX_SAFE_INTEGER, strict=True)
+    action: GrantAction
+    reason: str = Field(min_length=1, max_length=REQUEST_NOTE_MAX_LENGTH)
+
+
+class ItemRequestView(ApiModel):
+    """One request as the requests screen shows it.
+
+    ``status`` is pending, approved or refused. ``decision_note`` is the
+    optional approval note or the refusal reason. ``approval_id`` names the
+    signed grant of an approved request. Times are UTC record timestamps.
+    """
+
+    request_id: str
+    case_id: str
+    item_id: str
+    version: int
+    action: GrantAction
+    reason: str
+    requester: str
+    requested_at: str
+    status: Literal["pending", "approved", "refused"]
+    decided_by: str | None
+    decided_at: str | None
+    decision_note: str | None
+    approval_id: str | None
+
+
+class ItemRequestListResponse(ApiModel):
+    """Reply from GET /api/v1/cases/<case_id>/requests."""
+
+    requests: list[ItemRequestView]
+
+
+class DecisionCreate(ApiModel):
+    """Body of POST /api/v1/cases/<case_id>/requests/<request_id>/decision.
+
+    Refusing needs a reason in ``note``; approving takes an optional note.
+    """
+
+    decision: Literal["approve", "refuse"]
+    note: str | None = Field(default=None, max_length=REQUEST_NOTE_MAX_LENGTH)
+
+
+class DecisionResponse(ApiModel):
+    """Reply to a decision: the decided request and, for an approval, the signed grant."""
+
+    request: ItemRequestView
+    approval: Approval | None

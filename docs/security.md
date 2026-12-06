@@ -38,8 +38,8 @@ From A1 section 1.3 and A4 section 7:
 - The frontend escapes every value from the API before putting it into HTML, and its messages never repeat what the backend or the network said. Streamlit is set to `showErrorDetails = "none"`, so a crash shows the browser a generic message and the traceback goes only to the server log.
 - Deny by default. Check the actor's current role and case assignment on every request. Seeing an item in a list never grants access to its content.
 - Recheck grants at the moment of release, not only when they were issued.
-- Log every denied attempt in the custody chain with the actor, item and action, then raise `AuthorizationError`. Commit the denial in its own unit of work first; the request's main unit of work rolls back when the error passes through it.
-- Leaders cannot approve their own requests. Each action (access, download, export) needs its own approval.
+- Log every denied attempt in the custody chain with the actor, item and action, and the reason code in `details["denial_reason"]` (the A4 scenario ID where one applies), then raise `AuthorizationError`. Commit the denial in its own unit of work first; the request's main unit of work rolls back when the error passes through it.
+- Leaders cannot approve their own requests. Each action (access, download, export) needs its own approval. Request reasons and decision notes are free text from users: they stay in the database and never enter a signed record or the custody log, which an export carries to another team.
 
 ## Uploads and evidence storage
 
