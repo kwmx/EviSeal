@@ -46,6 +46,10 @@ from eviseal.core.results import CheckResult, CheckStatus
 # in a report).
 CHAIN_CHECK: Final = "custody_chain"
 
+# Check name in a VerificationReport for check_chain (docs/records.md, checks
+# in a report).
+CHAIN_CHECK: Final = "custody_chain"
+
 
 @dataclass(frozen=True)
 class CustodyEvent:

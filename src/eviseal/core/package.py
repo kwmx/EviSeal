@@ -61,6 +61,10 @@ MEMBERS_CHECK: Final = "package_members"
 # most 500 characters, and a layout path is at most 172.
 _MAX_QUOTED_PATH: Final = 200
 
+# Check name in a VerificationReport for check_members (docs/records.md, checks
+# in a report).
+MEMBERS_CHECK: Final = "package_members"
+
 
 @dataclass(frozen=True)
 class ObservedFile:

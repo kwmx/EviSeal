@@ -10,6 +10,15 @@ Planned responsibilities (task SAE-4, flow in A4 view 06):
     Save a trusted advance even after Hold or Reject. Only a committed Accept
     moves last_accepted_checkpoint.
 
+The check name is defined here, where the check is built, and
+eviseal.cli.policy imports it. This module takes policy values as arguments and
+never imports the policy module, which would be an import cycle.
+
 Owner: Saeed Alzahrani (@salza93), task SAE-4
 Design: A4 view 06 and section A.4
 """
+
+from typing import Final
+
+# Check name in a VerificationReport (docs/records.md, checks in a report).
+HISTORY_CHECK: Final = "history"

@@ -9,6 +9,7 @@ Modules follow the receiver flow in A4 view 09:
     screen    freeze the ZIP, hash it, enforce structure and size limits    Saeed
     policy    load the ReceiverPolicy and build the trusted key ring        Saeed
     verifier  run the core checks and collect CheckResults                  Saeed
+    context   compare the manifest with the expected transfer               Saeed
     history   validate the checkpoint against saved history (view 06)      Saeed
     decision  apply the Reject, Hold, Accept rule (+3)                      Saeed
     report    build and hash the VerificationReport                         Saeed
