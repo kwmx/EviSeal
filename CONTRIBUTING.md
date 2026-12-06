@@ -47,7 +47,7 @@ Leave comments that say what should change and why. Approve when the pull reques
 
 ## Changing shared contracts
 
-Changes to `src/eviseal/core/records.py`, `constants.py` or `docs/records.md` affect everyone. Before the 6 December freeze, the owner listed in docs/records.md decides. After the freeze, Faisal approves the change and the schema version changes. The pull request says whose code the change affects, so they can update it. See "Changing the format" in docs/records.md.
+Changes to `src/eviseal/core/records.py`, `constants.py` or `docs/records.md` affect everyone. The format froze on 6 December, so Faisal approves every change and the schema version changes with it. The pull request says whose code the change affects, so they can update it. See "Changing the format" in docs/records.md.
 
 ## Recommended repository settings
 
