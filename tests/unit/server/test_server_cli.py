@@ -190,9 +190,14 @@ def test_mysql_downgrade_refuses_before_changing_anything(
     config = Config(str(repo_root / "alembic.ini"))
     assert main(["db", "upgrade"]) == 0
     insert_rows_the_mysql_downgrade_cannot_keep(problem)
+    # Later migrations step down first. Stop there, so only the portable types
+    # migration (6b0e312b9694) is left to refuse.
+    command.downgrade(config, "6b0e312b9694")
     with pytest.raises(RuntimeError, match=message):
         command.downgrade(config, "4c06d6b7298c")
-    # Still at head with every column as the models describe.
+    # Nothing changed: upgrading again reaches head with every column as the
+    # models describe.
+    command.upgrade(config, "head")
     command.check(config)
 
 
