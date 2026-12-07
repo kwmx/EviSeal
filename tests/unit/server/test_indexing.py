@@ -132,6 +132,7 @@ def test_an_image_with_too_many_files_is_incomplete_and_empty(
 def test_the_tools_read_a_read_only_copy_that_is_deleted_afterwards(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(ext4, "is_raw_ext4", lambda image: True)
     store = store_with(tmp_path, CONTENT)
     original = store.original_path(CASE, ITEM, 1)
     seen: list[Path] = []
@@ -156,6 +157,7 @@ def test_the_tools_read_a_read_only_copy_that_is_deleted_afterwards(
 def test_the_copy_is_deleted_when_indexing_fails(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(ext4, "is_raw_ext4", lambda image: True)
     store = store_with(tmp_path, CONTENT)
     seen: list[Path] = []
 
@@ -168,6 +170,15 @@ def test_the_copy_is_deleted_when_indexing_fails(
     with pytest.raises(RuntimeError):
         indexing.index_image(store, CASE, ITEM, 1, size=len(CONTENT), sha256=DIGEST)
     assert not seen[0].exists()
+
+
+def test_a_file_that_is_not_ext4_is_never_copied(tmp_path: Path) -> None:
+    store = store_with(tmp_path, CONTENT)
+
+    result = indexing.index_image(store, CASE, ITEM, 1, size=len(CONTENT), sha256=DIGEST)
+
+    assert result == indexing.OPAQUE
+    assert not (store.root / "working").exists()
 
 
 @pytest.mark.needs_sleuthkit

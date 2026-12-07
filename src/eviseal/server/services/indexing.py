@@ -2,22 +2,27 @@
 
 index_image runs on one stored item version:
 
-    1. The store copies the original into the working area and checks the copy
+    1. A file that does not start with an ext4 superblock is opaque and is
+       never copied. Only the first 100 bytes of its superblock are read.
+    2. The store copies the original into the working area and checks the copy
        against the certificate's size and SHA-256. The copy is made read-only,
        and the original is never handed to a tool.
-    2. A copy that does not start with an ext4 superblock is opaque. So is any
-       image when The Sleuth Kit is missing, because indexing did not run.
     3. eviseal.core.ext4.enumerate_files lists the copy under raw-ext4-1 within
        a time limit. A tool error, a timeout or a path that could not be read
-       makes coverage incomplete; it never fails the intake.
+       makes coverage incomplete; it never fails the intake. Without The
+       Sleuth Kit indexing does not run and the item stays opaque.
     4. The copy is deleted whatever happened.
 
-The result carries the coverage, profile, leaf count and Merkle root that the
-intake certificate binds. When indexing finishes after intake instead,
-save_inventory signs an Inventory record with the system key and stores it in
-the inventories table, and the certificate stays as issued (docs/records.md,
-intake certificate and inventory). Neither function checks who is asking or
-writes to the custody log: the caller (intake) does both.
+index_item is what intake calls once the item is committed. It runs
+index_image and, unless the item is opaque, signs an Inventory record with the
+system key, keeps it in the inventories table and logs an ``index`` custody
+entry, all in one unit of work. The intake certificate stays as issued: it
+says opaque, and the linked inventory carries the profile, leaf count and
+Merkle root (docs/records.md, intake certificate and inventory). Indexing
+after the commit keeps the case unlocked while the tools run.
+
+These functions do not check who is asking: intake has already checked that
+the caller is a seizing officer on the case.
 
 Owner: Adel Alrashdi (@adel14saad), task ADL-3
 Design: A4 section 3.4, Appendix B.7, view 08, docs/records.md (raw-ext4-1 profile)
@@ -35,16 +40,36 @@ from sqlalchemy.orm import Session
 
 from eviseal.core import codec, ext4
 from eviseal.core.constants import MAX_INVENTORY_BYTES
-from eviseal.core.errors import ConflictError, InvalidRequestError, UnsafeInputError
-from eviseal.core.keys import SigningKey
-from eviseal.core.records import Coverage, FileEntry, Inventory
+from eviseal.core.errors import (
+    ConflictError,
+    EvisealError,
+    InvalidRequestError,
+    UnsafeInputError,
+)
+from eviseal.core.keys import KeyRole, SigningKey
+from eviseal.core.records import (
+    Coverage,
+    CustodyAction,
+    CustodyResult,
+    FileEntry,
+    Inventory,
+)
+from eviseal.server.config import Settings
 from eviseal.server.db.models.evidence import ItemInventory
-from eviseal.server.storage.evidence_store import EvidenceStore
+from eviseal.server.db.session import Database
+from eviseal.server.services import approvals, custody_log
+from eviseal.server.services.context import RequestContext
+from eviseal.server.signing import server_key
+from eviseal.server.storage.evidence_store import EvidenceStore, open_evidence_store
 
 logger = logging.getLogger(__name__)
 
 # Time allowed for listing one image, tools included.
 INDEX_TIME_LIMIT_SECONDS: Final = ext4.LISTING_TIME_LIMIT_SECONDS
+# Custody details of an index entry.
+COVERAGE_DETAIL: Final = "coverage"
+LEAF_COUNT_DETAIL: Final = "leaf_count"
+MERKLE_ROOT_DETAIL: Final = "merkle_root"
 
 
 @dataclass(frozen=True)
@@ -63,6 +88,71 @@ class IndexResult:
 
 
 OPAQUE: Final = IndexResult(Coverage.OPAQUE)
+
+
+def index_item(
+    db: Database,
+    settings: Settings,
+    ctx: RequestContext,
+    *,
+    case_id: str,
+    item_id: str,
+    version: int,
+    size: int,
+    sha256: str,
+) -> tuple[Coverage, Inventory | None]:
+    """Index a committed item version and keep its signed inventory.
+
+    Called by intake after its commit. A failure here never undoes the
+    intake: if the copy cannot be made the item stays opaque, and the error
+    is logged by IDs only.
+
+    Returns:
+        The item's coverage, and its inventory unless it is opaque.
+
+    Raises:
+        StorageError: If the inventory or its custody entry cannot be saved.
+        KeyMaterialError: If the system key cannot be loaded.
+    """
+    try:
+        result = index_image(
+            open_evidence_store(settings), case_id, item_id, version, size=size, sha256=sha256
+        )
+    except EvisealError as exc:
+        logger.error(
+            "Indexing did not run for case %s item %s version %s: %s",
+            case_id,
+            item_id,
+            version,
+            type(exc).__name__,
+        )
+        return Coverage.OPAQUE, None
+    if result.coverage is Coverage.OPAQUE:
+        return Coverage.OPAQUE, None
+    with db.scope() as session:
+        approvals.lock_case(session, case_id)
+        inventory = build_inventory(
+            case_id, item_id, version, sha256, result, server_key(settings, KeyRole.SYSTEM)
+        )
+        save_inventory(session, inventory, result.coverage, ctx.clock.now())
+        custody_log.record(
+            session,
+            settings,
+            custody_log.new_event(
+                ctx,
+                case_id=case_id,
+                action=CustodyAction.INDEX,
+                result=CustodyResult.SUCCESS,
+                item_id=item_id,
+                version=version,
+                details={
+                    COVERAGE_DETAIL: result.coverage.value,
+                    LEAF_COUNT_DETAIL: inventory.leaf_count,
+                    MERKLE_ROOT_DETAIL: inventory.merkle_root,
+                },
+            ),
+        )
+    return result.coverage, inventory
 
 
 def index_image(
@@ -94,6 +184,8 @@ def index_image(
             malformed.
         StorageError: If the copy cannot be made or does not match.
     """
+    if not ext4.is_raw_ext4(store.original_path(case_id, item_id, version)):
+        return OPAQUE
     copy_id = f"index-{uuid4().hex}"
     copy = store.create_working_copy(case_id, item_id, version, copy_id, size=size, sha256=sha256)
     try:
