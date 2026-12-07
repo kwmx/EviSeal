@@ -8,16 +8,23 @@ later_log, checkpoint_over and checkpoint_file make the checkpoints the
 freshness scenarios supply, and trust_earlier commits an earlier run of the
 same case and sender, so a run starts after a restart.
 
+source_image, claim_zip and with_source_certificate build an image claim on
+N1's exhibit from DFR-15. The package builder packs the source image's
+inventory but not its certificate yet (#64), so with_source_certificate adds
+the certificate to a lab copy, which is what I1a and I3 need for a full run.
+
 Owner: Saeed Alzahrani (@salza93), task SAE-7
 Design: A4 Appendix B.4 and B.7, docs/testing.md (building scenario inputs)
 """
 
+import dataclasses
+import zipfile
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Final
 
 from eviseal.cli.store import ReceiverStore
-from eviseal.core import codec, custody, package
+from eviseal.core import codec, custody, ext4, package
 from eviseal.core.custody import CustodyEvent
 from eviseal.core.keys import SigningKey
 from eviseal.core.records import (
@@ -25,14 +32,21 @@ from eviseal.core.records import (
     CustodyAction,
     CustodyEntry,
     CustodyResult,
+    FileEntry,
+    FileType,
+    IntakeCertificate,
     Manifest,
+    PackageMember,
 )
 from eviseal.core.results import Decision
+from eviseal.server.services.packaging import build_package
+from support.image_claims import DFR15_ROWS, SignedImage, claim_for, signed_image
 from support.receiver_runs import rewrite_zip
 from support.stores import commit_run
 from support.transfers import (
     APPROVAL_ID,
     CASE_ID,
+    EXHIBIT_BYTES,
     INVESTIGATOR,
     ITEM_ID,
     SENDER,
@@ -139,3 +153,80 @@ def trust_earlier(
             transfer_id=EARLIER_TRANSFER_ID,
             trusted=checkpoint,
         )
+
+
+# A file in DFR-15's Lyra-dir-X4 folder holding N1's exhibit bytes, so N1's
+# exhibit can be claimed from it.
+EXTRACTED: Final = "Lyra-dir-X4/notes-X4.txt"
+
+
+def source_image(n1: N1Transfer) -> SignedImage:
+    """DFR-15's inventory and certificate with EXTRACTED added, signed with N1's system key."""
+    extracted = FileEntry(
+        path=EXTRACTED,
+        inode=40_000,
+        type=FileType.REGULAR,
+        size=len(EXHIBIT_BYTES),
+        sha256=codec.digest_bytes(EXHIBIT_BYTES),
+        link_target=None,
+    )
+    rows = tuple(ext4.order([*DFR15_ROWS, extracted], ext4.RAW_EXT4_PROFILE))
+    return signed_image(n1.system_key, rows=rows)
+
+
+def claim_zip(n1: N1Transfer, image: SignedImage, path: str, target: Path) -> Path:
+    """N1 with its exhibit claimed from ``path`` in the image, built by the package builder.
+
+    The builder packs the image's inventory under the image's item, and no
+    certificate for the image.
+    """
+    claim = claim_for(path, size=len(EXHIBIT_BYTES), sha256=codec.digest_bytes(EXHIBIT_BYTES))
+    exhibit = dataclasses.replace(n1.request.exhibits[0], claim=claim)
+    request = dataclasses.replace(n1.request, exhibits=[exhibit], inventories=[image.inventory])
+    return build_package(request, n1.system_key, target).path
+
+
+def with_source_certificate(
+    n1: N1Transfer, source: Path, certificate: IntakeCertificate, target: Path
+) -> Path:
+    """A lab copy of ``source`` that also carries the image's certificate, re-signed.
+
+    The builder does not pack it yet (#64). The manifest gets a row for it, a
+    new count and root, and N1's system key signs it again.
+    """
+    data = codec.canonicalize(certificate)
+    path = package.certificate_path(certificate.item_id, certificate.version)
+    with zipfile.ZipFile(source) as old:
+        manifest = codec.parse_record(old.read(package.MANIFEST_PATH), Manifest)
+        members = {info.filename: old.read(info) for info in old.infolist()}
+    added = PackageMember(
+        path=path,
+        size=len(data),
+        sha256=codec.digest_bytes(data),
+        item_id=None,
+        version=None,
+        request_id=None,
+        approval_id=None,
+        approved_investigator=None,
+        claim=None,
+    )
+    ordered = package.order([*manifest.members, added])
+    signed = codec.sign(
+        Manifest.model_validate(
+            manifest.model_copy(
+                update={
+                    "members": ordered,
+                    "member_count": len(ordered),
+                    "package_root": package.root(ordered),
+                }
+            ).model_dump(by_alias=True)
+        ),
+        n1.system_key,
+    )
+    members.pop(package.MANIFEST_PATH)
+    members[path] = data
+    with zipfile.ZipFile(target, "w") as new:
+        for name in [row.path for row in ordered] + [package.MANIFEST_PATH]:
+            body = codec.canonicalize(signed) if name == package.MANIFEST_PATH else members[name]
+            new.writestr(zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0)), body)
+    return target

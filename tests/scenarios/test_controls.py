@@ -12,7 +12,7 @@ when that part is missing.
 | Receiver policy  | N2, P2a   | checkpoint coverage       | the older export gets through        |
 | Export action    | N1, A3r   | the export-action check   | the access-only item gets through    |
 | Receipt          | R0, R3    | the archive binding       | the receipt can be reused            |
-| Image inventory  | N3, I3    | the path check            | Not run yet                          |
+| Image inventory  | N3, I3    | the path check            | a wrong path with the bytes passes   |
 
 A control is a monkeypatch inside one test, so it exists only in test code
 and ends with the test. Nothing in src/ reads a setting for it, and no
@@ -25,6 +25,10 @@ logged request asks for export, so the grant also fails the request match
 (action_mismatch). Switching off only the export-action check would leave
 that second failure, so the control uses a lab ZIP whose grant and logged
 request both ask for access: A3r is then its only failure.
+
+The image control runs N3 and I3 from lab ZIPs that also carry the source
+image's intake certificate. Without it a path missing from the inventory is
+I1b, and the package builder does not pack it yet (#64).
 
 Owner: Saeed Alzahrani (@salza93), task SAE-7
 Design: A4 section 5.3 and Appendix B.1, B.4, docs/testing.md (controls)
@@ -39,13 +43,17 @@ from eviseal.cli import check_receipt, verifier
 from eviseal.cli.history import HISTORY_CHECK, HistoryResult
 from eviseal.cli.main import main
 from eviseal.cli.verifier import RECEIVER_KEY_PASSPHRASE_ENV
-from eviseal.core import approval, codec, custody
+from eviseal.core import approval, codec, custody, ext4
 from eviseal.core.custody import CustodyEvent
+from eviseal.core.package import ObservedFile
 from eviseal.core.records import (
     Approval,
     CustodyAction,
     CustodyEntry,
+    ExtractionClaim,
     GrantAction,
+    IntakeCertificate,
+    Inventory,
     Receipt,
 )
 from eviseal.core.results import CheckResult, CheckStatus, Decision, ExitCode
@@ -59,12 +67,16 @@ from support.policies import (
 from support.receipts import ReceiptCase, write_receipt_case
 from support.receiver_inputs import (
     APPROVAL,
+    EXTRACTED,
     checkpoint_file,
     checkpoint_over,
+    claim_zip,
     lab_zip,
     later_log,
     make_n1,
+    source_image,
     trust_earlier,
+    with_source_certificate,
 )
 from support.receiver_runs import only_run, row, verify
 from support.scenarios import expected_outcome
@@ -136,6 +148,32 @@ def switch_off_archive_binding(monkeypatch: pytest.MonkeyPatch) -> None:
         )
 
     monkeypatch.setattr(check_receipt, "verify_binding", verify_binding)
+
+
+def switch_off_path_check(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Image inventory: the claimed bytes count wherever the inventory lists them.
+
+    ext4.check_claim gets the claim on the first listed path with the claimed
+    size and SHA-256, so the path never fails to match. The exhibit,
+    inventory, certificate, profile and tree checks still run.
+    """
+    real = ext4.check_claim
+
+    def check_claim(
+        claim: ExtractionClaim,
+        inventory: Inventory,
+        copy: ObservedFile,
+        certificate: IntakeCertificate | None = None,
+    ) -> CheckResult:
+        same_bytes = (
+            entry.path
+            for entry in inventory.files
+            if (entry.size, entry.sha256) == (claim.size, claim.sha256)
+        )
+        path = next(same_bytes, claim.path)
+        return real(claim.model_copy(update={"path": path}), inventory, copy, certificate)
+
+    monkeypatch.setattr(ext4, "check_claim", check_claim)
 
 
 # ---------------------------------------------------------------------------
@@ -332,9 +370,40 @@ def test_with_the_archive_binding_off_a_receipt_can_be_reused(
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.skip(
-    reason="Not run yet: eviseal verify passes no intake certificate to ext4.check_claim "
-    "(#64), so I3 is still I1b through a full run."
-)
-def test_with_the_path_check_off_a_wrong_path_with_matching_bytes_passes() -> None:
-    raise AssertionError("The image control waits on #64.")
+def image_claims(tmp_path: Path) -> tuple[N1Transfer, Path, Path]:
+    """N1 and its N3 and I3 lab ZIPs, both carrying the source image's certificate.
+
+    N3 claims N1's exhibit from EXTRACTED, where the image holds those bytes.
+    I3 claims the same bytes from a path the image does not list.
+    """
+    n1 = make_n1(tmp_path)
+    image = source_image(n1)
+    n3, i3 = (
+        with_source_certificate(
+            n1,
+            claim_zip(n1, image, path, tmp_path / f"{name}-built.zip"),
+            image.certificate,
+            tmp_path / f"{name}.zip",
+        )
+        for name, path in (("n3", EXTRACTED), ("i3", "Lyra-dir-X4/absent-X4.txt"))
+    )
+    return n1, n3, i3
+
+
+def test_with_the_path_check_off_a_wrong_path_with_matching_bytes_passes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    n1, n3, i3 = image_claims(tmp_path)
+    files = receiver_files(tmp_path, n1, monkeypatch)
+    checkpoint = own_checkpoint(tmp_path, n1)
+
+    assert decision(n1, files, tmp_path / "n3", checkpoint, n3) == Decision(expected_outcome("N3"))
+    assert decision(n1, files, tmp_path / "i3", checkpoint, i3) == Decision(expected_outcome("I3"))
+    claim = row(only_run(tmp_path / "i3")[0], "image_claim")
+    assert (claim.status, claim.reason) == (CheckStatus.FAILED, "I3")
+
+    switch_off_path_check(monkeypatch)
+    assert decision(n1, files, tmp_path / "n3-off", checkpoint, n3) == Decision.ACCEPT
+    assert decision(n1, files, tmp_path / "i3-off", checkpoint, i3) == Decision.ACCEPT
+    claim = row(only_run(tmp_path / "i3-off")[0], "image_claim")
+    assert (claim.status, claim.reason) == (CheckStatus.VERIFIED, "ok")
