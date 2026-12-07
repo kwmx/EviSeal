@@ -56,6 +56,7 @@ The code is split the same way as the rest of the backend: `server/services/uplo
 | `EVISEAL_UPLOAD_MAX_BYTES` | 64 GiB | Largest single item |
 | `EVISEAL_UPLOAD_CHUNK_MAX_BYTES` | 64 MiB | Largest body for one PATCH request |
 | `EVISEAL_UPLOAD_SESSION_TTL_SECONDS` | 86,400 | Idle time before a session expires |
+| `EVISEAL_UPLOAD_TOKEN_IDLE_SECONDS` | 600 | Idle time before an upload token stops working; each request, and each chunk that finishes, extends it |
 | `EVISEAL_UPLOAD_FREE_SPACE_MARGIN_BYTES` | 1 GiB | Disk space that must stay free once every open upload finishes |
 
 ## Handing over to intake
@@ -68,7 +69,7 @@ Intake (ADL-2) calls `uploads.claim_completed_upload(session, ctx, settings, upl
 
 ## Notes for the frontend
 
-- Use a tus client in a Streamlit component, pointed at `EVISEAL_PUBLIC_API_URL`, and pass the session token in the `Authorization` header.
+- Use a tus client in a Streamlit component, pointed at `EVISEAL_PUBLIC_API_URL`. Never give the component the session token, which stays in the server-side Streamlit session (`docs/security.md`). Instead, the frontend server calls `EvisealClient.issue_upload_token(case_id)` (`POST /api/v1/cases/<case_id>/upload-tokens`, signed in with the session) and passes only the returned upload token to the component, which sends it in the `Authorization: Bearer` header. An upload token works only on the upload routes and only for its case, stops working after `EVISEAL_UPLOAD_TOKEN_IDLE_SECONDS` without use (each request extends it, and so does each chunk when it finishes, so a chunk that takes longer than that still leaves a working token), and ends when the session that asked for it ends. Ask for a new one if the component gets 401.
 - The backend's `EVISEAL_ALLOWED_ORIGINS` must list the frontend's address, or the browser will block the requests. Docker Compose sets this already. The backend's CORS settings allow the tus methods (`PATCH`, `HEAD`, `DELETE`) and request headers (`Upload-Length`, `Upload-Offset`, `Upload-Metadata`, `Tus-Resumable`), and expose the response headers a browser client reads (`Location`, `Upload-Offset`, `Upload-Length`, `Tus-Resumable`, `Tus-Version`, `Tus-Extension`, `Tus-Max-Size`).
 - Let the tus client store the upload URL locally so a reloaded page can resume.
 - After the final chunk, call the register endpoint and show the intake result from the backend: the item ID, the SHA-256 and the certificate.

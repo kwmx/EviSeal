@@ -61,6 +61,7 @@ from eviseal.contracts.api import (
     RecipientListResponse,
     RecipientSummary,
     SessionResponse,
+    UploadTokenResponse,
     UserInfo,
 )
 from eviseal.core import codec
@@ -377,6 +378,17 @@ class EvisealClient:
                 "items": [item.model_dump(mode="json") for item in items],
             },
             timeout=DOWNLOAD_TIMEOUT_SECONDS,
+        )
+
+    def issue_upload_token(self, case_id: str) -> UploadTokenResponse:
+        """Get an upload token for the browser's upload component, for one case.
+
+        Call this from the frontend server, signed in with the session. Give
+        the browser only ``reply.token``, never the session token; it works on
+        the upload routes for this case only and expires when unused.
+        """
+        return self._request(
+            "POST", f"{self._case_path(case_id)}/upload-tokens", UploadTokenResponse
         )
 
     @staticmethod

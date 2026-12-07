@@ -5,8 +5,13 @@
     HEAD    /api/v1/uploads/<id>    how many bytes have arrived (for resuming)
     PATCH   /api/v1/uploads/<id>    send the next chunk
     DELETE  /api/v1/uploads/<id>    cancel the upload and delete its bytes
+    POST    /api/v1/cases/<case_id>/upload-tokens
+            issue an upload token for the browser's upload component
 
-Every request except OPTIONS needs a session and the Tus-Resumable header. The
+Every upload request except OPTIONS needs the Tus-Resumable header and a bearer
+token: a session token, or an upload token limited to one case. Issuing an
+upload token needs the session token, so the frontend server asks for it and
+the browser only ever holds the upload token (docs/uploads.md). The
 PATCH body is streamed straight to the staging file in pieces, so a chunk never
 sits in memory whole. If the client goes away mid-chunk, the bytes that
 arrived are kept and the client resumes after them.
@@ -26,8 +31,15 @@ from fastapi import APIRouter, Header, HTTPException, Request, Response, status
 from fastapi.concurrency import run_in_threadpool
 from starlette.requests import ClientDisconnect
 
-from eviseal.contracts.api import TUS_VERSION, UPLOADS_PATH
-from eviseal.server.api.deps import ContextDep, DatabaseDep, SettingsDep
+from eviseal.contracts.api import API_PREFIX, TUS_VERSION, UPLOADS_PATH, UploadTokenResponse
+from eviseal.core.clock import format_timestamp
+from eviseal.server.api.deps import (
+    ContextDep,
+    DatabaseDep,
+    SettingsDep,
+    TokenDep,
+    UploadContextDep,
+)
 from eviseal.server.api.tus import (
     CHUNK_CONTENT_TYPE,
     TUS_EXTENSIONS,
@@ -59,7 +71,7 @@ def describe_uploads(settings: SettingsDep) -> Response:
 
 @router.post("", status_code=status.HTTP_201_CREATED)
 def create_upload(
-    ctx: ContextDep,
+    ctx: UploadContextDep,
     db: DatabaseDep,
     settings: SettingsDep,
     tus_resumable: TusHeader = None,
@@ -95,7 +107,7 @@ def create_upload(
 
 @router.head("/{upload_id}")
 def upload_status(
-    upload_id: str, ctx: ContextDep, db: DatabaseDep, tus_resumable: TusHeader = None
+    upload_id: str, ctx: UploadContextDep, db: DatabaseDep, tus_resumable: TusHeader = None
 ) -> Response:
     """Report how many bytes have arrived and how many are expected."""
     require_tus_version(tus_resumable)
@@ -110,7 +122,7 @@ def upload_status(
 async def send_chunk(
     upload_id: str,
     request: Request,
-    ctx: ContextDep,
+    ctx: UploadContextDep,
     db: DatabaseDep,
     settings: SettingsDep,
     tus_resumable: TusHeader = None,
@@ -156,7 +168,7 @@ async def send_chunk(
 @router.delete("/{upload_id}", status_code=status.HTTP_204_NO_CONTENT)
 def cancel_upload(
     upload_id: str,
-    ctx: ContextDep,
+    ctx: UploadContextDep,
     db: DatabaseDep,
     settings: SettingsDep,
     tus_resumable: TusHeader = None,
@@ -165,3 +177,24 @@ def cancel_upload(
     require_tus_version(tus_resumable)
     uploads.cancel_upload(db, ctx, settings, upload_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+tokens_router = APIRouter(prefix=f"{API_PREFIX}/cases", tags=["uploads"])
+
+
+@tokens_router.post("/{case_id}/upload-tokens", status_code=status.HTTP_201_CREATED)
+def issue_upload_token(
+    case_id: str,
+    ctx: ContextDep,
+    token: TokenDep,
+    db: DatabaseDep,
+    settings: SettingsDep,
+) -> UploadTokenResponse:
+    """Issue an upload token for one case. Needs a session token, never an upload token."""
+    issued = uploads.issue_upload_token(db, settings, ctx, session_token=token, case_id=case_id)
+    return UploadTokenResponse(
+        token=issued.token,
+        case_id=issued.case_id,
+        expires_at=format_timestamp(issued.expires_at),
+        idle_seconds=settings.upload_token_idle_seconds,
+    )

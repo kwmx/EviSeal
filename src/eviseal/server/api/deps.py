@@ -19,7 +19,7 @@ from eviseal.core.clock import Clock
 from eviseal.core.errors import AuthenticationError
 from eviseal.server.config import Settings
 from eviseal.server.db.session import Database
-from eviseal.server.services import identity
+from eviseal.server.services import identity, uploads
 from eviseal.server.services.context import RequestContext
 
 # auto_error=False lets a missing or non-bearer header reach our own 401 reply,
@@ -68,8 +68,28 @@ def get_request_context(
     return RequestContext(actor=actor, clock=clock)
 
 
+def get_upload_request_context(
+    request: Request, token: Annotated[str, Depends(get_bearer_token)]
+) -> RequestContext:
+    """Turn a session token or an upload token into a RequestContext.
+
+    Only the upload routes use this. An upload token gives a context limited
+    to its case; every other route takes session tokens only, so an upload
+    token there gets 401.
+
+    Raises:
+        AuthenticationError: If the token is unknown, ended or expired.
+    """
+    if uploads.is_upload_token(token):
+        return uploads.resolve_upload_token(
+            get_database(request), get_settings_from_app(request), get_clock(request), token
+        )
+    return get_request_context(request, token)
+
+
 SettingsDep = Annotated[Settings, Depends(get_settings_from_app)]
 DatabaseDep = Annotated[Database, Depends(get_database)]
 ClockDep = Annotated[Clock, Depends(get_clock)]
 TokenDep = Annotated[str, Depends(get_bearer_token)]
 ContextDep = Annotated[RequestContext, Depends(get_request_context)]
+UploadContextDep = Annotated[RequestContext, Depends(get_upload_request_context)]

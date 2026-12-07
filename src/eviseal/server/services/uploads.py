@@ -47,12 +47,13 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any, BinaryIO, Final, cast
 
-from sqlalchemy import CursorResult, func, select, update
+from sqlalchemy import CursorResult, delete, func, select, update
 from sqlalchemy.orm import Session
 
 from eviseal.contracts.api import UPLOAD_ID_PATTERN
 from eviseal.core.clock import Clock
 from eviseal.core.errors import (
+    AuthenticationError,
     AuthorizationError,
     ConflictError,
     InsufficientStorageError,
@@ -64,15 +65,27 @@ from eviseal.core.errors import (
 from eviseal.core.files import write_new_file
 from eviseal.core.records import IDENTIFIER_RULE, Role, is_identifier
 from eviseal.server.config import Settings
+from eviseal.server.db.models.identity import UploadToken, User, UserSession
 from eviseal.server.db.models.uploads import UploadSession
 from eviseal.server.db.session import Database
 from eviseal.server.services.cases import roles_on_case
-from eviseal.server.services.context import RequestContext
+from eviseal.server.services.context import Actor, RequestContext
+from eviseal.server.services.identity import token_hash
 
 logger = logging.getLogger(__name__)
 
 # token_urlsafe(24) gives 32 characters from A-Z, a-z, 0-9, '-' and '_'.
 UPLOAD_ID_BYTES: Final = 24
+
+# An upload token starts with this, so the upload routes can tell it from a
+# session token. The rest is 32 random bytes, URL-safe. The prefix and the
+# message below are not secrets.
+UPLOAD_TOKEN_PREFIX: Final = "upl_"  # noqa: S105
+UPLOAD_TOKEN_BYTES: Final = 32
+MAX_UPLOAD_TOKEN_LENGTH: Final = 128
+UPLOAD_TOKEN_INVALID_MESSAGE: Final = (
+    "This upload token is unknown, expired or no longer valid. Ask the frontend for a new one."  # noqa: S105
+)
 FILE_NAME_MAX_LENGTH: Final = 255
 SHA256_PATTERN: Final = re.compile(r"^[0-9a-f]{64}$")
 NOT_FOUND_MESSAGE: Final = "No such upload."
@@ -153,16 +166,7 @@ def create_upload(
     staged = staged_path(settings, upload_id)
     try:
         with db.scope() as session:
-            if Role.SEIZING_OFFICER not in roles_on_case(session, ctx.actor.username, case_id):
-                # Same reply whether or not the case exists, so the reply reveals nothing.
-                logger.warning(
-                    "Refused: %s tried to upload to case %s without the seizing officer role.",
-                    ctx.actor.username,
-                    case_id,
-                )
-                raise AuthorizationError(
-                    f"Only a seizing officer assigned to case {case_id} can upload evidence to it."
-                )
+            _require_uploader(session, ctx, case_id)
             expired_files = _purge_expired(session, settings, now)
             _check_free_space(session, upload_dir, settings, length)
             write_new_file(staged, b"", mode=0o600)
@@ -189,6 +193,115 @@ def create_upload(
     _delete_staged_files(expired_files)
     logger.info("Upload %s opened by %s for case %s.", upload_id, ctx.actor.username, case_id)
     return view
+
+
+@dataclass(frozen=True)
+class IssuedUploadToken:
+    """A new upload token. ``token`` is shown once and stored only as its hash."""
+
+    token: str
+    case_id: str
+    expires_at: datetime
+
+
+def is_upload_token(token: str) -> bool:
+    """Say whether a bearer token is an upload token rather than a session token."""
+    return token.startswith(UPLOAD_TOKEN_PREFIX)
+
+
+def issue_upload_token(
+    db: Database, settings: Settings, ctx: RequestContext, *, session_token: str, case_id: str
+) -> IssuedUploadToken:
+    """Issue an upload token for the caller and one case, tied to the caller's session.
+
+    The frontend server asks for it with the session token and hands only the
+    upload token to the browser's upload component (docs/uploads.md). The same
+    rule as opening an upload applies: only a seizing officer on the case.
+
+    Raises:
+        InvalidRequestError: If the case ID is malformed.
+        AuthorizationError: If the caller is not a seizing officer on the case,
+            or the case does not exist.
+    """
+    if not is_identifier(case_id):
+        raise InvalidRequestError(f"Case IDs use {IDENTIFIER_RULE}.")
+    now = ctx.clock.now()
+    token = UPLOAD_TOKEN_PREFIX + secrets.token_urlsafe(UPLOAD_TOKEN_BYTES)
+    expires_at = now + timedelta(seconds=settings.upload_token_idle_seconds)
+    with db.scope() as session:
+        _require_uploader(session, ctx, case_id)
+        # Drop this user's dead upload tokens so the table does not keep growing.
+        session.execute(
+            delete(UploadToken).where(
+                UploadToken.username == ctx.actor.username, UploadToken.expires_at <= now
+            )
+        )
+        session.add(
+            UploadToken(
+                token_hash=token_hash(token),
+                session_hash=token_hash(session_token),
+                username=ctx.actor.username,
+                case_id=case_id,
+                created_at=now,
+                expires_at=expires_at,
+            )
+        )
+    logger.info("Upload token issued to %s for case %s.", ctx.actor.username, case_id)
+    return IssuedUploadToken(token=token, case_id=case_id, expires_at=expires_at)
+
+
+def resolve_upload_token(
+    db: Database, settings: Settings, clock: Clock, token: str
+) -> RequestContext:
+    """Turn an upload token into a request context limited to its case.
+
+    The token must be live, its issuing session must still be live, and its
+    user active. Each use extends it by EVISEAL_UPLOAD_TOKEN_IDLE_SECONDS, and
+    so does each chunk that finishes (ChunkWriter.finish), so a slow chunk does
+    not leave it expired. It never outlives the issuing session, so a long
+    upload keeps working while an abandoned token soon stops. The context
+    carries no admin rights.
+
+    Raises:
+        AuthenticationError: If the token is unknown or expired, its session
+            ended, or its user is disabled.
+    """
+    if not is_upload_token(token) or len(token) > MAX_UPLOAD_TOKEN_LENGTH:
+        raise AuthenticationError(UPLOAD_TOKEN_INVALID_MESSAGE)
+    now = clock.now()
+    with db.scope() as session:
+        row = session.get(UploadToken, token_hash(token))
+        if row is None or now >= row.expires_at:
+            raise AuthenticationError(UPLOAD_TOKEN_INVALID_MESSAGE)
+        issuing = session.get(UserSession, row.session_hash)
+        if issuing is None or issuing.revoked_at is not None or now >= issuing.expires_at:
+            raise AuthenticationError(UPLOAD_TOKEN_INVALID_MESSAGE)
+        user = session.get(User, row.username)
+        if user is None or not user.is_active:
+            raise AuthenticationError(UPLOAD_TOKEN_INVALID_MESSAGE)
+        _extend_upload_token(session, settings, row.token_hash, now)
+        return RequestContext(
+            actor=Actor(username=user.username, is_admin=False),
+            clock=clock,
+            upload_case_id=row.case_id,
+            upload_token_hash=row.token_hash,
+        )
+
+
+def _extend_upload_token(session: Session, settings: Settings, hashed: str, now: datetime) -> None:
+    """Keep an upload token alive for another idle period, never past its session.
+
+    Does nothing if the token is gone or its issuing session has ended, and
+    never shortens a token's life.
+    """
+    row = session.get(UploadToken, hashed)
+    if row is None:
+        return
+    issuing = session.get(UserSession, row.session_hash)
+    if issuing is None or issuing.revoked_at is not None or now >= issuing.expires_at:
+        return
+    extended = min(now + timedelta(seconds=settings.upload_token_idle_seconds), issuing.expires_at)
+    row.expires_at = max(row.expires_at, extended)
 
 
 def get_upload(db: Database, ctx: RequestContext, upload_id: str) -> UploadView:
@@ -230,10 +343,19 @@ class ChunkWriter:
     """
 
     def __init__(
-        self, upload_id: str, handle: BinaryIO, start: int, max_bytes: int, length: int
+        self,
+        upload_id: str,
+        handle: BinaryIO,
+        start: int,
+        max_bytes: int,
+        length: int,
+        *,
+        token_hash: str | None = None,
     ) -> None:
         """Hold an open staging file positioned at ``start``. Use open_chunk instead."""
         self.upload_id = upload_id
+        # The upload token the chunk was sent with, if any, kept alive on finish.
+        self._token_hash = token_hash
         self._handle = handle
         self._start = start
         self._max_bytes = max_bytes
@@ -291,6 +413,10 @@ class ChunkWriter:
                 )
                 # An UPDATE returns a CursorResult, which reports matched rows.
                 changed = cast(CursorResult[Any], result).rowcount
+                if changed == 1 and self._token_hash is not None:
+                    # The chunk may have taken longer than the idle time, but
+                    # the upload was never idle: keep its token alive.
+                    _extend_upload_token(session, settings, self._token_hash, now)
             if changed != 1:
                 raise ConflictError("The upload offset changed while this chunk was written.")
             return new_offset
@@ -350,7 +476,9 @@ def open_chunk(
     except BaseException:
         _release_writer(upload_id)
         raise
-    return ChunkWriter(upload_id, handle, offset, content_length, length)
+    return ChunkWriter(
+        upload_id, handle, offset, content_length, length, token_hash=ctx.upload_token_hash
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -429,11 +557,43 @@ def _release_writer(upload_id: str) -> None:
 
 
 def _owned_row(session: Session, ctx: RequestContext, upload_id: str) -> UploadSession:
-    """Return a live upload owned by the caller, or raise NotFoundError."""
+    """Return a live upload owned by the caller, or raise NotFoundError.
+
+    An upload token reaches only uploads of its own case.
+    """
     row = session.get(UploadSession, upload_id) if UPLOAD_ID_PATTERN.fullmatch(upload_id) else None
     if row is None or row.owner != ctx.actor.username or row.expires_at <= ctx.clock.now():
         raise NotFoundError(NOT_FOUND_MESSAGE)
+    if ctx.upload_case_id is not None and row.case_id != ctx.upload_case_id:
+        raise NotFoundError(NOT_FOUND_MESSAGE)
     return row
+
+
+def _require_uploader(session: Session, ctx: RequestContext, case_id: str) -> None:
+    """Refuse anyone but a seizing officer on the case, and an upload token for another case.
+
+    The reply is the same whether or not the case exists, so it reveals nothing.
+
+    Raises:
+        AuthorizationError: If the caller may not upload to ``case_id``.
+    """
+    if ctx.upload_case_id is not None and ctx.upload_case_id != case_id:
+        logger.warning(
+            "Refused: %s used an upload token for case %s to upload to case %s.",
+            ctx.actor.username,
+            ctx.upload_case_id,
+            case_id,
+        )
+        raise AuthorizationError(f"This upload token is not for case {case_id}.")
+    if Role.SEIZING_OFFICER not in roles_on_case(session, ctx.actor.username, case_id):
+        logger.warning(
+            "Refused: %s tried to upload to case %s without the seizing officer role.",
+            ctx.actor.username,
+            case_id,
+        )
+        raise AuthorizationError(
+            f"Only a seizing officer assigned to case {case_id} can upload evidence to it."
+        )
 
 
 def _check_file_name(file_name: str) -> None:
