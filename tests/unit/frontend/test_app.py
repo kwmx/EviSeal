@@ -18,8 +18,15 @@ from streamlit.testing.v1 import AppTest
 
 from eviseal.client import api_client
 from eviseal.core import codec
+from eviseal.core.custody import CustodyEvent, append, entry_hash
 from eviseal.core.keys import KeyRole, generate_signing_key
-from eviseal.core.records import Checkpoint, GrantAction
+from eviseal.core.records import (
+    Checkpoint,
+    CustodyAction,
+    CustodyEntry,
+    CustodyResult,
+    GrantAction,
+)
 from eviseal.frontend import session
 
 APP = Path(api_client.__file__).parents[1] / "frontend" / "app.py"
@@ -68,6 +75,9 @@ class FakeBackend:
         self.bodies: dict[str, dict[str, object]] = {}
         self.recipients: list[dict[str, object]] = []
         self.export_status = 201
+        self.log: list[CustodyEntry] = []
+        self.chain_check: dict[str, object] | None = None
+        self.checkpoint_status = 201
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.requests.append((request.method, request.url.path))
@@ -108,6 +118,12 @@ class FakeBackend:
 
     def request_route(self, request: httpx.Request, path: str) -> httpx.Response:
         """Answer the request, decision, revocation, recipient and export routes."""
+        if path.endswith("/custody"):
+            return httpx.Response(200, json=self.custody_reply())
+        if path.endswith("/checkpoints"):
+            if self.checkpoint_status != 201:
+                return httpx.Response(self.checkpoint_status, json={"error": "x", "message": "No."})
+            return httpx.Response(201, json=json.loads(codec.canonicalize(CHECKPOINT)))
         if path.endswith("/recipients"):
             return httpx.Response(200, json={"recipients": self.recipients})
         if path.endswith("/exports"):
@@ -128,6 +144,17 @@ class FakeBackend:
             status = "approved" if body["decision"] == "approve" else "refused"
             return httpx.Response(200, json={"request": item_request(status), "approval": None})
         return httpx.Response(200, json=item_request("revoked", approval_id="apr-0001"))
+
+    def custody_reply(self) -> dict[str, object]:
+        return {
+            "case_id": "TEST-0001",
+            "entries": [
+                {"entry": json.loads(codec.canonicalize(entry)), "entry_hash": entry_hash(entry)}
+                for entry in self.log
+            ],
+            "latest_checkpoint": None,
+            "chain_check": self.chain_check,
+        }
 
 
 def item_request(
@@ -866,3 +893,120 @@ def test_no_receiving_team_says_who_to_ask(backend: FakeBackend) -> None:
 
     assert "No receiving team is named for this case yet." in html(app)
     assert release_button(app).disabled
+
+
+# ---------------------------------------------------------------------------
+# Custody log
+# ---------------------------------------------------------------------------
+
+SYSTEM_KEY = generate_signing_key("system-test", KeyRole.SYSTEM)
+VERIFIED_CHAIN = {
+    "check": "custody_chain",
+    "status": "Verified",
+    "reason": "ok",
+    "message": "The chain holds.",
+}
+
+
+def sample_log() -> list[CustodyEntry]:
+    events = [
+        (CustodyAction.INTAKE, CustodyResult.SUCCESS, "test-officer", {"sha256": "ab" * 32}),
+        (CustodyAction.REQUEST, CustodyResult.SUCCESS, "test-user", {"permitted_action": "export"}),
+        (CustodyAction.APPROVE, CustodyResult.DENIED, "test-user", {"permitted_action": "export"}),
+        (CustodyAction.EXPORT, CustodyResult.SUCCESS, "test-user", {"recipient": HOSTILE_TITLE}),
+    ]
+    log: list[CustodyEntry] = []
+    for action, result, actor, details in events:
+        event = CustodyEvent(
+            case_id="TEST-0001",
+            time="2026-12-07T09:30:00Z",
+            actor=actor,
+            action=action,
+            result=result,
+            item_id="item-0000000000a1",
+            version=1,
+            request_id=None,
+            details=details,
+        )
+        log.append(append(log, event, SYSTEM_KEY))
+    return log
+
+
+def open_log(backend: FakeBackend, role: str = "investigator") -> AppTest:
+    backend.roles["TEST-0001"] = [role]
+    app = sign_in(start())
+    app.button(key="open-TEST-0001").click()
+    app = app.run()
+    app.sidebar.button(key="nav-custody-log").click()
+    return app.run()
+
+
+def test_the_log_lists_entries_newest_first(backend: FakeBackend) -> None:
+    backend.log = sample_log()
+    backend.chain_check = VERIFIED_CHAIN
+
+    app = open_log(backend)
+
+    assert not app.exception
+    page = html(app)
+    assert "Entries 1 to 4 link correctly" in page
+    assert page.index("Exported to") < page.index("Registered evidence")
+    assert "Tried to approve an export" in page
+    assert "Asked for an export" in page
+    assert "<b>Escaping check</b>" not in page
+    assert "&lt;b&gt;Escaping check&lt;/b&gt;" in page
+    assert "No checkpoint has been issued for this case yet." in page
+    assert app.get("download_button")
+
+
+def test_the_log_filters_by_result(backend: FakeBackend) -> None:
+    backend.log = sample_log()
+    app = open_log(backend)
+
+    app.selectbox(key="log-result-TEST-0001").select("Refused")
+    app = app.run()
+
+    page = html(app)
+    assert "Tried to approve an export" in page
+    assert "Registered evidence" not in page
+
+
+def test_a_broken_chain_is_shown(backend: FakeBackend) -> None:
+    backend.log = sample_log()
+    backend.chain_check = {**VERIFIED_CHAIN, "status": "Failed", "reason": "C2"}
+
+    app = open_log(backend)
+
+    assert "An entry is missing, changed or unsigned." in html(app)
+
+
+def test_an_empty_log_says_so(backend: FakeBackend) -> None:
+    app = open_log(backend)
+
+    assert "The log has no entries yet." in html(app)
+    assert not app.get("download_button")
+
+
+def test_only_a_team_lead_can_issue_a_checkpoint(backend: FakeBackend) -> None:
+    backend.log = sample_log()
+    app = open_log(backend)
+    assert "issue-checkpoint-TEST-0001" not in {button.key for button in app.button}
+
+    app = open_log(backend, role="leader")
+    app.button(key="issue-checkpoint-TEST-0001").click()
+    app = app.run()
+
+    assert not app.exception
+    assert "Checkpoint issued at entry 9." in html(app)
+    assert len(app.get("download_button")) == 2
+
+
+def test_a_refused_checkpoint_says_nothing_was_signed(backend: FakeBackend) -> None:
+    backend.log = sample_log()
+    backend.checkpoint_status = 403
+    app = open_log(backend, role="leader")
+
+    app.button(key="issue-checkpoint-TEST-0001").click()
+    app = app.run()
+
+    assert session.CHECKPOINT_REFUSED in html(app)

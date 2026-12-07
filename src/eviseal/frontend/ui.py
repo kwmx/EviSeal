@@ -24,8 +24,22 @@ from html import escape
 from pathlib import Path
 from typing import Final, Literal
 
-from eviseal.contracts.api import ExportResponse, ItemRequestView, ItemVersionView
-from eviseal.core.records import Coverage, GrantAction, Role
+from eviseal.contracts.api import (
+    CustodyLogEntry,
+    ExportResponse,
+    ItemRequestView,
+    ItemVersionView,
+)
+from eviseal.core.records import (
+    Checkpoint,
+    Coverage,
+    CustodyAction,
+    CustodyEntry,
+    CustodyResult,
+    GrantAction,
+    Role,
+)
+from eviseal.core.results import CheckResult, CheckStatus
 
 ROLE_LABELS: Final[dict[Role, str]] = {
     Role.SEIZING_OFFICER: "Seizing officer",
@@ -640,3 +654,163 @@ def export_result_html(result: ExportResponse, recipient: str) -> str:
 def checkpoint_file_name(result: ExportResponse) -> str:
     """Return the download name of an export's checkpoint file."""
     return f"checkpoint-{result.case_id}-{result.transfer_id}.json"
+
+
+# ---------------------------------------------------------------------------
+# Custody log (mockup custody-log.html)
+# ---------------------------------------------------------------------------
+
+LOG_TITLE: Final = "Custody log"
+LOG_SUBTITLE: Final = (
+    "Every action on this case, in order. Each entry is signed and carries the hash of the "
+    "entry before it, so a removed or edited entry breaks the chain."
+)
+FIRST_ENTRY_NOTE: Final = "The first entry links to 64 zeros because nothing comes before it."
+LOG_ACTIONS: Final[dict[str, frozenset[CustodyAction]]] = {
+    "All actions": frozenset(CustodyAction),
+    "Intake": frozenset({CustodyAction.INTAKE, CustodyAction.INDEX}),
+    "Request": frozenset({CustodyAction.REQUEST}),
+    "Approval or refusal": frozenset({CustodyAction.APPROVE, CustodyAction.REFUSE}),
+    "Release": frozenset({CustodyAction.RELEASE_COPY}),
+    "Export": frozenset({CustodyAction.EXPORT}),
+}
+LOG_RESULTS: Final[dict[str, frozenset[CustodyResult]]] = {
+    "Any result": frozenset(CustodyResult),
+    "Done": frozenset({CustodyResult.SUCCESS}),
+    "Refused": frozenset({CustodyResult.DENIED}),
+    "Failed": frozenset({CustodyResult.FAILED}),
+}
+ALL_ITEMS: Final = "All items"
+
+_RESULT_HTML: Final[dict[CustodyResult, str]] = {
+    CustodyResult.SUCCESS: '<span class="es-badge es-badge--ok">Done</span>',
+    CustodyResult.DENIED: '<span class="es-badge es-badge--no">Refused</span>',
+    CustodyResult.FAILED: '<span class="es-badge es-badge--no">Failed</span>',
+}
+# What a grant action reads as after a verb: "Asked for a download".
+_GRANT_OBJECTS: Final[dict[str, str]] = {
+    GrantAction.ACCESS: "access to the contents",
+    GrantAction.DOWNLOAD: "a download",
+    GrantAction.EXPORT: "an export",
+}
+# Detail keys the backend writes (approval.REQUESTED_ACTION_DETAIL and the
+# services' own constants); the frontend cannot import server code.
+_ACTION_DETAIL: Final = "permitted_action"
+_APPROVAL_DETAIL: Final = "approval_id"
+_RECIPIENT_DETAIL: Final = "recipient"
+_COVERAGE_DETAIL: Final = "coverage"
+
+
+def custody_event_text(entry: CustodyEntry) -> str:
+    """Return what happened in one entry, as the log's What happened column says it."""
+    done = entry.result is CustodyResult.SUCCESS
+    granted = _GRANT_OBJECTS.get(str(entry.details.get(_ACTION_DETAIL)), "a copy")
+    action = entry.action
+    if action is CustodyAction.INTAKE:
+        return (
+            "Registered evidence and received an intake certificate"
+            if done
+            else ("Tried to register evidence")
+        )
+    if action is CustodyAction.INDEX:
+        coverage = entry.details.get(_COVERAGE_DETAIL)
+        return (
+            f"Indexed the files in the image, coverage {coverage}"
+            if coverage
+            else ("Indexed the files in the image")
+        )
+    if action is CustodyAction.REQUEST:
+        return f"Asked for {granted}" if done else f"Tried to ask for {granted}"
+    if action is CustodyAction.APPROVE:
+        return f"Approved {granted}" if done else f"Tried to approve {granted}"
+    if action is CustodyAction.REFUSE and _APPROVAL_DETAIL in entry.details:
+        return f"Withdrew the approval of {granted}" if done else "Tried to withdraw an approval"
+    if action is CustodyAction.REFUSE:
+        return f"Refused {granted}" if done else f"Tried to refuse {granted}"
+    if action is CustodyAction.RELEASE_COPY:
+        return "Released a working copy" if done else "Tried to download a working copy"
+    recipient = entry.details.get(_RECIPIENT_DETAIL)
+    if done:
+        return f"Exported to {recipient}" if recipient else "Exported a signed ZIP"
+    return "Tried to export"
+
+
+def item_label(entry: CustodyEntry) -> str:
+    """Return the item an entry is about, as "item-... v1", or "" for a case-wide entry."""
+    if entry.item_id is None:
+        return ""
+    return entry.item_id if entry.version is None else f"{entry.item_id} v{entry.version}"
+
+
+def custody_table_html(rows: Iterable[CustodyLogEntry]) -> str:
+    """Return the log table, newest entry first, every value escaped."""
+    body = []
+    for row in sorted(rows, key=lambda row: row.entry.entry_number, reverse=True):
+        entry = row.entry
+        item = item_label(entry).replace(" v", f" {_MIDDLE_DOT} v")
+        body.append(
+            "<tr>"
+            f'<td class="es-num es-mono">{entry.entry_number}</td>'
+            f"<td>{escape(format_time(entry.time))}</td>"
+            f"<td>{escape(entry.actor)}</td>"
+            f"<td>{escape(custody_event_text(entry))}</td>"
+            f'<td><span class="es-mono">{escape(item)}</span></td>'
+            f"<td>{_RESULT_HTML[entry.result]}</td>"
+            f'<td><span class="es-hash" title="{escape(row.entry_hash)}">'
+            f"{escape(short_hash(row.entry_hash))}</span></td>"
+            "</tr>"
+        )
+    return (
+        '<div class="es-card"><div class="es-table-wrap"><table class="es-table"><thead><tr>'
+        '<th scope="col" class="es-num">Entry</th><th scope="col">Time (UTC)</th>'
+        '<th scope="col">Who</th><th scope="col">What happened</th><th scope="col">Item</th>'
+        '<th scope="col">Result</th><th scope="col">Entry hash</th></tr></thead>'
+        f"<tbody>{''.join(body)}</tbody></table></div></div>"
+    )
+
+
+def chain_card_html(check: CheckResult | None, count: int) -> str:
+    """Return the Chain card: the backend's check of the whole log."""
+    if check is None:
+        status, text = "", "The log has no entries yet."
+    elif check.status is CheckStatus.VERIFIED:
+        status = '<span class="es-badge es-badge--ok">Verified</span>'
+        text = f"Entries 1 to {count} link correctly" if count > 1 else "Entry 1 is signed"
+    elif check.status is CheckStatus.FAILED:
+        status = '<span class="es-badge es-badge--no">Failed</span>'
+        text = "An entry is missing, changed or unsigned. Tell your case administrator."
+    else:
+        status = '<span class="es-badge">Inconclusive</span>'
+        text = "eviSeal could not check every entry."
+    return (
+        '<div class="es-card"><div class="es-card-b es-stack">'
+        '<span class="es-small es-muted">Chain</span>'
+        f'<div class="es-row">{status}<span>{escape(text)}</span></div></div></div>'
+    )
+
+
+def checkpoint_card_html(checkpoint: Checkpoint | None) -> str:
+    """Return the Latest checkpoint card."""
+    if checkpoint is None:
+        inner = "<span>No checkpoint has been issued for this case yet.</span>"
+    else:
+        inner = (
+            f"<span>Entry {checkpoint.entry_number}, issued "
+            f"{escape(format_time(checkpoint.issue_time))}</span>"
+            f'<span class="es-hash">{escape(checkpoint.entry_hash)}</span>'
+        )
+    return (
+        '<div class="es-card"><div class="es-card-b es-stack">'
+        '<span class="es-small es-muted">Latest checkpoint</span>'
+        f'<div class="es-row">{inner}</div></div></div>'
+    )
+
+
+def log_file_name(case_id: str) -> str:
+    """Return the download name of a case's signed log."""
+    return f"custody-log-{case_id}.jsonl"
+
+
+def new_checkpoint_file_name(checkpoint: Checkpoint) -> str:
+    """Return the download name of a checkpoint issued from the log screen."""
+    return f"checkpoint-{checkpoint.case_id}-entry-{checkpoint.entry_number}.json"

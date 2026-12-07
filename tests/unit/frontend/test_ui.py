@@ -9,8 +9,15 @@ from collections.abc import Callable
 
 import pytest
 
-from eviseal.contracts.api import ItemRequestView, ItemVersionView
-from eviseal.core.records import Coverage, GrantAction, Role
+from eviseal.contracts.api import CustodyLogEntry, ItemRequestView, ItemVersionView
+from eviseal.core.records import (
+    Coverage,
+    CustodyAction,
+    CustodyEntry,
+    CustodyResult,
+    GrantAction,
+    Role,
+)
 from eviseal.frontend import ui
 from eviseal.frontend.ui import Banner, Screen
 
@@ -489,3 +496,81 @@ def test_an_unknown_request_status_shows_as_a_plain_escaped_badge() -> None:
     html = ui.request_status_html("<b>expired</b>")
 
     assert html == '<span class="es-badge es-badge--plain">&lt;b&gt;expired&lt;/b&gt;</span>'
+
+
+# ---------------------------------------------------------------------------
+# Custody log
+# ---------------------------------------------------------------------------
+
+
+def log_entry(
+    action: CustodyAction, result: CustodyResult, details: dict[str, str] | None = None
+) -> CustodyEntry:
+    return CustodyEntry(
+        case_id="TEST-0001",
+        entry_number=2,
+        previous_entry_hash="00" * 32,
+        time="2026-12-07T09:30:00Z",
+        actor="test-user",
+        action=action,
+        result=result,
+        item_id="item-0000000000a1",
+        version=1,
+        request_id=None,
+        details=details or {},
+        signer_key_id="system-test",
+    )
+
+
+DONE = CustodyResult.SUCCESS
+DENIED = CustodyResult.DENIED
+
+
+@pytest.mark.parametrize(
+    ("action", "result", "details", "text"),
+    [
+        (CustodyAction.INTAKE, DONE, {}, "Registered evidence and received an intake certificate"),
+        (CustodyAction.INTAKE, CustodyResult.FAILED, {}, "Tried to register evidence"),
+        (
+            CustodyAction.INDEX,
+            DONE,
+            {"coverage": "complete"},
+            "Indexed the files in the image, coverage complete",
+        ),
+        (CustodyAction.REQUEST, DONE, {"permitted_action": "download"}, "Asked for a download"),
+        (
+            CustodyAction.REQUEST,
+            DENIED,
+            {"permitted_action": "access"},
+            "Tried to ask for access to the contents",
+        ),
+        (CustodyAction.APPROVE, DONE, {"permitted_action": "export"}, "Approved an export"),
+        (CustodyAction.REFUSE, DONE, {"permitted_action": "export"}, "Refused an export"),
+        (
+            CustodyAction.REFUSE,
+            DONE,
+            {"permitted_action": "download", "approval_id": "apr-0001"},
+            "Withdrew the approval of a download",
+        ),
+        (CustodyAction.RELEASE_COPY, DONE, {}, "Released a working copy"),
+        (CustodyAction.RELEASE_COPY, DENIED, {}, "Tried to download a working copy"),
+        (CustodyAction.EXPORT, DONE, {"recipient": "lab-b"}, "Exported to lab-b"),
+        (CustodyAction.EXPORT, DENIED, {}, "Tried to export"),
+        (CustodyAction.APPROVE, DONE, {"permitted_action": "unknown"}, "Approved a copy"),
+    ],
+)
+def test_custody_event_text(
+    action: CustodyAction, result: CustodyResult, details: dict[str, str], text: str
+) -> None:
+    assert ui.custody_event_text(log_entry(action, result, details)) == text
+
+
+def test_the_log_table_escapes_details_and_shortens_hashes() -> None:
+    entry = log_entry(CustodyAction.EXPORT, DONE, {"recipient": "<script>x</script>"})
+    row = CustodyLogEntry(entry=entry, entry_hash="ab" * 32)
+
+    table = ui.custody_table_html([row])
+
+    assert "<script>" not in table
+    assert "&lt;script&gt;" in table
+    assert ui.short_hash("ab" * 32) in table

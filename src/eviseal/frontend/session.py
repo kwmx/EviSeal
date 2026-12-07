@@ -1,4 +1,4 @@
-"""Sign-in, cases, evidence, requests and exports, as the frontend asks the backend.
+"""Sign-in, cases, evidence, requests, exports and the custody log, from the backend.
 
 These functions call ``eviseal.client`` and turn its errors into the sentences
 the screens show. They never import Streamlit, so tests drive them with a mock
@@ -20,6 +20,7 @@ from eviseal.contracts.api import (
     MAX_EXPORT_ITEMS,
     REQUEST_NOTE_MAX_LENGTH,
     CaseSummary,
+    CustodyLogResponse,
     ExportItemCreate,
     ExportResponse,
     ItemRequestView,
@@ -28,7 +29,7 @@ from eviseal.contracts.api import (
     SessionResponse,
 )
 from eviseal.core.errors import EvisealError
-from eviseal.core.records import GrantAction
+from eviseal.core.records import Checkpoint, GrantAction
 
 # The sign-in request refuses longer values (contracts.api.LoginRequest), so the
 # form stops people typing more.
@@ -131,6 +132,23 @@ EXPORT_INVALID: Final = (
 )
 EXPORT_FAILED: Final = (
     "eviSeal could not build the export. No ZIP was released. Try again, and if it keeps "
+    "happening, tell your case administrator."
+)
+
+LOG_REFUSED: Final = (
+    "You no longer have access to this case's custody log. Open Cases to see the cases "
+    "assigned to you."
+)
+LOG_FAILED: Final = (
+    "eviSeal could not load the custody log. Try again, and if it keeps happening, "
+    "tell your case administrator."
+)
+CHECKPOINT_REFUSED: Final = (
+    "eviSeal refused to issue a checkpoint because only a team lead on this case can. "
+    "Nothing was signed."
+)
+CHECKPOINT_FAILED: Final = (
+    "eviSeal could not issue a checkpoint. Nothing was signed. Try again, and if it keeps "
     "happening, tell your case administrator."
 )
 
@@ -383,6 +401,32 @@ def export_items(
             invalid=EXPORT_INVALID,
             failed=EXPORT_FAILED,
         ) from exc
+
+
+def custody_log(client: EvisealClient, case_id: str) -> CustodyLogResponse:
+    """Return the case's whole signed custody log, its chain status and latest checkpoint.
+
+    Raises:
+        FrontendError: With ``session_ended`` set if the backend no longer
+            accepts the session, otherwise if the log could not be loaded or
+            the person may no longer see it.
+    """
+    try:
+        return client.custody_log(case_id)
+    except EvisealError as exc:
+        raise _error_for(exc, refused=LOG_REFUSED, missing=LOG_REFUSED, failed=LOG_FAILED) from exc
+
+
+def issue_checkpoint(client: EvisealClient, case_id: str) -> Checkpoint:
+    """Have the backend sign a checkpoint for the log's newest entry (team leads only).
+
+    Raises:
+        FrontendError: If the backend refused or could not sign one.
+    """
+    try:
+        return client.issue_checkpoint(case_id)
+    except EvisealError as exc:
+        raise _error_for(exc, refused=CHECKPOINT_REFUSED, failed=CHECKPOINT_FAILED) from exc
 
 
 def backend_version(client: EvisealClient) -> str | None:
