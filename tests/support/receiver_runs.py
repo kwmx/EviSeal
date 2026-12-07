@@ -3,7 +3,8 @@
 verify calls run_verify with receiver inputs that trust N1's server keys and a
 fixed clock five minutes after N1's checkpoint. published and only_run read
 the reports and receipts from the store's published folder, and row picks one
-check's row from a report. rewrite_zip copies a ZIP member by member, so a
+check's row from a report, and decided checks a scenario's decision and the
+row of the check that owns it. rewrite_zip copies a ZIP member by member, so a
 test can change or drop one member and keep the rest byte for byte.
 
 Owner: Saeed Alzahrani (@salza93), tasks SAE-3 and SAE-7
@@ -14,15 +15,24 @@ import zipfile
 from collections.abc import Mapping
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import Final
 
 from eviseal.cli.store import PUBLISHED_FOLDER, RECEIPT_FILE, REPORT_FILE
 from eviseal.cli.verifier import run_verify
 from eviseal.core import codec
 from eviseal.core.clock import FixedClock, parse_timestamp
 from eviseal.core.records import Receipt, VerificationReport
-from eviseal.core.results import CheckResult, ExitCode
+from eviseal.core.results import CheckResult, CheckStatus, Decision, ExitCode
 from support.policies import ReceiverFiles
+from support.scenarios import expected_outcome
 from support.transfers import N1Transfer
+
+# The status of the owning check's row for each expected decision.
+STATUS_FOR: Final = {
+    "Accept": CheckStatus.VERIFIED,
+    "Hold": CheckStatus.INCONCLUSIVE,
+    "Reject": CheckStatus.FAILED,
+}
 
 
 def run_time(n1: N1Transfer) -> datetime:
@@ -85,3 +95,15 @@ def rewrite_zip(source: Path, target: Path, changes: Mapping[str, bytes | None])
             if data is not None:
                 new.writestr(info, data)
     return target
+
+
+def decided(
+    scenario: str, exit_code: ExitCode, store_dir: Path, check: str, reason: str
+) -> VerificationReport:
+    """Assert the scenario's expected decision and the owning check's row; return the report."""
+    expected = Decision(expected_outcome(scenario))
+    report, _ = only_run(store_dir)
+    assert (exit_code, report.decision) == (expected.exit_code, expected)
+    result = row(report, check)
+    assert (result.status, result.reason) == (STATUS_FOR[expected], reason), result.message
+    return report
