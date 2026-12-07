@@ -1,4 +1,4 @@
-"""Tests for the frontend's sign-in, sign-out and case list calls.
+"""Tests for the frontend's sign-in, case list, evidence and request calls.
 
 Owner: Adel Alrashdi (@adel14saad), task ADL-5
 Design: A4 view 13, UI kit AGENTS.md section 5 (Wording)
@@ -10,7 +10,8 @@ import httpx
 import pytest
 
 from eviseal.client.api_client import EvisealClient
-from eviseal.core.records import Role
+from eviseal.contracts.api import REQUEST_NOTE_MAX_LENGTH, ItemRequestView, ItemVersionView
+from eviseal.core.records import GrantAction, Role
 from eviseal.frontend import session
 from eviseal.frontend.session import FrontendError
 
@@ -243,3 +244,269 @@ def test_backend_version_reads_health() -> None:
 def test_backend_version_is_none_when_the_backend_fails(transport: httpx.MockTransport) -> None:
     with client_for(transport) as client:
         assert session.backend_version(client) is None
+
+
+# ---------------------------------------------------------------------------
+# Requests
+# ---------------------------------------------------------------------------
+
+ITEM = ItemVersionView.model_validate(
+    {
+        "case_id": "TEST-0001",
+        "item_id": "item-0000000000a1",
+        "version": 2,
+        "file_name": "phone.img",
+        "size": 4096,
+        "sha256": "0" * 64,
+        "officer": "test-officer",
+        "intake_time": "2026-12-07T09:30:00Z",
+        "coverage": "opaque",
+        "acquisition_details": None,
+    }
+)
+
+
+def request_body(status: str = "pending", approval_id: str | None = None) -> dict[str, object]:
+    return {
+        "request_id": "req-0001",
+        "case_id": "TEST-0001",
+        "item_id": "item-0000000000a1",
+        "version": 2,
+        "action": "download",
+        "reason": "Check the file list.",
+        "requester": "test-investigator",
+        "requested_at": "2026-12-07T10:00:00Z",
+        "status": status,
+        "decided_by": None,
+        "decided_at": None,
+        "decision_note": None,
+        "approval_id": approval_id,
+        "revoked_by": None,
+        "revoked_at": None,
+        "revocation_reason": None,
+    }
+
+
+REQUEST = ItemRequestView.model_validate(request_body())
+APPROVED = ItemRequestView.model_validate(request_body("approved", "apr-0001"))
+
+
+class Recorder:
+    """A mock transport that keeps each request and gives one reply."""
+
+    def __init__(self, status: int, body: object) -> None:
+        self.seen: list[httpx.Request] = []
+        self.status = status
+        self.body = body
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.seen.append(request)
+        return httpx.Response(self.status, json=self.body)
+
+    def client(self) -> EvisealClient:
+        return client_for(httpx.MockTransport(self), token="t")
+
+    def sent(self) -> dict[str, object]:
+        body: dict[str, object] = json.loads(self.seen[-1].content)
+        return body
+
+
+def test_request_item_sends_one_version_and_one_action() -> None:
+    backend = Recorder(201, request_body())
+
+    with backend.client() as client:
+        made = session.request_item(client, ITEM, GrantAction.EXPORT, "  For Lab B.  ")
+
+    assert made.request_id == "req-0001"
+    assert backend.seen[-1].url.path == "/api/v1/cases/TEST-0001/requests"
+    assert backend.sent() == {
+        "item_id": "item-0000000000a1",
+        "version": 2,
+        "action": "export",
+        "reason": "For Lab B.",
+    }
+
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        ("", session.REQUEST_NEEDS_REASON),
+        ("   ", session.REQUEST_NEEDS_REASON),
+        ("x" * (REQUEST_NOTE_MAX_LENGTH + 1), session.TEXT_TOO_LONG),
+    ],
+)
+def test_request_item_checks_the_reason_before_sending(text: str, message: str) -> None:
+    backend = Recorder(201, request_body())
+
+    with backend.client() as client, pytest.raises(FrontendError) as caught:
+        session.request_item(client, ITEM, GrantAction.DOWNLOAD, text)
+
+    assert caught.value.message == message
+    assert backend.seen == []
+
+
+@pytest.mark.parametrize(
+    ("status", "message"),
+    [
+        (403, session.REQUEST_REFUSED),
+        (404, session.ITEM_GONE),
+        (409, session.REQUEST_PENDING),
+        (422, session.TEXT_REFUSED),
+        (500, session.REQUEST_FAILED),
+    ],
+)
+def test_request_item_failures(status: int, message: str) -> None:
+    with (
+        client_for(replying(status, error_body("problem")), token="t") as client,
+        pytest.raises(FrontendError) as caught,
+    ):
+        session.request_item(client, ITEM, GrantAction.DOWNLOAD, "Reason.")
+
+    assert caught.value.message == message
+    assert not caught.value.session_ended
+    assert BACKEND not in caught.value.message
+
+
+def test_request_calls_end_a_refused_session() -> None:
+    with (
+        client_for(replying(401, error_body("unauthenticated")), token="old") as client,
+        pytest.raises(FrontendError) as caught,
+    ):
+        session.case_requests(client, "TEST-0001", "mine")
+
+    assert caught.value.session_ended
+    assert caught.value.message == session.SESSION_ENDED
+
+
+def test_request_calls_with_the_backend_down() -> None:
+    with client_for(unreachable(), token="t") as client, pytest.raises(FrontendError) as caught:
+        session.case_requests(client, "TEST-0001", "waiting")
+
+    assert caught.value.message == session.BACKEND_DOWN
+
+
+def test_case_requests_asks_for_one_list() -> None:
+    backend = Recorder(200, {"requests": [request_body()]})
+
+    with backend.client() as client:
+        lists = session.case_requests(client, "TEST-0001", "waiting")
+
+    assert [request.request_id for request in lists] == ["req-0001"]
+    assert backend.seen[-1].url.params["view"] == "waiting"
+
+
+@pytest.mark.parametrize(
+    ("status", "message"), [(403, session.REQUESTS_REFUSED), (500, session.REQUESTS_FAILED)]
+)
+def test_case_requests_failures(status: int, message: str) -> None:
+    with (
+        client_for(replying(status, error_body("problem")), token="t") as client,
+        pytest.raises(FrontendError) as caught,
+    ):
+        session.case_requests(client, "TEST-0001", "mine")
+
+    assert caught.value.message == message
+
+
+def test_an_approval_without_a_note_sends_none() -> None:
+    backend = Recorder(200, {"request": request_body("approved", "apr-0001"), "approval": None})
+
+    with backend.client() as client:
+        decided = session.decide_request(client, REQUEST, approve=True, note="   ")
+
+    assert decided.status == "approved"
+    assert backend.seen[-1].url.path == "/api/v1/cases/TEST-0001/requests/req-0001/decision"
+    assert backend.sent() == {"decision": "approve", "note": None}
+
+
+def test_a_refusal_sends_its_reason() -> None:
+    backend = Recorder(200, {"request": request_body("refused"), "approval": None})
+
+    with backend.client() as client:
+        session.decide_request(client, REQUEST, approve=False, note=" Wrong version. ")
+
+    assert backend.sent() == {"decision": "refuse", "note": "Wrong version."}
+
+
+def test_a_refusal_needs_a_reason() -> None:
+    backend = Recorder(200, {})
+
+    with backend.client() as client, pytest.raises(FrontendError) as caught:
+        session.decide_request(client, REQUEST, approve=False, note=" ")
+
+    assert caught.value.message == session.REFUSAL_NEEDS_REASON
+    assert backend.seen == []
+
+
+def test_an_approval_note_has_the_same_limit() -> None:
+    backend = Recorder(200, {})
+
+    with backend.client() as client, pytest.raises(FrontendError) as caught:
+        session.decide_request(
+            client, REQUEST, approve=True, note="x" * (REQUEST_NOTE_MAX_LENGTH + 1)
+        )
+
+    assert caught.value.message == session.TEXT_TOO_LONG
+    assert backend.seen == []
+
+
+@pytest.mark.parametrize(
+    ("status", "message"),
+    [
+        (403, session.DECISION_REFUSED),
+        (404, session.DECISION_CONFLICT),
+        (409, session.DECISION_CONFLICT),
+        (500, session.DECISION_FAILED),
+    ],
+)
+def test_decision_failures(status: int, message: str) -> None:
+    with (
+        client_for(replying(status, error_body("problem")), token="t") as client,
+        pytest.raises(FrontendError) as caught,
+    ):
+        session.decide_request(client, REQUEST, approve=True, note="")
+
+    assert caught.value.message == message
+
+
+def test_withdraw_approval_sends_the_reason_for_the_grant() -> None:
+    backend = Recorder(200, request_body("revoked", "apr-0001"))
+
+    with backend.client() as client:
+        withdrawn = session.withdraw_approval(client, APPROVED, "Wrong version.")
+
+    assert withdrawn.status == "revoked"
+    assert backend.seen[-1].url.path == "/api/v1/cases/TEST-0001/approvals/apr-0001/revocation"
+    assert backend.sent() == {"reason": "Wrong version."}
+
+
+def test_withdrawal_needs_a_reason_and_a_grant() -> None:
+    backend = Recorder(200, {})
+
+    with backend.client() as client:
+        with pytest.raises(FrontendError) as caught:
+            session.withdraw_approval(client, APPROVED, "")
+        assert caught.value.message == session.WITHDRAWAL_NEEDS_REASON
+        with pytest.raises(FrontendError) as caught:
+            session.withdraw_approval(client, REQUEST, "Reason.")
+        assert caught.value.message == session.WITHDRAWAL_CONFLICT
+
+    assert backend.seen == []
+
+
+@pytest.mark.parametrize(
+    ("status", "message"),
+    [
+        (403, session.WITHDRAWAL_REFUSED),
+        (409, session.WITHDRAWAL_CONFLICT),
+        (500, session.WITHDRAWAL_FAILED),
+    ],
+)
+def test_withdrawal_failures(status: int, message: str) -> None:
+    with (
+        client_for(replying(status, error_body("problem")), token="t") as client,
+        pytest.raises(FrontendError) as caught,
+    ):
+        session.withdraw_approval(client, APPROVED, "Reason.")
+
+    assert caught.value.message == message

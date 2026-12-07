@@ -1,4 +1,4 @@
-"""Sign-in, sign-out and the case list, as the frontend asks the backend for them.
+"""Sign-in, cases, evidence and requests, as the frontend asks the backend for them.
 
 These functions call ``eviseal.client`` and turn its errors into the sentences
 the screens show. They never import Streamlit, so tests drive them with a mock
@@ -16,8 +16,15 @@ from contextlib import suppress
 from typing import Final
 
 from eviseal.client.api_client import ApiError, BackendUnavailableError, EvisealClient
-from eviseal.contracts.api import CaseSummary, ItemVersionView, SessionResponse
+from eviseal.contracts.api import (
+    REQUEST_NOTE_MAX_LENGTH,
+    CaseSummary,
+    ItemRequestView,
+    ItemVersionView,
+    SessionResponse,
+)
 from eviseal.core.errors import EvisealError
+from eviseal.core.records import GrantAction
 
 # The sign-in request refuses longer values (contracts.api.LoginRequest), so the
 # form stops people typing more.
@@ -45,6 +52,57 @@ ITEMS_REFUSED: Final = (
 )
 ITEMS_FAILED: Final = (
     "eviSeal could not load this case's evidence. Try again, and if it keeps happening, "
+    "tell your case administrator."
+)
+
+REQUEST_NEEDS_REASON: Final = "Give a reason so the team lead knows why you need it."
+REFUSAL_NEEDS_REASON: Final = "Give a reason so the requester knows what to change."
+WITHDRAWAL_NEEDS_REASON: Final = "Give a reason so the requester knows why the approval ended."
+TEXT_TOO_LONG: Final = f"Keep it to {REQUEST_NOTE_MAX_LENGTH} characters or fewer."
+TEXT_REFUSED: Final = (
+    "eviSeal could not accept that text. Remove any special or control characters and try again."
+)
+REQUEST_PENDING: Final = (
+    "You already asked for this, and the request is waiting for a team lead. "
+    "Open Requests to see it."
+)
+ITEM_GONE: Final = "That item version is no longer in this case. Nothing was requested."
+REQUEST_REFUSED: Final = (
+    "eviSeal refused the request because you are no longer an investigator or team lead "
+    "on this case. Nothing was released, and the attempt was logged."
+)
+REQUEST_FAILED: Final = (
+    "eviSeal could not send your request. Try again, and if it keeps happening, "
+    "tell your case administrator."
+)
+REQUESTS_REFUSED: Final = (
+    "You no longer have access to this case's requests. Open Cases to see the cases "
+    "assigned to you."
+)
+REQUESTS_FAILED: Final = (
+    "eviSeal could not load this case's requests. Try again, and if it keeps happening, "
+    "tell your case administrator."
+)
+DECISION_REFUSED: Final = (
+    "eviSeal refused the decision because only another team lead on this case can make it. "
+    "Nothing was released, and the attempt was logged."
+)
+DECISION_CONFLICT: Final = (
+    "This request can't take that decision any more. Someone else may have decided it, or "
+    "the requester may have left the case, in which case it can only be refused. "
+    "The list now shows where it stands."
+)
+DECISION_FAILED: Final = (
+    "eviSeal could not record your decision. Try again, and if it keeps happening, "
+    "tell your case administrator."
+)
+WITHDRAWAL_REFUSED: Final = (
+    "eviSeal refused to withdraw the approval because you are no longer a team lead on "
+    "this case. The attempt was logged."
+)
+WITHDRAWAL_CONFLICT: Final = "This approval was already withdrawn. The list now shows it."
+WITHDRAWAL_FAILED: Final = (
+    "eviSeal could not withdraw the approval. Try again, and if it keeps happening, "
     "tell your case administrator."
 )
 
@@ -138,9 +196,137 @@ def case_items(client: EvisealClient, case_id: str) -> list[ItemVersionView]:
         raise FrontendError(ITEMS_FAILED) from exc
 
 
+def request_item(
+    client: EvisealClient, item: ItemVersionView, action: GrantAction, reason: str
+) -> ItemRequestView:
+    """Ask a team lead for one action on one item version, with a reason.
+
+    Raises:
+        FrontendError: If the reason is empty or too long, or the backend
+            refused or could not take the request.
+    """
+    text = _required_text(reason, REQUEST_NEEDS_REASON)
+    try:
+        return client.request_item(item.case_id, item.item_id, item.version, action, text)
+    except EvisealError as exc:
+        raise _error_for(
+            exc,
+            refused=REQUEST_REFUSED,
+            conflict=REQUEST_PENDING,
+            missing=ITEM_GONE,
+            failed=REQUEST_FAILED,
+        ) from exc
+
+
+def case_requests(client: EvisealClient, case_id: str, view: str) -> list[ItemRequestView]:
+    """Return one request list of the case: "mine", "waiting" or "decided".
+
+    Raises:
+        FrontendError: With ``session_ended`` set if the backend no longer
+            accepts the session, otherwise if the list could not be loaded or
+            the person may no longer see it.
+    """
+    try:
+        return client.requests(case_id, view)
+    except EvisealError as exc:
+        raise _error_for(exc, refused=REQUESTS_REFUSED, failed=REQUESTS_FAILED) from exc
+
+
+def decide_request(
+    client: EvisealClient, request: ItemRequestView, *, approve: bool, note: str
+) -> ItemRequestView:
+    """Approve or refuse a pending request and return it as decided.
+
+    An approval's note is optional; a refusal needs a reason, which the
+    requester sees.
+
+    Raises:
+        FrontendError: If a refusal has no reason, the note is too long, or
+            the backend refused or could not record the decision.
+    """
+    text = note.strip()
+    if approve:
+        _check_length(text)
+    else:
+        text = _required_text(note, REFUSAL_NEEDS_REASON)
+    try:
+        return client.decide_request(
+            request.case_id, request.request_id, approve=approve, note=text or None
+        ).request
+    except EvisealError as exc:
+        raise _error_for(
+            exc,
+            refused=DECISION_REFUSED,
+            conflict=DECISION_CONFLICT,
+            missing=DECISION_CONFLICT,
+            failed=DECISION_FAILED,
+        ) from exc
+
+
+def withdraw_approval(
+    client: EvisealClient, request: ItemRequestView, reason: str
+) -> ItemRequestView:
+    """Withdraw the grant of an approved request, with a reason the requester sees.
+
+    Raises:
+        FrontendError: If the reason is empty or too long, the request has no
+            grant, or the backend refused or could not withdraw it.
+    """
+    text = _required_text(reason, WITHDRAWAL_NEEDS_REASON)
+    if request.approval_id is None:
+        raise FrontendError(WITHDRAWAL_CONFLICT)
+    try:
+        return client.revoke_approval(request.case_id, request.approval_id, text)
+    except EvisealError as exc:
+        raise _error_for(
+            exc,
+            refused=WITHDRAWAL_REFUSED,
+            conflict=WITHDRAWAL_CONFLICT,
+            missing=WITHDRAWAL_CONFLICT,
+            failed=WITHDRAWAL_FAILED,
+        ) from exc
+
+
 def backend_version(client: EvisealClient) -> str | None:
     """Return the backend's version, or None if it does not answer."""
     try:
         return client.health().version
     except EvisealError:
         return None
+
+
+def _required_text(text: str, missing: str) -> str:
+    """Return ``text`` trimmed, refusing it with ``missing`` if empty or too long."""
+    text = text.strip()
+    if not text:
+        raise FrontendError(missing)
+    _check_length(text)
+    return text
+
+
+def _check_length(text: str) -> None:
+    """Refuse a reason or note longer than the backend accepts."""
+    if len(text) > REQUEST_NOTE_MAX_LENGTH:
+        raise FrontendError(TEXT_TOO_LONG)
+
+
+def _error_for(
+    exc: EvisealError,
+    *,
+    refused: str,
+    failed: str,
+    conflict: str | None = None,
+    missing: str | None = None,
+) -> FrontendError:
+    """Turn a client error into the sentence for the screen.
+
+    401 ends the session, 403 gives ``refused``, 409 ``conflict``, 404
+    ``missing`` and 422 the text message. Anything else gives ``failed``.
+    """
+    if isinstance(exc, BackendUnavailableError):
+        return FrontendError(BACKEND_DOWN)
+    status = exc.status_code if isinstance(exc, ApiError) else None
+    if status == 401:
+        return FrontendError(SESSION_ENDED, session_ended=True)
+    by_status = {403: refused, 409: conflict, 404: missing, 422: TEXT_REFUSED}
+    return FrontendError(by_status.get(status or 0) or failed)

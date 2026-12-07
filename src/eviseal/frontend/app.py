@@ -3,9 +3,11 @@
 Run locally with:
     streamlit run src/eviseal/frontend/app.py
 
-This version has sign-in, sign-out, the list of cases assigned to you and the
-Evidence list of the open case. Requests, Exports, the custody log and the
-upload component (docs/uploads.md) arrive in later parts of issue #19.
+This version has sign-in, sign-out, the list of cases assigned to you, the
+Evidence list of the open case with a form to ask for a copy or an export, and
+the Requests screen where team leads approve, refuse and withdraw. Exports, the
+custody log and the upload component (docs/uploads.md) arrive in later parts of
+issue #19.
 
 The session token lives in this browser tab's server-side Streamlit session
 and is sent only to the backend. It is never written into the page, a URL or a
@@ -20,16 +22,26 @@ and fonts are in static/, and .streamlit/config.toml gives Streamlit the same
 colours.
 
 Owner: Adel Alrashdi (@adel14saad), task ADL-5
-Design: A4 view 13, docs/uploads.md, UI kit mockup-pilot sign-in.html and cases.html
+Design: A4 view 13, docs/uploads.md, UI kit mockup-pilot sign-in.html, cases.html,
+    evidence.html and requests.html
 """
 
 import os
+from collections.abc import Callable
 from typing import Final
 
 import streamlit as st
+from streamlit.delta_generator import DeltaGenerator
 
 from eviseal.client.api_client import EvisealClient
-from eviseal.contracts.api import CaseSummary, UserInfo
+from eviseal.contracts.api import (
+    REQUEST_NOTE_MAX_LENGTH,
+    CaseSummary,
+    ItemRequestView,
+    ItemVersionView,
+    UserInfo,
+)
+from eviseal.core.records import Role
 from eviseal.frontend import session, ui
 from eviseal.frontend.session import FrontendError
 from eviseal.frontend.ui import Banner, Screen
@@ -42,6 +54,10 @@ USER: Final = "user"
 CASE_ID: Final = "case_id"
 SCREEN: Final = "screen"
 NOTICE: Final = "notice"
+# What the last action did, as a banner title and text, shown once on the next screen drawn.
+DONE: Final = "done"
+# Bumped after a request is sent, so the request form starts empty again.
+FORM_ROUND: Final = "request-form-round"
 
 SIGNED_OUT: Final = "You have signed out."
 # A SHA-256 is 64 characters; nothing longer can match.
@@ -176,6 +192,8 @@ def show_workspace(client: EvisealClient) -> None:
         show_cases(user, cases, current)
     elif screen == Screen.EVIDENCE:
         show_evidence(client, user, current)
+    elif screen == Screen.REQUESTS:
+        show_requests(client, user, current)
     else:
         show_case_screen(user, current, screen)
 
@@ -316,6 +334,7 @@ def show_evidence(client: EvisealClient, user: UserInfo, current: CaseSummary) -
         return
 
     st.html(ui.page_heading_html("Evidence", ui.evidence_subtitle(len(items), current.roles)))
+    show_done()
     if not items:
         st.html(
             ui.banner_html(Banner("plain", "No evidence has been registered in this case yet."))
@@ -338,6 +357,284 @@ def show_evidence(client: EvisealClient, user: UserInfo, current: CaseSummary) -
             "working copy, and the release is written to the custody log."
         )
     )
+    if set(current.roles) & ui.REQUEST_ROLES:
+        request_form(client, items)
+
+
+def show_done() -> None:
+    """Show, once, what the last action did."""
+    done = st.session_state.pop(DONE, None)
+    if isinstance(done, tuple):
+        title, text = done
+        st.html(ui.banner_html(Banner("info", title, text)))
+
+
+def request_form(client: EvisealClient, items: list[ItemVersionView]) -> None:
+    """Draw the form that asks a team lead for a copy or an export of one item version."""
+    round_ = st.session_state.get(FORM_ROUND, 0)
+    st.html('<h2 class="es-h2">Request a copy or an export</h2>')
+    with st.form(f"request-form-{round_}", border=True):
+        item = st.selectbox("Item version", items, format_func=ui.request_item_label)
+        action = st.radio(
+            "What you need",
+            ui.REQUESTABLE_ACTIONS,
+            format_func=ui.ACTION_LABELS.__getitem__,
+            horizontal=True,
+        )
+        reason = st.text_area(
+            "Reason",
+            max_chars=REQUEST_NOTE_MAX_LENGTH,
+            placeholder="What you will do with it, so the team lead can decide.",
+        )
+        error_slot = st.empty()
+        sent = st.form_submit_button("Send request", type="primary")
+    st.html(
+        ui.small_note_html(
+            "A team lead on this case decides. Each request covers one version and one action."
+        )
+    )
+    if not sent or item is None or action is None:
+        return
+    try:
+        session.request_item(client, item, action, reason or "")
+    except FrontendError as exc:
+        if exc.session_ended:
+            end_session(exc.message)
+            st.rerun()
+        error_slot.html(ui.field_error_html(exc.message))
+        return
+    st.session_state[FORM_ROUND] = round_ + 1
+    st.session_state[DONE] = (
+        "Request sent.",
+        f"Your request for {ui.request_item_label(item)} is waiting for a team lead. "
+        "Follow it under Requests.",
+    )
+    st.rerun()
+
+
+def show_requests(client: EvisealClient, user: UserInfo, current: CaseSummary) -> None:
+    """Draw the Requests screen (mockup requests.html).
+
+    A team lead sees the requests waiting for a decision, the decided ones and
+    their own. An investigator sees only their own.
+    """
+    st.html(ui.top_bar_html(["Cases", current.title, "Requests"], user.display_name, current.roles))
+    st.html(ui.page_heading_html("Requests", ui.REQUESTS_SUBTITLE))
+    leader = Role.LEADER in current.roles
+    views = ["waiting", "decided", "mine"] if leader else ["mine"]
+    try:
+        lists = {view: session.case_requests(client, current.case_id, view) for view in views}
+    except FrontendError as exc:
+        if exc.session_ended:
+            end_session(exc.message)
+            st.rerun()
+        st.html(ui.banner_html(Banner("plain", exc.message)))
+        st.button("Try again", icon=":material/refresh:")
+        return
+    show_done()
+    names = item_names(client, current.case_id)
+
+    def decide(request: ItemRequestView) -> None:
+        decision_buttons(request, user.username, names)
+
+    def withdraw(request: ItemRequestView) -> None:
+        withdraw_button(request, names)
+
+    if not leader:
+        request_list(lists["mine"], "mine", user.username, names, None)
+        return
+    waiting, decided, mine = st.tabs(
+        ["Waiting for you", "Decided", "Requests you made"], key="request-tabs"
+    )
+    with waiting:
+        request_list(lists["waiting"], "waiting", user.username, names, decide)
+    with decided:
+        request_list(lists["decided"], "decided", user.username, names, withdraw)
+    with mine:
+        request_list(lists["mine"], "mine", user.username, names, None)
+
+
+def item_names(client: EvisealClient, case_id: str) -> dict[str, str]:
+    """Return the file name of each item ID, or nothing if the evidence list fails.
+
+    The names only make the request lists easier to read. Without them the
+    lists show item IDs, so a failure here is not reported.
+    """
+    try:
+        items = session.case_items(client, case_id)
+    except FrontendError:
+        return {}
+    return {item.item_id: item.file_name for item in items}
+
+
+EMPTY_LISTS: Final = {
+    "waiting": "No requests are waiting for a decision.",
+    "decided": "No requests in this case have been decided yet.",
+    "mine": "You haven't asked for any copies or exports in this case. Ask from Evidence.",
+}
+
+
+def request_list(
+    requests: list[ItemRequestView],
+    view: str,
+    you: str,
+    names: dict[str, str],
+    action: Callable[[ItemRequestView], None] | None,
+) -> None:
+    """Draw one request list as kit table rows.
+
+    The last column holds ``action``'s buttons when one is given, and the
+    decision otherwise.
+    """
+    if not requests:
+        st.html(ui.banner_html(Banner("plain", EMPTY_LISTS[view])))
+        return
+    widths = [3, 3, 2, 4, 4]
+    # The key gives the container a class that frontend.css draws row lines for.
+    with st.container(border=True, key=f"request-list-{view}", gap="small"):
+        head = st.columns(widths)
+        labels = ("Requested by", "Item", "Action", "Reason given", "Decision")
+        for column, label in zip(head, labels, strict=True):
+            column.html(f'<p class="es-eyebrow es-row-head">{label}</p>')
+        for request in requests:
+            who, item, kind, reason, last = st.columns(widths, vertical_alignment="center")
+            who.html(ui.requester_cell_html(request, you))
+            item.html(ui.request_item_cell_html(request, names))
+            kind.html(ui.action_badge_html(request.action))
+            reason.html(ui.text_cell_html(request.reason))
+            with last:
+                if view != "waiting":
+                    st.html(ui.decision_cell_html(request))
+                if action is not None:
+                    action(request)
+
+
+def decision_buttons(request: ItemRequestView, you: str, names: dict[str, str]) -> None:
+    """Draw Refuse and Approve for a waiting request, or why the person can't decide it."""
+    if request.requester == you:
+        st.html(ui.small_note_html(ui.OWN_REQUEST))
+        return
+    refuse, approve = st.columns(2)
+    if refuse.button("Refuse", key=f"refuse-{request.request_id}"):
+        st.dialog(ui.decision_title(request, approve=False), width="medium", on_dismiss="rerun")(
+            refuse_dialog
+        )(request)
+    if approve.button("Approve", key=f"approve-{request.request_id}", type="primary"):
+        st.dialog(ui.decision_title(request, approve=True), width="medium", on_dismiss="rerun")(
+            approve_dialog
+        )(request, names)
+
+
+def withdraw_button(request: ItemRequestView, names: dict[str, str]) -> None:
+    """Draw Withdraw approval under an approved request."""
+    if request.status != "approved":
+        return
+    if st.button("Withdraw approval", key=f"withdraw-{request.request_id}"):
+        st.dialog("Withdraw this approval?", width="medium", on_dismiss="rerun")(withdraw_dialog)(
+            request, names
+        )
+
+
+def approve_dialog(request: ItemRequestView, names: dict[str, str]) -> None:
+    """Body of the approve dialog: what the grant covers and an optional note."""
+    st.html(ui.approve_details_html(request, names))
+    note = st.text_input(
+        "Note for the log (optional)",
+        max_chars=REQUEST_NOTE_MAX_LENGTH,
+        key=f"approve-note-{request.request_id}",
+    )
+    error_slot = st.empty()
+    if st.button("Approve and sign", key=f"approve-sign-{request.request_id}", type="primary"):
+        decided = decide_in_dialog(request, approve=True, note=note, error_slot=error_slot)
+        if decided is not None:
+            finish(
+                "Request approved.",
+                f"You approved the {ui.ACTION_NOUNS[request.action]} for {request.requester}. "
+                "The decision is signed into the custody log.",
+            )
+
+
+def refuse_dialog(request: ItemRequestView) -> None:
+    """Body of the refuse dialog: the reason the requester will see."""
+    st.html(
+        ui.small_note_html(
+            f"{request.requester} will see that the request was refused and your reason. "
+            "Nothing is released."
+        )
+    )
+    reason = st.text_area(
+        "Reason", max_chars=REQUEST_NOTE_MAX_LENGTH, key=f"refuse-reason-{request.request_id}"
+    )
+    error_slot = st.empty()
+    if st.button("Refuse request", key=f"refuse-send-{request.request_id}", type="primary"):
+        decided = decide_in_dialog(request, approve=False, note=reason, error_slot=error_slot)
+        if decided is not None:
+            finish(
+                "Request refused.",
+                f"You refused the request from {request.requester}. Nothing was released.",
+            )
+
+
+def withdraw_dialog(request: ItemRequestView, names: dict[str, str]) -> None:
+    """Body of the withdraw dialog: which grant ends, and the reason."""
+    st.html(f'<dl class="es-dl">{ui.request_summary_html(request, names)}</dl>')
+    st.html(
+        ui.small_note_html(
+            f"{request.requester} can no longer use this approval, and anything not yet "
+            "released stays blocked. They will see your reason."
+        )
+    )
+    reason = st.text_area(
+        "Reason", max_chars=REQUEST_NOTE_MAX_LENGTH, key=f"withdraw-reason-{request.request_id}"
+    )
+    error_slot = st.empty()
+    if st.button("Withdraw approval", key=f"withdraw-send-{request.request_id}", type="primary"):
+        with dialog_client() as client:
+            try:
+                session.withdraw_approval(client, request, reason or "")
+            except FrontendError as exc:
+                show_dialog_error(exc, error_slot)
+                return
+        finish(
+            "Approval withdrawn.",
+            f"{request.requester} can no longer use it. The custody log records the withdrawal.",
+        )
+
+
+def decide_in_dialog(
+    request: ItemRequestView, *, approve: bool, note: str | None, error_slot: DeltaGenerator
+) -> ItemRequestView | None:
+    """Send a decision from a dialog. Returns None after showing why it failed."""
+    with dialog_client() as client:
+        try:
+            return session.decide_request(client, request, approve=approve, note=note or "")
+        except FrontendError as exc:
+            show_dialog_error(exc, error_slot)
+            return None
+
+
+def dialog_client() -> EvisealClient:
+    """Open a client for a dialog.
+
+    A dialog's buttons rerun only the dialog, after the page's own client has
+    closed, so each dialog action opens its own.
+    """
+    token = st.session_state.get(TOKEN)
+    return EvisealClient(api_url(), token=token if isinstance(token, str) else None)
+
+
+def show_dialog_error(exc: FrontendError, error_slot: DeltaGenerator) -> None:
+    """Show a dialog's error under its field, or go to sign-in if the session ended."""
+    if exc.session_ended:
+        end_session(exc.message)
+        st.rerun()
+    error_slot.html(ui.field_error_html(exc.message))
+
+
+def finish(title: str, text: str) -> None:
+    """Close the dialog and redraw the page with what was done shown at the top."""
+    st.session_state[DONE] = (title, text)
+    st.rerun()
 
 
 def show_case_screen(user: UserInfo, current: CaseSummary, screen: Screen) -> None:

@@ -11,19 +11,21 @@ Which sidebar entries a person sees follows the kit's role table (AGENTS.md,
 hiding an entry only keeps people away from screens they cannot use.
 
 Owner: Adel Alrashdi (@adel14saad), task ADL-5
-Design: A4 view 13, UI kit AGENTS.md sections 3 to 5, mockup-pilot sign-in.html and cases.html
+Design: A4 view 13, UI kit AGENTS.md sections 3 to 5, mockup-pilot sign-in.html, cases.html,
+    evidence.html and requests.html
 """
 
 from collections.abc import Collection, Iterable
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from enum import StrEnum
 from functools import cache
 from html import escape
 from pathlib import Path
 from typing import Final, Literal
 
-from eviseal.contracts.api import ItemVersionView
-from eviseal.core.records import Coverage, Role
+from eviseal.contracts.api import ItemRequestView, ItemVersionView
+from eviseal.core.records import Coverage, GrantAction, Role
 
 ROLE_LABELS: Final[dict[Role, str]] = {
     Role.SEIZING_OFFICER: "Seizing officer",
@@ -344,3 +346,158 @@ def evidence_table_html(items: Iterable[ItemVersionView]) -> str:
         '<th scope="col">SHA-256 at intake</th><th scope="col">File index</th></tr></thead>'
         f"<tbody>{rows}</tbody></table></div></div>"
     )
+
+
+# ---------------------------------------------------------------------------
+# Requests (mockup requests.html)
+# ---------------------------------------------------------------------------
+
+# What a request asks for, in the kit's words. The kit has no word for an access
+# request, and nothing in the pilot uses an access grant yet, so the screens
+# offer only download and export. An access request made elsewhere still shows.
+ACTION_LABELS: Final[dict[GrantAction, str]] = {
+    GrantAction.ACCESS: "Open the contents",
+    GrantAction.DOWNLOAD: "Download a copy",
+    GrantAction.EXPORT: "Export to another team",
+}
+REQUESTABLE_ACTIONS: Final = (GrantAction.DOWNLOAD, GrantAction.EXPORT)
+
+# The noun in "Approve this download?" and "Refuse this export?".
+ACTION_NOUNS: Final[dict[GrantAction, str]] = {
+    GrantAction.ACCESS: "access request",
+    GrantAction.DOWNLOAD: "download",
+    GrantAction.EXPORT: "export",
+}
+
+# What an approval allows and what it doesn't, for the approve panel.
+ACTION_SCOPE: Final[dict[GrantAction, tuple[str, str]]] = {
+    GrantAction.ACCESS: (
+        "Opening the contents of this version",
+        "Other versions, other items, a download or an export",
+    ),
+    GrantAction.DOWNLOAD: (
+        "One working copy of this version",
+        "Other versions, other items, or an export",
+    ),
+    GrantAction.EXPORT: (
+        "Putting this version in an export to another team",
+        "Other versions, other items, or a download",
+    ),
+}
+
+# The kit's status words for a request. It has none for a withdrawn approval;
+# export.html calls that "withdrawn", so the badge does too.
+_STATUS_HTML: Final[dict[str, str]] = {
+    "pending": '<span class="es-badge es-badge--info">Waiting for team lead</span>',
+    "approved": '<span class="es-badge es-badge--ok">Approved</span>',
+    "refused": '<span class="es-badge es-badge--no">Refused</span>',
+    "revoked": '<span class="es-badge es-badge--no">Approval withdrawn</span>',
+}
+
+REQUESTS_SUBTITLE: Final = (
+    "Each request names one person, one item version and one action. Your decision "
+    "applies to exactly that and is signed into the custody log."
+)
+OWN_REQUEST: Final = "You can't decide your own request. Another team lead has to."
+
+
+def format_time(timestamp: str) -> str:
+    """Return a record timestamp as "2026-12-07 09:30 UTC", or as given if it doesn't parse."""
+    try:
+        moment = datetime.fromisoformat(timestamp)
+    except ValueError:
+        return timestamp
+    if moment.tzinfo is not None:
+        moment = moment.astimezone(UTC)
+    return moment.strftime("%Y-%m-%d %H:%M UTC")
+
+
+def action_badge_html(action: GrantAction) -> str:
+    """Return the Action cell: what the request asks for."""
+    return f'<span class="es-badge es-badge--plain">{escape(ACTION_LABELS[action])}</span>'
+
+
+def request_status_html(status: str) -> str:
+    """Return the badge for a request's status."""
+    return _STATUS_HTML[status]
+
+
+def request_item_label(item: ItemVersionView) -> str:
+    """Return how an item version reads in the request form's list."""
+    return f"{item.file_name} ({item.item_id}, v{item.version})"
+
+
+def requester_cell_html(request: ItemRequestView, you: str) -> str:
+    """Return the Requested by cell: who asked, and when."""
+    name = f"{request.requester} (you)" if request.requester == you else request.requester
+    return (
+        f'<span class="es-cell-title">{escape(name)}</span>'
+        f'<span class="es-small es-muted">{escape(format_time(request.requested_at))}</span>'
+    )
+
+
+def request_item_cell_html(request: ItemRequestView, names: dict[str, str]) -> str:
+    """Return the Item cell: the file name if the evidence list has it, then ID and version."""
+    name = names.get(request.item_id, request.item_id)
+    return (
+        f'<span class="es-cell-title">{escape(name)}</span>'
+        f'<span class="es-mono es-muted">{escape(request.item_id)} &middot; '
+        f"v{request.version}</span>"
+    )
+
+
+def text_cell_html(text: str | None) -> str:
+    """Return a cell of free text, such as a reason, or a muted dash if there is none."""
+    if not text:
+        return '<span class="es-small es-muted">None given</span>'
+    return f'<p class="es-small es-cell-text">{escape(text)}</p>'
+
+
+def decision_cell_html(request: ItemRequestView) -> str:
+    """Return the decision of a decided request: status, who decided and when, and the note."""
+    parts = [request_status_html(request.status)]
+    if request.decided_by and request.decided_at:
+        verb = "Refused" if request.status == "refused" else "Approved"
+        parts.append(
+            f'<span class="es-small es-muted">{verb} by {escape(request.decided_by)}, '
+            f"{escape(format_time(request.decided_at))}</span>"
+        )
+    if request.decision_note:
+        parts.append(f'<p class="es-small es-cell-text">{escape(request.decision_note)}</p>')
+    if request.status == "revoked" and request.revoked_by and request.revoked_at:
+        parts.append(
+            f'<span class="es-small es-muted">Withdrawn by {escape(request.revoked_by)}, '
+            f"{escape(format_time(request.revoked_at))}</span>"
+        )
+        if request.revocation_reason:
+            parts.append(
+                f'<p class="es-small es-cell-text">{escape(request.revocation_reason)}</p>'
+            )
+    return f'<div class="es-cell-stack">{"".join(parts)}</div>'
+
+
+def request_summary_html(request: ItemRequestView, names: dict[str, str]) -> str:
+    """Return the For and Item lines the decision panels start with."""
+    name = names.get(request.item_id, request.item_id)
+    return (
+        f"<dt>For</dt><dd>{escape(request.requester)}</dd>"
+        f"<dt>Item</dt><dd>{escape(name)} "
+        f'<span class="es-mono es-muted">{escape(request.item_id)} &middot; '
+        f"v{request.version}</span></dd>"
+    )
+
+
+def approve_details_html(request: ItemRequestView, names: dict[str, str]) -> str:
+    """Return what an approval covers, as the kit's approve dialog lists it."""
+    allows, excludes = ACTION_SCOPE[request.action]
+    return (
+        f'<dl class="es-dl">{request_summary_html(request, names)}'
+        f"<dt>Allows</dt><dd>{escape(allows)}</dd>"
+        f"<dt>Doesn't allow</dt><dd>{escape(excludes)}</dd></dl>"
+    )
+
+
+def decision_title(request: ItemRequestView, *, approve: bool) -> str:
+    """Return the heading of a decision panel: "Approve this download?"."""
+    verb = "Approve" if approve else "Refuse"
+    return f"{verb} this {ACTION_NOUNS[request.action]}?"

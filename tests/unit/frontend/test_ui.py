@@ -9,8 +9,8 @@ from collections.abc import Callable
 
 import pytest
 
-from eviseal.contracts.api import ItemVersionView
-from eviseal.core.records import Coverage, Role
+from eviseal.contracts.api import ItemRequestView, ItemVersionView
+from eviseal.core.records import Coverage, GrantAction, Role
 from eviseal.frontend import ui
 from eviseal.frontend.ui import Banner, Screen
 
@@ -310,3 +310,176 @@ def test_evidence_table_escapes_the_file_name() -> None:
     assert "<img" not in html
     assert '<th scope="col">SHA-256 at intake</th>' in html
     assert "item-0123456789ab &middot; v1" in html
+
+
+# ---------------------------------------------------------------------------
+# Requests
+# ---------------------------------------------------------------------------
+
+
+def request_view(text: str = "Check the file list.", **changes: object) -> ItemRequestView:
+    fields: dict[str, object] = {
+        "request_id": "req-0001",
+        "case_id": "TEST-0001",
+        "item_id": "item-0123456789ab",
+        "version": 2,
+        "action": "download",
+        "reason": text,
+        "requester": "test-investigator",
+        "requested_at": "2026-12-07T10:00:00Z",
+        "status": "pending",
+        "decided_by": None,
+        "decided_at": None,
+        "decision_note": None,
+        "approval_id": None,
+        "revoked_by": None,
+        "revoked_at": None,
+        "revocation_reason": None,
+    }
+    fields.update(changes)
+    return ItemRequestView.model_validate(fields)
+
+
+def test_every_action_has_kit_words() -> None:
+    assert set(ui.ACTION_LABELS) == set(GrantAction)
+    assert set(ui.ACTION_NOUNS) == set(GrantAction)
+    assert set(ui.ACTION_SCOPE) == set(GrantAction)
+    assert ui.ACTION_LABELS[GrantAction.DOWNLOAD] == "Download a copy"
+    assert ui.ACTION_LABELS[GrantAction.EXPORT] == "Export to another team"
+    # The kit has no word for access, so the form offers only these two.
+    assert ui.REQUESTABLE_ACTIONS == (GrantAction.DOWNLOAD, GrantAction.EXPORT)
+
+
+@pytest.mark.parametrize(
+    ("status", "badge"),
+    [
+        ("pending", '<span class="es-badge es-badge--info">Waiting for team lead</span>'),
+        ("approved", '<span class="es-badge es-badge--ok">Approved</span>'),
+        ("refused", '<span class="es-badge es-badge--no">Refused</span>'),
+        ("revoked", '<span class="es-badge es-badge--no">Approval withdrawn</span>'),
+    ],
+)
+def test_request_status_uses_the_kit_words(status: str, badge: str) -> None:
+    assert ui.request_status_html(status) == badge
+
+
+@pytest.mark.parametrize(
+    ("timestamp", "shown"),
+    [
+        ("2026-12-07T10:00:00Z", "2026-12-07 10:00 UTC"),
+        ("2026-12-07T13:00:00+03:00", "2026-12-07 10:00 UTC"),
+        ("2026-12-07T10:00:00.123", "2026-12-07 10:00 UTC"),
+        ("not a time", "not a time"),
+    ],
+)
+def test_format_time(timestamp: str, shown: str) -> None:
+    assert ui.format_time(timestamp) == shown
+
+
+def test_requester_cell_marks_your_own_request() -> None:
+    request = request_view()
+
+    assert "test-investigator (you)" in ui.requester_cell_html(request, "test-investigator")
+    assert "(you)" not in ui.requester_cell_html(request, "test-lead")
+    assert "2026-12-07 10:00 UTC" in ui.requester_cell_html(request, "test-lead")
+
+
+def test_request_item_cell_uses_the_file_name_when_known() -> None:
+    request = request_view()
+
+    named = ui.request_item_cell_html(request, {"item-0123456789ab": "phone.img"})
+    unnamed = ui.request_item_cell_html(request, {})
+
+    assert '<span class="es-cell-title">phone.img</span>' in named
+    assert "item-0123456789ab &middot; v2" in named
+    assert '<span class="es-cell-title">item-0123456789ab</span>' in unnamed
+
+
+def test_text_cell_without_text_says_so() -> None:
+    assert "None given" in ui.text_cell_html(None)
+    assert "None given" in ui.text_cell_html("")
+
+
+def test_decision_cell_of_a_refusal() -> None:
+    request = request_view(
+        status="refused",
+        decided_by="test-lead",
+        decided_at="2026-12-07T11:00:00Z",
+        decision_note="Wrong version.",
+    )
+
+    html = ui.decision_cell_html(request)
+
+    assert "Refused</span>" in html
+    assert "Refused by test-lead, 2026-12-07 11:00 UTC" in html
+    assert "Wrong version." in html
+
+
+def test_decision_cell_of_a_withdrawn_approval() -> None:
+    request = request_view(
+        status="revoked",
+        decided_by="test-lead",
+        decided_at="2026-12-07T11:00:00Z",
+        approval_id="apr-0001",
+        revoked_by="other-lead",
+        revoked_at="2026-12-07T12:00:00Z",
+        revocation_reason="Sent to the wrong team.",
+    )
+
+    html = ui.decision_cell_html(request)
+
+    assert "Approval withdrawn" in html
+    assert "Approved by test-lead, 2026-12-07 11:00 UTC" in html
+    assert "Withdrawn by other-lead, 2026-12-07 12:00 UTC" in html
+    assert "Sent to the wrong team." in html
+
+
+@pytest.mark.parametrize(
+    ("action", "approve", "title"),
+    [
+        (GrantAction.DOWNLOAD, True, "Approve this download?"),
+        (GrantAction.EXPORT, False, "Refuse this export?"),
+        (GrantAction.ACCESS, True, "Approve this access request?"),
+    ],
+)
+def test_decision_title(action: GrantAction, approve: bool, title: str) -> None:
+    assert ui.decision_title(request_view(action=action), approve=approve) == title
+
+
+def test_approve_details_list_what_the_grant_covers() -> None:
+    html = ui.approve_details_html(request_view(), {"item-0123456789ab": "phone.img"})
+
+    assert "<dt>For</dt><dd>test-investigator</dd>" in html
+    assert "<dt>Allows</dt><dd>One working copy of this version</dd>" in html
+    assert "<dt>Doesn't allow</dt><dd>Other versions, other items, or an export</dd>" in html
+
+
+@pytest.mark.parametrize(
+    "markup",
+    [
+        pytest.param(lambda r: ui.requester_cell_html(r, "x"), id="requester"),
+        pytest.param(lambda r: ui.request_item_cell_html(r, {r.item_id: HOSTILE}), id="item"),
+        pytest.param(lambda r: ui.text_cell_html(r.reason), id="reason"),
+        pytest.param(ui.decision_cell_html, id="decision"),
+        pytest.param(lambda r: ui.approve_details_html(r, {r.item_id: HOSTILE}), id="approve"),
+    ],
+)
+def test_request_text_is_escaped(markup: Callable[[ItemRequestView], str]) -> None:
+    request = request_view(
+        HOSTILE,
+        requester=HOSTILE,
+        status="revoked",
+        decided_by=HOSTILE,
+        decided_at="2026-12-07T11:00:00Z",
+        decision_note=HOSTILE,
+        approval_id="apr-0001",
+        revoked_by=HOSTILE,
+        revoked_at=HOSTILE,
+        revocation_reason=HOSTILE,
+    )
+
+    html = markup(request)
+
+    assert "<script" not in html
+    assert "<img" not in html
+    assert "&lt;script&gt;" in html
