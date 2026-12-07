@@ -37,6 +37,7 @@ from eviseal.server.services.context import Actor, RequestContext
 from eviseal.server.storage.evidence_store import open_evidence_store
 from support.accounts import CreateUser
 from support.evidence import store_signed_item
+from support.grants import approved_grant
 
 CASE = "case-001"
 ITEM = "item-001"
@@ -81,27 +82,16 @@ def grant(
     requester: str = "investigator.one",
 ) -> str:
     """Request and approve one action, and return the approval ID."""
-    request = approvals.request_item(
+    return approved_grant(
         database,
         settings,
-        act_as(requester),
+        act_as(requester).clock,
         case_id=CASE,
         item_id=ITEM,
         version=version,
         action=action,
-        reason="Needed for the report.",
+        requester=requester,
     )
-    decision = approvals.decide_request(
-        database,
-        settings,
-        act_as("leader.one"),
-        case_id=CASE,
-        request_id=request.request_id,
-        approve=True,
-        note=None,
-    )
-    assert decision.grant is not None
-    return decision.grant.approval_id
 
 
 def download(

@@ -168,7 +168,7 @@ def release_working_copy(
                 version=version,
                 action=GrantAction.DOWNLOAD,
             )
-            certificate = _certificate(session, settings, case_id, item_id, version)
+            certificate = stored_certificate(session, settings, case_id, item_id, version)
             # Logged before the copy is made: if the copy fails, the unit of
             # work rolls the entry back and the failure is logged instead.
             custody_log.record(
@@ -258,7 +258,7 @@ def release_working_copy(
     )
 
 
-def _certificate(
+def stored_certificate(
     session: Session, settings: Settings, case_id: str, item_id: str, version: int
 ) -> IntakeCertificate:
     """Return the item version's signed intake certificate, after checking it.

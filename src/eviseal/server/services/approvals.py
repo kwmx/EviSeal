@@ -518,8 +518,10 @@ def case_roster(session: Session, case_id: str) -> Roster:
     """Return the case's roster as the case database holds it right now.
 
     Call it inside the unit of work that acts on the check, so the check and
-    the action see the same assignments. Export actors are empty until FAI-8
-    settles who may export.
+    the action see the same assignments. The export actors are the case's
+    investigators and team leads: the pilot has no export role, and an export
+    also needs, for every item, an export grant that names the exporter as its
+    requester (eviseal.server.services.export).
     """
     rows = session.execute(
         select(CaseAssignment.username, CaseAssignment.role).where(
@@ -531,7 +533,7 @@ def case_roster(session: Session, case_id: str) -> Roster:
         version=LIVE_ROSTER_VERSION,
         leaders=frozenset(name for name, role in rows if role == Role.LEADER),
         investigators=frozenset(name for name, role in rows if role == Role.INVESTIGATOR),
-        export_actors=frozenset(),
+        export_actors=frozenset(name for name, role in rows if Role(role) in REQUEST_ROLES),
     )
 
 

@@ -218,10 +218,16 @@ Accounts, cases and case roles are set up with admin commands. Run `eviseal-serv
 
 `cases unassign` takes the same options and removes a role at once. In Docker, prefix each command with `docker compose exec backend`.
 
-To give a receiving team a checkpoint by hand, sign one for the current tip of a case's custody log. Deliver the file apart from any ZIP. A team lead on the case can also issue one through the API (`POST /api/v1/cases/<case_id>/checkpoints`), and from FAI-8 the export flow publishes checkpoints itself.
+To give a receiving team a checkpoint by hand, sign one for the current tip of a case's custody log. Deliver the file apart from any ZIP. A team lead on the case can also issue one through the API (`POST /api/v1/cases/<case_id>/checkpoints`). Each export also signs a checkpoint at its export entry and publishes it in `checkpoints/<case_id>/` under `EVISEAL_DATA_DIR`, apart from the ZIP in `handoff/<recipient_id>/`.
 
 ```bash
 eviseal-server checkpoints issue --case-id <case ID> --out <file to create>
+```
+
+Before a case can export, an administrator names its recipients. Add `--full-log` only for a recipient allowed to see the full case log, which every export carries; an export to any other recipient is refused:
+
+```bash
+eviseal-server recipients add --case-id <case ID> --recipient-id <recipient ID> --name "<recipient name>" --full-log
 ```
 
 Expired upload sessions are deleted whenever someone opens a new upload. To delete them and their staged bytes on a schedule as well, run this from cron or a systemd timer:
@@ -237,12 +243,13 @@ The backend reads these settings (`src/eviseal/server/config.py`):
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `EVISEAL_DATABASE_URL` | `sqlite:///var/eviseal.db` | SQLAlchemy database URL for SQLite, PostgreSQL or MySQL (see Choosing a database). Treated as a secret. |
-| `EVISEAL_DATA_DIR` | `var` | Root for the evidence store and upload staging |
+| `EVISEAL_DATA_DIR` | `var` | Root for the evidence store, upload staging, the handoff folder (`handoff/`) and published checkpoints (`checkpoints/`) |
 | `EVISEAL_SYSTEM_KEY_FILE` | unset | Private key file of the system signing key |
 | `EVISEAL_CHECKPOINT_KEY_FILE` | unset | Private key file of the checkpoint signing key |
 | `EVISEAL_KEY_PASSPHRASE_FILE` | unset | File holding the passphrase for both server keys |
 | `EVISEAL_LOG_LEVEL` | `INFO` | DEBUG, INFO, WARNING or ERROR |
 | `EVISEAL_SERVER_ID` | `eviseal-central` | This server's name as checkpoint issuer and manifest sender |
+| `EVISEAL_EXPORT_POLICY_VERSION` | `export-policy-1` | The sender's export policy version, signed into every manifest |
 | `EVISEAL_SESSION_TTL_SECONDS` | 28,800 | Session lifetime |
 | `EVISEAL_PASSWORD_HASH_COST` | 17 | scrypt cost as a power of two (10 to 18) |
 | `EVISEAL_LOGIN_MAX_FAILURES` | 5 | Wrong passwords in a row before an account locks |

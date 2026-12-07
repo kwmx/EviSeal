@@ -28,7 +28,7 @@ Design: docs/architecture.md (HTTP API)
 import base64
 import hmac
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from types import TracebackType
@@ -50,9 +50,13 @@ from eviseal.contracts.api import (
     CustodyLogResponse,
     DecisionResponse,
     ErrorResponse,
+    ExportItemCreate,
+    ExportResponse,
     HealthResponse,
     ItemRequestListResponse,
     ItemRequestView,
+    RecipientListResponse,
+    RecipientSummary,
     SessionResponse,
     UserInfo,
 )
@@ -324,6 +328,32 @@ class EvisealClient:
                 f"Could not reach the eviSeal backend at {self._http.base_url}."
             ) from exc
 
+    def recipients(self, case_id: str) -> list[RecipientSummary]:
+        """Return the receiving teams the case's exports may go to."""
+        return self._request(
+            "GET", f"{self._case_path(case_id)}/recipients", RecipientListResponse
+        ).recipients
+
+    def export(
+        self, case_id: str, recipient_id: str, items: Sequence[ExportItemCreate]
+    ) -> ExportResponse:
+        """Export item versions to a named recipient as one signed ZIP.
+
+        Each item needs the caller's own export grant. The reply names the
+        transfer, the ZIP's SHA-256 and where it was placed, and carries the
+        signed checkpoint to deliver apart from the ZIP.
+        """
+        return self._request(
+            "POST",
+            f"{self._case_path(case_id)}/exports",
+            ExportResponse,
+            json={
+                "recipient_id": recipient_id,
+                "items": [item.model_dump(mode="json") for item in items],
+            },
+            timeout=DOWNLOAD_TIMEOUT_SECONDS,
+        )
+
     @staticmethod
     def _case_path(case_id: str) -> str:
         """Return a case's address. The ID is percent-encoded, so it cannot change the path."""
@@ -488,6 +518,7 @@ class EvisealClient:
         *,
         json: object | None = None,
         params: Mapping[str, str] | None = None,
+        timeout: float | None = None,
     ) -> T:
         """Send one request and return the reply parsed as ``reply_model``.
 
@@ -499,7 +530,7 @@ class EvisealClient:
             ApiError: If the backend replied with an error status, or with a
                 body that does not match ``reply_model``.
         """
-        response = self._send(method, path, json=json, params=params)
+        response = self._send(method, path, json=json, params=params, timeout=timeout)
         try:
             return reply_model.model_validate_json(response.content)
         except ValidationError as exc:

@@ -83,6 +83,8 @@ Every endpoint except `/health` and sign-in needs `Authorization: Bearer <token>
 | `POST /api/v1/cases/<case_id>/requests/<request_id>/decision` | Approve, with an optional note, or refuse, with a reason. A team lead on the case who did not make the request; an approval returns the signed grant | FAI-5 |
 | `POST /api/v1/cases/<case_id>/approvals/<approval_id>/revocation` | Withdraw an approved grant, with a reason. Any team lead on the case; logged as a `refuse` entry naming the approval | FAI-6 |
 | `POST /api/v1/cases/<case_id>/items/<item_id>/versions/<version>/download` | Release a working copy under the caller's download grant (`approval_id` in the body) and send its bytes, with `X-Eviseal-Release-Id` and `X-Eviseal-Content-SHA256` | FAI-6 |
+| `GET /api/v1/cases/<case_id>/recipients` | The receiving teams the case's exports may go to, and whether each may receive the full log. Any role on the case | FAI-8 |
+| `POST /api/v1/cases/<case_id>/exports` | Export item versions to a named recipient as one signed ZIP, each under the caller's export grant. Investigator or team lead on the case; the reply names the transfer, the ZIP's SHA-256, the handoff location and the signed checkpoint | FAI-8 |
 | `OPTIONS /api/v1/uploads` | The tus version, extensions and size limit (no session needed) | FAI-4 |
 | `POST /api/v1/uploads` | Open a resumable upload for a case (tus creation) | FAI-4 |
 | `HEAD /api/v1/uploads/<id>` | How many bytes of an upload have arrived | FAI-4 |
@@ -101,16 +103,16 @@ An investigator asks for a download of one item version (A4 view 13). The reques
 
 ### Formal export
 
-The export actor picks items and names a recipient (A4 views 04 and 08). The backend then:
+The export actor picks items and names a recipient (A4 views 04 and 08). The pilot has no export role: the export actors are the case's investigators and team leads, and every exported item needs an export grant that names the exporter as its requester. An administrator names each case's recipients (`eviseal-server recipients add`) and says whether each may receive the full case log. In one unit of work, with the case row locked, the backend (`server/services/export.py`) then:
 
-1. Checks the export actor and an export grant for every item. A download grant does not authorize an export (scenario A3).
-2. Confirms the recipient may receive the items and the full case log.
+1. Checks the export actor and an export grant for every item (`approvals.verify_grant` with the export action). A download or access grant does not authorize an export (scenario A3), and a revoked grant is refused.
+2. Confirms the recipient is named for the case and may receive the full case log.
 3. Appends the export event and freezes the case log through that entry.
-4. Builds the package rows, signs the manifest with the member list, count, root and log tip, writes the ZIP and hashes the finished file.
-5. Rechecks access and places the ZIP in the handoff folder. The pilot simulates the folder's access restriction.
-6. Publishes a signed case checkpoint through a separate channel.
+4. Builds the package rows, signs the manifest with the member list, count, root and log tip, writes the ZIP into the evidence store's exports folder and hashes the finished file.
+5. Rechecks every grant and places a copy of the ZIP in `handoff/<recipient_id>/` under the data folder. The pilot simulates the folder's access restriction with owner-only permissions.
+6. Signs a checkpoint at the export entry and publishes it in `checkpoints/<case_id>/`, a separate folder.
 
-If any right is unconfirmed, the backend logs the refusal and releases no ZIP bytes.
+If any right is unconfirmed, the backend logs the refusal and releases no ZIP bytes: every file the export wrote is deleted and the export entry rolls back.
 
 ## Inside the companion CLI
 

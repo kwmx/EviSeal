@@ -30,6 +30,7 @@ from eviseal.server.api.routes import (
     cases,
     custody,
     downloads,
+    exports,
     health,
     requests,
     sessions,
@@ -124,5 +125,6 @@ def create_app(
     app.include_router(custody.router)
     app.include_router(requests.router)
     app.include_router(downloads.router)
+    app.include_router(exports.router)
     app.include_router(uploads.router)
     return app

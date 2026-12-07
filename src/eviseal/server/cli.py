@@ -41,6 +41,7 @@ from eviseal.server.config import get_settings
 from eviseal.server.db.session import Database
 from eviseal.server.services import cases as case_service
 from eviseal.server.services import checkpoints, identity, uploads
+from eviseal.server.services import recipients as recipient_service
 from eviseal.server.services.cases import ASSIGNABLE_ROLES
 from eviseal.server.services.context import Actor, RequestContext
 
@@ -136,6 +137,20 @@ def build_parser() -> argparse.ArgumentParser:
         command.add_argument("--role", required=True, choices=role_choices, help="Case role.")
         command.set_defaults(handler=handler)
 
+    recipient_commands = commands.add_parser(
+        "recipients", help="Receiving teams a case's exports may go to."
+    ).add_subparsers(required=True, metavar="action")
+    add_recipient = recipient_commands.add_parser("add", help="Name a recipient for a case.")
+    add_recipient.add_argument("--case-id", required=True, help="Case ID.")
+    add_recipient.add_argument("--recipient-id", required=True, help="Recipient ID.")
+    add_recipient.add_argument("--name", required=True, help="Recipient's name, for people.")
+    add_recipient.add_argument(
+        "--full-log",
+        action="store_true",
+        help="Allow this recipient the full case log, which every export carries.",
+    )
+    add_recipient.set_defaults(handler=_recipients_add)
+
     checkpoint_commands = commands.add_parser(
         "checkpoints", help="Case checkpoints."
     ).add_subparsers(required=True, metavar="action")
@@ -215,6 +230,22 @@ def _users_create(args: argparse.Namespace) -> int:
         )
     kind = "administrator" if user.is_admin else "user"
     print(f"Created {kind} {user.username}.")
+    return 0
+
+
+def _recipients_add(args: argparse.Namespace) -> int:
+    """Name a recipient for a case."""
+    with _database() as database:
+        recipient_service.add_recipient(
+            database,
+            _operator_context(),
+            case_id=args.case_id,
+            recipient_id=args.recipient_id,
+            name=args.name,
+            full_log_allowed=args.full_log,
+        )
+    allowed = "with" if args.full_log else "without"
+    print(f"Named recipient {args.recipient_id} for case {args.case_id}, {allowed} the full log.")
     return 0
 
 

@@ -37,6 +37,8 @@ class Settings(BaseSettings):
     # This server's name in the records it signs: the checkpoint issuer and,
     # from FAI-7, the manifest sender. Receivers list it in their policy.
     server_id: Identifier = "eviseal-central"
+    # The sender's export policy version, signed into every manifest.
+    export_policy_version: Identifier = "export-policy-1"
 
     # Signing keys (eviseal.server.signing). The passphrase file decrypts both
     # server keys. In Docker all three are Compose secrets under /run/secrets.
@@ -82,6 +84,16 @@ class Settings(BaseSettings):
     def upload_dir(self) -> Path:
         """Staging area for unfinished uploads, kept apart from the originals."""
         return self.data_dir / "uploads"
+
+    @property
+    def handoff_dir(self) -> Path:
+        """The simulated handoff folder: one subfolder per recipient for released ZIPs."""
+        return self.data_dir / "handoff"
+
+    @property
+    def checkpoint_dir(self) -> Path:
+        """Where exports publish case checkpoints, apart from the handoff folder."""
+        return self.data_dir / "checkpoints"
 
 
 @lru_cache(maxsize=1)
