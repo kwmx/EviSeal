@@ -71,6 +71,8 @@ MIB: Final = 1024 * 1024
 DEFAULT_CHUNK_BYTES: Final = 8 * MIB
 # A chunk can take far longer than an ordinary request on a slow link.
 UPLOAD_TIMEOUT_SECONDS: Final = 300.0
+# Registering hashes and stores the file, then lists an image for up to a minute.
+REGISTER_TIMEOUT_SECONDS: Final = 300.0
 # Longest wait for each piece of a working-copy download.
 DOWNLOAD_TIMEOUT_SECONDS: Final = 300.0
 # The longest pause between upload retries; the pause doubles up to this.
@@ -226,6 +228,7 @@ class EvisealClient:
             f"{self._case_path(case_id)}/items",
             IntakeResponse,
             json={"upload_id": upload_id, "acquisition_details": acquisition_details},
+            timeout=REGISTER_TIMEOUT_SECONDS,
         )
 
     def items(self, case_id: str) -> list[ItemVersionView]:

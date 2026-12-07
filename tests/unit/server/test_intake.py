@@ -22,6 +22,7 @@ from eviseal.core.errors import (
     ConflictError,
     InvalidRequestError,
     NotFoundError,
+    StorageError,
 )
 from eviseal.core.keys import KeyRole
 from eviseal.core.records import (
@@ -644,6 +645,37 @@ def test_an_indexed_image_gets_a_signed_inventory_and_an_index_entry(
     }
     [listed] = intake.list_items(database, officer, CASE)
     assert listed.coverage == coverage.value
+
+
+def test_a_failure_keeping_the_inventory_registers_nothing(
+    database: Database,
+    settings: Settings,
+    officer: RequestContext,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    upload_id = finished_upload(database, officer, settings)
+    monkeypatch.setattr(
+        indexing, "index_staged", lambda *args, **kwargs: indexed_as(Coverage.COMPLETE)
+    )
+
+    def no_room(*args: Any, **kwargs: Any) -> None:
+        raise StorageError("The inventory could not be saved.")
+
+    monkeypatch.setattr(indexing, "save_inventory", no_room)
+    entries_before = len(log_of(database))
+
+    with pytest.raises(StorageError):
+        register(database, settings, officer, upload_id)
+
+    # The inventory is kept in the same unit of work as the item, so a failure
+    # rolls everything back: no item, no stored original, no log entries, and
+    # the upload can be registered again.
+    assert item_count(database) == 0
+    assert stored_originals(settings) == []
+    assert len(log_of(database)) == entries_before
+    monkeypatch.undo()
+    retry = register(database, settings, officer, upload_id)
+    assert retry.item.coverage == "opaque"
 
 
 def test_a_file_that_is_not_ext4_stays_opaque_with_no_index_entry(

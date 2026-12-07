@@ -366,7 +366,7 @@ def _keep_inventory(
 
     Returns None for an opaque item, which has no inventory.
     """
-    if indexed.coverage is Coverage.OPAQUE:
+    if indexed.coverage == Coverage.OPAQUE:
         return None
     inventory = indexing.build_inventory(
         row.case_id, row.item_id, row.version, row.sha256, indexed, key
