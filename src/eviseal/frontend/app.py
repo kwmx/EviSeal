@@ -3,10 +3,9 @@
 Run locally with:
     streamlit run src/eviseal/frontend/app.py
 
-This version has sign-in, sign-out and the list of cases assigned to you.
-Opening a case adds its screens to the sidebar; Evidence, Requests, Exports
-and the custody log arrive as their backend routes land (issue #19). The upload
-component follows docs/uploads.md.
+This version has sign-in, sign-out, the list of cases assigned to you and the
+Evidence list of the open case. Requests, Exports, the custody log and the
+upload component (docs/uploads.md) arrive in later parts of issue #19.
 
 The session token lives in this browser tab's server-side Streamlit session
 and is sent only to the backend. It is never written into the page, a URL or a
@@ -45,6 +44,8 @@ SCREEN: Final = "screen"
 NOTICE: Final = "notice"
 
 SIGNED_OUT: Final = "You have signed out."
+# A SHA-256 is 64 characters; nothing longer can match.
+SEARCH_MAX_LENGTH: Final = 128
 
 
 def api_url() -> str:
@@ -173,6 +174,8 @@ def show_workspace(client: EvisealClient) -> None:
     draw_sidebar(client, current, screen)
     if current is None or screen == Screen.CASES:
         show_cases(user, cases, current)
+    elif screen == Screen.EVIDENCE:
+        show_evidence(client, user, current)
     else:
         show_case_screen(user, current, screen)
 
@@ -251,7 +254,7 @@ def show_cases(user: UserInfo, cases: list[CaseSummary], current: CaseSummary | 
                 Banner(
                     "plain",
                     "No cases are assigned to you yet.",
-                    "Ask your case administrator to add you to a case's team.",
+                    "Ask your case administrator to assign you to a case.",
                 )
             )
         )
@@ -298,8 +301,47 @@ def case_action(case: CaseSummary, current: CaseSummary | None) -> None:
     )
 
 
+def show_evidence(client: EvisealClient, user: UserInfo, current: CaseSummary) -> None:
+    """Draw the Evidence screen (mockup evidence.html): the case's stored items."""
+    st.html(ui.top_bar_html(["Cases", current.title, "Evidence"], user.display_name, current.roles))
+    try:
+        items = session.case_items(client, current.case_id)
+    except FrontendError as exc:
+        if exc.session_ended:
+            end_session(exc.message)
+            st.rerun()
+        st.html(ui.page_heading_html("Evidence"))
+        st.html(ui.banner_html(Banner("plain", exc.message)))
+        st.button("Try again", icon=":material/refresh:")
+        return
+
+    st.html(ui.page_heading_html("Evidence", ui.evidence_subtitle(len(items), current.roles)))
+    if not items:
+        st.html(
+            ui.banner_html(Banner("plain", "No evidence has been registered in this case yet."))
+        )
+        return
+    query = st.text_input(
+        "Search",
+        placeholder="Name, item ID or SHA-256",
+        max_chars=SEARCH_MAX_LENGTH,
+        key=f"evidence-search-{current.case_id}",
+    )
+    shown = [item for item in items if ui.matches(item, query)]
+    if shown:
+        st.html(ui.evidence_table_html(shown))
+    else:
+        st.html(ui.banner_html(Banner("plain", "No item matches your search.")))
+    st.html(
+        ui.small_note_html(
+            "Originals are never changed or handed out. A download gives you a separate "
+            "working copy, and the release is written to the custody log."
+        )
+    )
+
+
 def show_case_screen(user: UserInfo, current: CaseSummary, screen: Screen) -> None:
-    """Draw a case screen. None is built yet, so each says when it arrives."""
+    """Draw a case screen that is not built yet, saying when it arrives."""
     title = ui.SCREEN_TITLES[screen]
     st.html(ui.top_bar_html(["Cases", current.title, title], user.display_name, current.roles))
     st.html(ui.page_heading_html(title))

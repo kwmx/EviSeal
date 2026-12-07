@@ -22,7 +22,8 @@ from html import escape
 from pathlib import Path
 from typing import Final, Literal
 
-from eviseal.core.records import Role
+from eviseal.contracts.api import ItemVersionView
+from eviseal.core.records import Coverage, Role
 
 ROLE_LABELS: Final[dict[Role, str]] = {
     Role.SEIZING_OFFICER: "Seizing officer",
@@ -258,3 +259,88 @@ def field_error_html(text: str) -> str:
 def small_note_html(text: str) -> str:
     """Return a line of small, muted text."""
     return f'<p class="es-small es-muted es-note">{escape(text)}</p>'
+
+
+# ---------------------------------------------------------------------------
+# Evidence list (mockup evidence.html)
+# ---------------------------------------------------------------------------
+
+_SIZE_UNITS: Final = ("KiB", "MiB", "GiB", "TiB")
+_ELLIPSIS: Final = chr(0x2026)
+# How each coverage value shows in the File index column.
+_COVERAGE_HTML: Final[dict[Coverage, str]] = {
+    Coverage.COMPLETE: '<span class="es-badge es-badge--ok">Indexed</span>',
+    Coverage.INCOMPLETE: '<span class="es-badge es-badge--hold">Coverage incomplete</span>',
+    Coverage.OPAQUE: '<span class="es-muted">Not indexed</span>',
+}
+
+
+def format_size(size: int) -> str:
+    """Return a byte count in binary units: "1 byte", "512 bytes", "1.5 KiB", "318 MiB"."""
+    if size < 1024:
+        return "1 byte" if size == 1 else f"{size} bytes"
+    value = float(size)
+    for unit in _SIZE_UNITS:
+        value /= 1024
+        if value < 1024 or unit == _SIZE_UNITS[-1]:
+            break
+    text = f"{value:.1f}" if value < 10 else f"{value:.0f}"
+    return f"{text.removesuffix('.0')} {unit}"
+
+
+def short_hash(sha256: str) -> str:
+    """Return the first and last 8 characters of a hash, for a table cell."""
+    if len(sha256) <= 16:
+        return sha256
+    return f"{sha256[:8]}{_ELLIPSIS}{sha256[-8:]}"
+
+
+def coverage_html(coverage: Coverage) -> str:
+    """Return the File index cell for ``coverage``."""
+    return _COVERAGE_HTML[coverage]
+
+
+def matches(item: ItemVersionView, query: str) -> bool:
+    """Say whether the search box text appears in the item's name, ID or SHA-256."""
+    needle = query.strip().casefold()
+    if not needle:
+        return True
+    return any(needle in field.casefold() for field in (item.file_name, item.item_id, item.sha256))
+
+
+def evidence_subtitle(count: int, roles: Collection[Role]) -> str:
+    """Return the line under the Evidence heading.
+
+    The kit keeps the sentence that seeing an item gives no access to it.
+    Only people who can request copies are told how to get one.
+    """
+    counted = "1 item in this case." if count == 1 else f"{count} items in this case."
+    sentence = f"{counted} Seeing an item here doesn't let you open it."
+    if set(roles) & REQUEST_ROLES:
+        sentence += " Ask for a copy and the team lead decides."
+    return sentence
+
+
+def evidence_table_html(items: Iterable[ItemVersionView]) -> str:
+    """Return the evidence table: item, size, SHA-256 at intake and file index.
+
+    The file name is the uploader's claim and is escaped like every other value.
+    """
+    rows = "".join(
+        "<tr>"
+        f'<td><span class="es-cell-title">{escape(item.file_name)}</span>'
+        f'<span class="es-mono es-muted">{escape(item.item_id)} &middot; '
+        f"v{item.version}</span></td>"
+        f'<td class="es-num">{escape(format_size(item.size))}</td>'
+        f'<td><span class="es-hash" title="{escape(item.sha256)}">'
+        f"{escape(short_hash(item.sha256))}</span></td>"
+        f"<td>{coverage_html(item.coverage)}</td>"
+        "</tr>"
+        for item in items
+    )
+    return (
+        '<div class="es-card"><div class="es-table-wrap"><table class="es-table">'
+        '<thead><tr><th scope="col">Item</th><th scope="col" class="es-num">Size</th>'
+        '<th scope="col">SHA-256 at intake</th><th scope="col">File index</th></tr></thead>'
+        f"<tbody>{rows}</tbody></table></div></div>"
+    )
