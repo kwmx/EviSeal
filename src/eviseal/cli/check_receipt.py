@@ -86,7 +86,7 @@ def run_check_receipt(
         case_id=case_id,
         transfer_id=transfer_id,
     )
-    if result.status is CheckStatus.VERIFIED:
+    if result.status == CheckStatus.VERIFIED:
         print(f"Valid receipt: {result.message}")
         return ExitCode.ACCEPT
     print(f"Invalid receipt ({result.reason}): {result.message}")

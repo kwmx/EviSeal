@@ -66,6 +66,7 @@ Two examples from the stub design. Both trees sort rows by UTF-8 path bytes, so 
 - Exception messages are shown to users. Keep them to one plain sentence and never include passwords, tokens, key material, evidence content or internal file paths.
 - Catch `EvisealError` or a specific subclass. Never use a bare `except:` or swallow an exception silently.
 - An unfinished function raises `NotBuiltError("<task ID>", "<module.function>")`. Remove the raise in the pull request that builds the function.
+- Compare statuses, roles, actions and decisions by value: `result.status == CheckStatus.VERIFIED`, never `is`. A value read from a policy file, a parsed record or a caller may be a plain string equal to the member, and `is` is then False. `tests/test_conventions.py` fails on `is` or `is not` against an enum member in `src/`.
 
 ## Time
 
