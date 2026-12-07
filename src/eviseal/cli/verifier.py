@@ -23,11 +23,17 @@ How a run ends early (docs/records.md, checks in a report and freeze decisions):
   commit carry no case, sender or transfer ID.
 - The manifest is missing, or a record member that arrived intact does not
   parse: exit 2, as for any malformed ZIP. Nothing is committed.
+- A record member that arrived intact reads back from the frozen copy as
+  other bytes than its manifest row lists: the copy changed after the
+  screen, a fault on the receiver's side. StorageError, exit 1, and nothing
+  is committed or published (#66).
 - A record member that is missing or arrived changed (package_members fails
   for it): the checks that read it are not_reached, and the other checks
   still run. P8 needs this: history still reports F0 after T1.
 - The same authenticated sender and transfer ID with the same archive (X1):
-  the saved result is returned, and nothing new is committed or published.
+  the saved result is returned, and nothing new is committed. If the first
+  run's report or receipt was never published, it is written now from the
+  saved run (#66).
 - Another archive under a held pair (X2): transfer_context fails, and the
   Reject is committed without reserving the pair again.
 
@@ -56,7 +62,12 @@ from eviseal.cli.store import Attempt, Commit, ReceiverState, ReceiverStore, Tra
 from eviseal.core import approval, codec, custody, ext4, package
 from eviseal.core.approval import Roster
 from eviseal.core.clock import Clock, SystemClock, format_timestamp
-from eviseal.core.errors import KeyMaterialError, RecordFormatError, UnsafeInputError
+from eviseal.core.errors import (
+    KeyMaterialError,
+    RecordFormatError,
+    StorageError,
+    UnsafeInputError,
+)
 from eviseal.core.keys import KeyRing, KeyRole, SigningKey, load_signing_key, read_passphrase
 from eviseal.core.package import ObservedFile
 from eviseal.core.receipt import sign_receipt
@@ -169,7 +180,7 @@ def run_verify(
             if not committed:
                 store.discard(attempt)
         if isinstance(outcome, TransferRecord):
-            folder = store.published_folder(outcome.attempt_id)
+            folder = store.republish(outcome)
             print(
                 f"{outcome.decision}: the same archive was verified before, as attempt "
                 f"{outcome.attempt_id}. Its report and receipt are in {folder}."
@@ -387,16 +398,18 @@ class _Records:
     """Record members of an authenticated manifest that arrived intact.
 
     A member counts as intact when its measured size and digest match its
-    manifest row, so its bytes are the ones the manifest signs. A member that
-    is missing or changed is reported by package_members, and the checks that
-    need it get not_reached.
+    manifest row. A member that is missing or changed is reported by
+    package_members, and the checks that need it get not_reached. The bytes
+    read back for parsing are checked against the row again, so they are the
+    ones the manifest signs even if the frozen copy changed after the screen.
     """
 
     def __init__(self, screened: Screened, manifest: Manifest) -> None:
         """Index the members whose bytes match their manifest rows."""
         observed = {row.path: row for row in screened.observed}
         self._screened = screened
-        self.listed = frozenset(row.path for row in manifest.members)
+        self._rows = {row.path: row for row in manifest.members}
+        self.listed = frozenset(self._rows)
         self._intact = {
             row.path
             for row in manifest.members
@@ -412,18 +425,34 @@ class _Records:
         """Return the parsed record at ``path``, or None if it did not arrive intact."""
         if path not in self._intact:
             return None
-        return _parse(read_member(self._screened, path), path, model)
+        return _parse(self._read(path), path, model)
 
     def log(self) -> list[CustodyEntry] | None:
         """Return the custody log, or None if it did not arrive intact."""
         path = package.CUSTODY_LOG_PATH
         if path not in self._intact:
             return None
-        data = read_member(self._screened, path)
+        data = self._read(path)
         try:
-            return package.parse_custody_log(data or b"")
+            return package.parse_custody_log(data)
         except RecordFormatError as exc:
             raise UnsafeInputError(f"The ZIP's {path} is not a valid custody log. {exc}") from exc
+
+    def _read(self, path: str) -> bytes:
+        """Read an intact member again and check it still matches its manifest row.
+
+        Raises:
+            StorageError: If the frozen copy no longer holds the bytes the
+                screen measured (exit 1, nothing committed or published).
+        """
+        row = self._rows[path]
+        data = read_member(self._screened, path)
+        if data is None or (len(data), codec.digest_bytes(data)) != (row.size, row.sha256):
+            raise StorageError(
+                f"The frozen copy's {path} no longer matches its manifest row: the copy "
+                "changed after the screen. Nothing was committed; verify the ZIP again."
+            )
+        return data
 
 
 def _parse[T: SignedRecord](data: bytes | None, path: str, model: type[T]) -> T:

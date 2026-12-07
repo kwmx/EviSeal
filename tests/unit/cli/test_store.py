@@ -377,6 +377,22 @@ def test_publish_writes_the_committed_report_and_receipt_once(store: ReceiverSto
         store.publish(commit)
 
 
+def test_republish_writes_a_missing_file_from_the_saved_run_and_keeps_the_other(
+    store: ReceiverStore,
+) -> None:
+    commit = commit_run(store)
+    record = store.find_transfer(SENDER, TRANSFER_ID)
+    assert record is not None
+    folder = store.republish(record)  # publish never ran
+    assert (folder / REPORT_FILE).read_bytes() == codec.canonicalize(commit.report)
+    assert (folder / RECEIPT_FILE).read_bytes() == codec.canonicalize(commit.receipt)
+    (folder / RECEIPT_FILE).unlink()
+    (folder / REPORT_FILE).write_bytes(b"never overwritten")
+    assert store.republish(record) == folder
+    assert (folder / RECEIPT_FILE).read_bytes() == codec.canonicalize(commit.receipt)
+    assert (folder / REPORT_FILE).read_bytes() == b"never overwritten"
+
+
 def test_an_attempt_path_is_inside_incoming(store: ReceiverStore) -> None:
     attempt = store.new_attempt()
     assert isinstance(attempt, Attempt)
