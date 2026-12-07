@@ -321,6 +321,100 @@ def test_evidence_table_escapes_the_file_name() -> None:
 
 
 # ---------------------------------------------------------------------------
+# Evidence in Arabic (mockup evidence-ar.html)
+# ---------------------------------------------------------------------------
+
+AR = ui.Language.AR
+
+
+def test_every_language_has_every_word() -> None:
+    english, arabic = ui.EVIDENCE_WORDS[ui.Language.EN], ui.EVIDENCE_WORDS[AR]
+
+    assert set(ui.EVIDENCE_WORDS) == set(ui.Language)
+    assert english.switch_lang == AR
+    assert arabic.switch_lang == ui.Language.EN
+    assert set(arabic.coverage) == set(english.coverage) == set(Coverage)
+    assert set(arabic.actions) == set(english.actions) == set(GrantAction)
+    assert english.actions == ui.ACTION_LABELS
+
+
+def test_every_role_has_an_arabic_label() -> None:
+    labels = {role: ui.role_label(role, AR) for role in Role}
+
+    assert labels[Role.INVESTIGATOR] == "محقق"
+    assert labels[Role.LEADER] == "قائد الفريق"
+    assert all(labels.values())
+    assert len(set(labels.values())) == len(Role)
+
+
+@pytest.mark.parametrize(
+    ("count", "expected"),
+    [
+        (0, "لا توجد عناصر في هذه القضية."),
+        (1, "في هذه القضية عنصر واحد."),
+        (2, "في هذه القضية عنصران."),
+        (3, "في هذه القضية 3 عناصر."),
+        (10, "في هذه القضية 10 عناصر."),
+        (11, "في هذه القضية 11 عنصرًا."),
+        (99, "في هذه القضية 99 عنصرًا."),
+        (100, "في هذه القضية 100 عنصر."),
+        (102, "في هذه القضية 102 عنصر."),
+        (103, "في هذه القضية 103 عناصر."),
+        (111, "في هذه القضية 111 عنصرًا."),
+    ],
+)
+def test_arabic_item_count(count: int, expected: str) -> None:
+    assert ui.item_count(count, AR) == expected
+
+
+def test_arabic_subtitle_tells_only_requesters_how_to_get_a_copy() -> None:
+    lead = ui.evidence_subtitle(2, [Role.LEADER], AR)
+    officer = ui.evidence_subtitle(2, [Role.SEIZING_OFFICER], AR)
+
+    assert lead == (
+        "في هذه القضية عنصران. ظهور العنصر في القائمة لا يعني أن بإمكانك فتحه. "
+        "اطلب نسخة وسيقرر قائد الفريق."
+    )
+    assert officer == "في هذه القضية عنصران. ظهور العنصر في القائمة لا يعني أن بإمكانك فتحه."
+
+
+@pytest.mark.parametrize(
+    ("size", "text"),
+    [(1, "بايت واحد"), (512, "512 بايت"), (2 * 1024 * 1024, "2 MiB")],
+)
+def test_arabic_sizes(size: int, text: str) -> None:
+    assert ui.format_size(size, AR) == text
+
+
+def test_arabic_table_keeps_values_left_to_right_and_escaped() -> None:
+    html = ui.evidence_table_html([version_view(HOSTILE)], AR)
+
+    assert "<script" not in html
+    assert "<img" not in html
+    assert '<th scope="col">SHA-256 عند الاستلام</th>' in html
+    assert '<th scope="col" class="es-num">الحجم</th>' in html
+    assert '<span dir="auto">' in html
+    assert '<span class="es-cell-title es-mono">&lt;script&gt;' in html
+    assert '<span class="es-mono es-muted">item-0123456789ab &middot; v1</span>' in html
+    assert 'es-muted">غير مفهرسة' in html
+
+
+def test_arabic_top_bar() -> None:
+    html = ui.top_bar_html(
+        ["القضايا", HOSTILE, "الأدلة"], HOSTILE, [Role.LEADER, Role.INVESTIGATOR], AR
+    )
+
+    assert 'aria-label="مسار التنقل"' in html
+    assert "محقق، قائد الفريق" in html
+    assert "<script" not in html
+
+
+def test_in_language_marks_only_arabic() -> None:
+    assert ui.in_language("<p>x</p>", ui.Language.EN) == "<p>x</p>"
+    assert ui.in_language("<p>x</p>", AR) == '<div lang="ar" dir="rtl"><p>x</p></div>'
+
+
+# ---------------------------------------------------------------------------
 # Requests
 # ---------------------------------------------------------------------------
 
