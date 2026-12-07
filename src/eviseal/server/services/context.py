@@ -42,6 +42,9 @@ class RequestContext:
     # one case it may upload to. Only the upload routes accept such a token,
     # and eviseal.server.services.uploads keeps it to this case.
     upload_case_id: str | None = None
+    # The SHA-256 of that upload token, so a chunk that finishes can keep the
+    # token alive. Never the token itself.
+    upload_token_hash: str | None = None
     # Correlates log lines from one request. Not a secret and not a record ID.
     request_id: str = field(default_factory=lambda: uuid4().hex)
 

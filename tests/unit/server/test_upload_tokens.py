@@ -198,6 +198,46 @@ def test_a_token_expires_when_idle_and_lives_while_used(
     assert client.head(location, headers={**bearer(token), **TUS}).status_code == 401
 
 
+def test_a_slow_chunk_keeps_its_token_alive(
+    client: TestClient, database: Database, settings: Settings, fixed_clock: FixedClock
+) -> None:
+    session = session_for(client)
+    token = upload_token(client, session)
+    upload_id = create(client, token).headers["Location"].rsplit("/", 1)[1]
+
+    # The token is checked when the PATCH starts. The body then takes longer
+    # than the idle time to arrive, but the upload was never idle.
+    ctx = uploads.resolve_upload_token(database, settings, fixed_clock, token)
+    writer = uploads.open_chunk(database, ctx, settings, upload_id, offset=0, content_length=10)
+    fixed_clock.advance(IDLE + 60)
+    writer.write(b"0123456789")
+    assert writer.finish(database, fixed_clock, settings) == 10
+
+    # A full idle period from when the chunk finished, not from when it began.
+    fixed_clock.advance(IDLE - 60)
+    location = f"{UPLOADS}/{upload_id}"
+    assert client.head(location, headers={**bearer(token), **TUS}).status_code == 200
+
+
+def test_a_finished_chunk_never_extends_a_token_past_its_session(
+    client: TestClient, database: Database, settings: Settings, fixed_clock: FixedClock
+) -> None:
+    session = session_for(client)
+    token = upload_token(client, session)
+    upload_id = create(client, token).headers["Location"].rsplit("/", 1)[1]
+    ctx = uploads.resolve_upload_token(database, settings, fixed_clock, token)
+    writer = uploads.open_chunk(database, ctx, settings, upload_id, offset=0, content_length=10)
+
+    # Signing out while the chunk is still arriving: finishing it must not
+    # bring the token back.
+    assert client.delete("/api/v1/sessions/current", headers=bearer(session)).status_code == 204
+    writer.write(b"0123456789")
+    writer.finish(database, fixed_clock, settings)
+    assert (
+        client.head(f"{UPLOADS}/{upload_id}", headers={**bearer(token), **TUS}).status_code == 401
+    )
+
+
 def test_signing_out_ends_the_upload_token(client: TestClient) -> None:
     session = session_for(client)
     token = upload_token(client, session)

@@ -256,9 +256,11 @@ def resolve_upload_token(
     """Turn an upload token into a request context limited to its case.
 
     The token must be live, its issuing session must still be live, and its
-    user active. Each use extends it by EVISEAL_UPLOAD_TOKEN_IDLE_SECONDS, but
-    never past the issuing session, so a long upload keeps working while an
-    abandoned token soon stops. The context carries no admin rights.
+    user active. Each use extends it by EVISEAL_UPLOAD_TOKEN_IDLE_SECONDS, and
+    so does each chunk that finishes (ChunkWriter.finish), so a slow chunk does
+    not leave it expired. It never outlives the issuing session, so a long
+    upload keeps working while an abandoned token soon stops. The context
+    carries no admin rights.
 
     Raises:
         AuthenticationError: If the token is unknown or expired, its session
@@ -277,14 +279,29 @@ def resolve_upload_token(
         user = session.get(User, row.username)
         if user is None or not user.is_active:
             raise AuthenticationError(UPLOAD_TOKEN_INVALID_MESSAGE)
-        row.expires_at = min(
-            now + timedelta(seconds=settings.upload_token_idle_seconds), issuing.expires_at
-        )
+        _extend_upload_token(session, settings, row.token_hash, now)
         return RequestContext(
             actor=Actor(username=user.username, is_admin=False),
             clock=clock,
             upload_case_id=row.case_id,
+            upload_token_hash=row.token_hash,
         )
+
+
+def _extend_upload_token(session: Session, settings: Settings, hashed: str, now: datetime) -> None:
+    """Keep an upload token alive for another idle period, never past its session.
+
+    Does nothing if the token is gone or its issuing session has ended, and
+    never shortens a token's life.
+    """
+    row = session.get(UploadToken, hashed)
+    if row is None:
+        return
+    issuing = session.get(UserSession, row.session_hash)
+    if issuing is None or issuing.revoked_at is not None or now >= issuing.expires_at:
+        return
+    extended = min(now + timedelta(seconds=settings.upload_token_idle_seconds), issuing.expires_at)
+    row.expires_at = max(row.expires_at, extended)
 
 
 def get_upload(db: Database, ctx: RequestContext, upload_id: str) -> UploadView:
@@ -326,10 +343,19 @@ class ChunkWriter:
     """
 
     def __init__(
-        self, upload_id: str, handle: BinaryIO, start: int, max_bytes: int, length: int
+        self,
+        upload_id: str,
+        handle: BinaryIO,
+        start: int,
+        max_bytes: int,
+        length: int,
+        *,
+        token_hash: str | None = None,
     ) -> None:
         """Hold an open staging file positioned at ``start``. Use open_chunk instead."""
         self.upload_id = upload_id
+        # The upload token the chunk was sent with, if any, kept alive on finish.
+        self._token_hash = token_hash
         self._handle = handle
         self._start = start
         self._max_bytes = max_bytes
@@ -387,6 +413,10 @@ class ChunkWriter:
                 )
                 # An UPDATE returns a CursorResult, which reports matched rows.
                 changed = cast(CursorResult[Any], result).rowcount
+                if changed == 1 and self._token_hash is not None:
+                    # The chunk may have taken longer than the idle time, but
+                    # the upload was never idle: keep its token alive.
+                    _extend_upload_token(session, settings, self._token_hash, now)
             if changed != 1:
                 raise ConflictError("The upload offset changed while this chunk was written.")
             return new_offset
@@ -446,7 +476,9 @@ def open_chunk(
     except BaseException:
         _release_writer(upload_id)
         raise
-    return ChunkWriter(upload_id, handle, offset, content_length, length)
+    return ChunkWriter(
+        upload_id, handle, offset, content_length, length, token_hash=ctx.upload_token_hash
+    )
 
 
 # ---------------------------------------------------------------------------
