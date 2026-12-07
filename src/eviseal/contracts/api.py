@@ -13,7 +13,15 @@ from typing import Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
-from eviseal.core.records import Approval, Checkpoint, CustodyEntry, GrantAction, Role
+from eviseal.core.records import (
+    Approval,
+    Checkpoint,
+    Coverage,
+    CustodyEntry,
+    GrantAction,
+    IntakeCertificate,
+    Role,
+)
 from eviseal.core.results import CheckResult
 
 API_VERSION: Final = "v1"
@@ -134,6 +142,54 @@ REQUEST_NOTE_MAX_LENGTH: Final = 1000
 # MAX_SAFE_INTEGER, but the case database stores versions in 32-bit integer
 # columns on PostgreSQL and MySQL.
 MAX_ITEM_VERSION: Final = 2**31 - 1
+
+
+# Longest acquisition statement, in characters. The server also caps it at
+# 4096 bytes of UTF-8, which is what limits text outside ASCII.
+ACQUISITION_DETAILS_MAX_LENGTH: Final = 4096
+
+
+class ItemCreate(ApiModel):
+    """Body of POST /api/v1/cases/<case_id>/items: register a finished upload.
+
+    ``acquisition_details`` is the seizing officer's statement about how the
+    evidence was acquired. eviSeal records it as a claim and does not check it.
+    """
+
+    upload_id: str = Field(pattern=UPLOAD_ID_PATTERN.pattern)
+    acquisition_details: str | None = Field(default=None, max_length=ACQUISITION_DETAILS_MAX_LENGTH)
+
+
+class ItemVersionView(ApiModel):
+    """One stored item version, as the evidence list shows it.
+
+    ``file_name`` and ``acquisition_details`` are the uploader's claims.
+    ``intake_time`` is a UTC record timestamp.
+    """
+
+    case_id: str
+    item_id: str
+    version: int
+    file_name: str
+    size: int
+    sha256: str
+    officer: str
+    intake_time: str
+    coverage: Coverage
+    acquisition_details: str | None
+
+
+class IntakeResponse(ApiModel):
+    """Reply to a registration: the new item version and its signed intake certificate."""
+
+    item: ItemVersionView
+    certificate: IntakeCertificate
+
+
+class ItemListResponse(ApiModel):
+    """Reply from GET /api/v1/cases/<case_id>/items, oldest intake first."""
+
+    items: list[ItemVersionView]
 
 
 class ItemRequestCreate(ApiModel):
