@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from eviseal.core import codec, custody, package
+from eviseal.core import codec, custody, ext4, package
 from eviseal.core.constants import ZERO_HASH
 from eviseal.core.errors import (
     ConflictError,
@@ -26,6 +26,7 @@ from eviseal.core.errors import (
 from eviseal.core.keys import KeyRole
 from eviseal.core.records import (
     Approval,
+    Coverage,
     ExtractionClaim,
     IntakeCertificate,
     Inventory,
@@ -33,7 +34,8 @@ from eviseal.core.records import (
 )
 from eviseal.core.results import CheckStatus
 from eviseal.server.services import packaging
-from eviseal.server.services.packaging import build_package
+from eviseal.server.services.packaging import PackageRequest, build_package
+from support.image_claims import SignedImage, claim_for, signed_image
 from support.transfers import (
     APPROVAL_ID,
     CASE_ID,
@@ -175,14 +177,69 @@ def test_approval_changes_reach_the_signed_grant(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_inventory_and_claim_are_carried_when_given(n1: N1Transfer, tmp_path: Path) -> None:
+def image_of(n1: N1Transfer) -> SignedImage:
+    """The DFR-15 inventory and the certificate that binds it, signed for this case."""
+    return signed_image(n1.system_key)
+
+
+def with_claim(
+    n1: N1Transfer,
+    image: SignedImage,
+    *,
+    inventory: bool = True,
+    certificate: bool = True,
+) -> tuple[PackageRequest, ExtractionClaim]:
+    """N1 with its exhibit claimed from DFR-15 at a path the image does not hold."""
+    claim = claim_for(
+        "Orion-X4.txt", size=len(EXHIBIT_BYTES), sha256=codec.digest_bytes(EXHIBIT_BYTES)
+    )
+    request = replace(
+        n1.request,
+        exhibits=[replace(n1.request.exhibits[0], claim=claim)],
+        inventories=[image.inventory] if inventory else [],
+        source_certificates=[image.certificate] if certificate else [],
+    )
+    return request, claim
+
+
+def test_an_image_claim_carries_its_source_inventory_and_certificate(
+    n1: N1Transfer, tmp_path: Path
+) -> None:
+    image = image_of(n1)
+    request, claim = with_claim(n1, image)
+    built = build_package(request, n1.system_key, tmp_path / "claim.zip")
+
+    rows = {row.path: row for row in built.manifest.members}
+    assert rows[package.exhibit_path(ITEM_ID, 1)].claim == claim
+    members = read_members(built.path)
+    source = (claim.source_item_id, claim.source_version)
+    inventory = codec.parse_record(members[package.inventory_path(*source)], Inventory)
+    certificate = codec.parse_record(members[package.certificate_path(*source)], IntakeCertificate)
+    assert (inventory, certificate) == (image.inventory, image.certificate)
+    for path in (package.inventory_path(*source), package.certificate_path(*source)):
+        assert rows[path].sha256 == codec.digest_bytes(members[path])
+
+    # With the source certificate, a full verify can reject the claim: the
+    # image's inventory is complete and does not list the claimed path (I1a).
+    copy = package.ObservedFile(
+        path=package.exhibit_path(ITEM_ID, 1), size=claim.size, sha256=claim.sha256
+    )
+    result = ext4.check_claim(claim, inventory, copy, certificate=certificate)
+    assert (result.status, result.reason) == (CheckStatus.FAILED, "I1a")
+
+
+def test_a_source_image_that_is_also_an_exhibit_is_carried_once(
+    n1: N1Transfer, tmp_path: Path
+) -> None:
+    # Not a real extraction: the exhibit names itself as its source, which is
+    # enough to show its certificate is not packed twice.
     inventory = codec.sign(
         Inventory(
             signer_key_id=n1.system_key.key_id,
             case_id=CASE_ID,
-            item_id="image-001",
+            item_id=ITEM_ID,
             version=1,
-            image_sha256="cd" * 32,
+            image_sha256=n1.certificate.sha256,
             profile="raw-ext4-1",
             leaf_count=0,
             merkle_root=package.root([]),
@@ -191,20 +248,60 @@ def test_inventory_and_claim_are_carried_when_given(n1: N1Transfer, tmp_path: Pa
         n1.system_key,
     )
     claim = ExtractionClaim(
-        source_item_id="image-001",
+        source_item_id=ITEM_ID,
         source_version=1,
-        path="home/user/notes.txt",
+        path="notes.txt",
         size=len(EXHIBIT_BYTES),
         sha256=codec.digest_bytes(EXHIBIT_BYTES),
     )
-    exhibit = replace(n1.request.exhibits[0], claim=claim)
-    request = replace(n1.request, exhibits=[exhibit], inventories=[inventory])
-    built = build_package(request, n1.system_key, tmp_path / "claim.zip")
+    request = replace(
+        n1.request,
+        exhibits=[replace(n1.request.exhibits[0], claim=claim)],
+        inventories=[inventory],
+    )
+    built = build_package(request, n1.system_key, tmp_path / "self.zip")
+    paths = [row.path for row in built.manifest.members]
+    assert paths.count(package.certificate_path(ITEM_ID, 1)) == 1
 
-    rows = {row.path: row for row in built.manifest.members}
-    assert rows[package.exhibit_path(ITEM_ID, 1)].claim == claim
-    stored = read_members(built.path)[package.inventory_path("image-001", 1)]
-    assert codec.parse_record(stored, Inventory) == inventory
+    # Passing it again as a source certificate would pack it twice.
+    twice = replace(request, source_certificates=[n1.certificate])
+    with pytest.raises(InvalidRequestError, match="share one ZIP path"):
+        build_package(twice, n1.system_key, tmp_path / "twice.zip")
+
+
+@pytest.mark.parametrize(
+    ("inventory", "certificate", "missing"),
+    [(False, True, "its inventory"), (True, False, "its intake certificate")],
+)
+def test_an_image_claim_without_its_source_records_is_refused(
+    n1: N1Transfer, tmp_path: Path, inventory: bool, certificate: bool, missing: str
+) -> None:
+    request, _ = with_claim(n1, image_of(n1), inventory=inventory, certificate=certificate)
+    out = tmp_path / "refused.zip"
+    with pytest.raises(InvalidRequestError, match=f"names item item-dfr15 v1, .*{missing}"):
+        build_package(request, n1.system_key, out)
+    assert not out.exists()
+
+
+@pytest.mark.parametrize("field", ["inventories", "source_certificates"])
+def test_a_source_record_no_claim_names_is_refused(
+    n1: N1Transfer, tmp_path: Path, field: str
+) -> None:
+    image = image_of(n1)
+    record = image.inventory if field == "inventories" else image.certificate
+    request = replace(n1.request, **{field: [record]})  # type: ignore[arg-type]
+    out = tmp_path / "refused.zip"
+    with pytest.raises(InvalidRequestError, match="item-dfr15 v1, which no image claim names"):
+        build_package(request, n1.system_key, out)
+    assert not out.exists()
+
+
+def test_a_source_certificate_must_verify(n1: N1Transfer, tmp_path: Path) -> None:
+    image = image_of(n1)
+    forged = image.certificate.model_copy(update={"coverage": Coverage.INCOMPLETE})
+    request, _ = with_claim(n1, SignedImage(image.inventory, forged))
+    with pytest.raises(InvalidRequestError, match="does not verify"):
+        build_package(request, n1.system_key, tmp_path / "forged.zip")
 
 
 # ---------------------------------------------------------------------------
@@ -380,24 +477,11 @@ def test_a_record_member_over_its_cap_is_refused_before_writing(
 def test_an_inventory_over_its_cap_is_refused(
     n1: N1Transfer, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    inventory = codec.sign(
-        Inventory(
-            signer_key_id=n1.system_key.key_id,
-            case_id=CASE_ID,
-            item_id="image-001",
-            version=1,
-            image_sha256="cd" * 32,
-            profile="raw-ext4-1",
-            leaf_count=0,
-            merkle_root=package.root([]),
-            files=[],
-        ),
-        n1.system_key,
-    )
+    request, _ = with_claim(n1, image_of(n1))
     monkeypatch.setattr(packaging, "MAX_INVENTORY_BYTES", 100)
     out = tmp_path / "too-large.zip"
-    with pytest.raises(InvalidRequestError, match="inventory of image-001 v1"):
-        build_package(replace(n1.request, inventories=[inventory]), n1.system_key, out)
+    with pytest.raises(InvalidRequestError, match="inventory of item-dfr15 v1"):
+        build_package(request, n1.system_key, out)
     assert not out.exists()
 
 

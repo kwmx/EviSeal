@@ -141,7 +141,7 @@ Frozen in FAI-1 and built in FAI-7. Member names are built from validated IDs on
 ```text
 manifest.json                                   signed Manifest, left out of the package tree
 exhibits/<item_id>-v<version>                   exhibit bytes exactly as stored
-records/certificates/<item_id>-v<version>.json  IntakeCertificate
+records/certificates/<item_id>-v<version>.json  IntakeCertificate of each exhibit, and of each image an image claim names
 records/inventories/<item_id>-v<version>.json   Inventory, when an image claim needs it
 records/approvals/<approval_id>.json            Approval
 records/custody.jsonl                           full case log, one signed entry per line
@@ -150,6 +150,7 @@ records/custody.jsonl                           full case log, one signed entry 
 Build member paths with `package.exhibit_path`, `certificate_path`, `inventory_path` and `approval_path`, never by hand.
 
 - Record members hold the record's canonical bytes. `records/custody.jsonl` holds one canonical signed entry per line, each followed by a newline, in log order; JCS escapes newlines inside strings, so a line is always one entry. Write and read it only with `package.encode_custody_log` and `package.parse_custody_log`.
+- For an exhibit with an image claim, the package carries the source image's inventory and intake certificate at `inventory_path` and `certificate_path` of the claim's `source_item_id` and `source_version`. Only that certificate says whether the inventory covers the whole image, so without it a verifier can hold a claim but never reject it (I1a, I3). The builder refuses a claim without both records, and either record for an image no claim names. A source image that is also an exhibit of the transfer is carried once.
 - An exhibit row takes `request_id` and `approval_id` from its export grant, and `approved_investigator` is that grant's requester. Rows for record members leave the item, request and grant fields `null`.
 - Members are written in package tree order with `manifest.json` last. Every member is stored without compression, with the timestamp 1980-01-01 00:00:00, Unix file mode 0644 and Unix as the creating system, so the same inputs give the same ZIP bytes on Linux and Windows.
 

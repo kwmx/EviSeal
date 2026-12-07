@@ -29,7 +29,6 @@ from eviseal.core.records import (
     FileType,
     IntakeCertificate,
     Manifest,
-    PackageMember,
     Receipt,
 )
 from eviseal.core.results import CheckStatus, Decision, ExitCode
@@ -274,40 +273,35 @@ def source_image(n1: N1Transfer) -> SignedImage:
 def claim_zip(n1: N1Transfer, image: SignedImage, path: str, target: Path) -> Path:
     """N1 with its exhibit claimed from ``path`` in the image, built by the package builder.
 
-    The builder packs the image's inventory under the image's item, and no
-    certificate for the image.
+    The builder packs the image's inventory and intake certificate under the
+    image's item (#64).
     """
     claim = claim_for(path, size=len(EXHIBIT_BYTES), sha256=codec.digest_bytes(EXHIBIT_BYTES))
     exhibit = dataclasses.replace(n1.request.exhibits[0], claim=claim)
-    request = dataclasses.replace(n1.request, exhibits=[exhibit], inventories=[image.inventory])
+    request = dataclasses.replace(
+        n1.request,
+        exhibits=[exhibit],
+        inventories=[image.inventory],
+        source_certificates=[image.certificate],
+    )
     return build_package(request, n1.system_key, target).path
 
 
-def with_source_certificate(
+def without_source_certificate(
     n1: N1Transfer, source: Path, certificate: IntakeCertificate, target: Path
 ) -> Path:
-    """A lab copy of ``source`` that also carries the image's certificate, re-signed.
+    """A lab copy of ``source`` without the image's certificate, re-signed.
 
-    The builder does not pack it yet (#64). The manifest gets a row for it, a
-    new count and root, and N1's system key signs it again.
+    The builder always packs it with a claim (#64), so this stands in for a
+    sender that leaves it out. The manifest loses its row and gets a new count
+    and root, and N1's system key signs it again.
     """
-    data = codec.canonicalize(certificate)
     path = package.certificate_path(certificate.item_id, certificate.version)
     with zipfile.ZipFile(source) as old:
         manifest = codec.parse_record(old.read(package.MANIFEST_PATH), Manifest)
         members = {info.filename: old.read(info) for info in old.infolist()}
-    added = PackageMember(
-        path=path,
-        size=len(data),
-        sha256=codec.digest_bytes(data),
-        item_id=None,
-        version=None,
-        request_id=None,
-        approval_id=None,
-        approved_investigator=None,
-        claim=None,
-    )
-    ordered = package.order([*manifest.members, added])
+    ordered = package.order(row for row in manifest.members if row.path != path)
+    assert len(ordered) == len(manifest.members) - 1
     signed = codec.sign(
         Manifest.model_validate(
             manifest.model_copy(
@@ -320,8 +314,6 @@ def with_source_certificate(
         ),
         n1.system_key,
     )
-    members.pop(package.MANIFEST_PATH)
-    members[path] = data
     with zipfile.ZipFile(target, "w") as new:
         for name in [row.path for row in ordered] + [package.MANIFEST_PATH]:
             body = codec.canonicalize(signed) if name == package.MANIFEST_PATH else members[name]
@@ -346,7 +338,9 @@ def test_a_claim_on_a_listed_path_reaches_check_claim_and_is_accepted(
 def test_an_unlisted_path_without_the_image_certificate_is_i1b(
     n1: N1Transfer, files: ReceiverFiles, store_dir: Path, checkpoint: Path, tmp_path: Path
 ) -> None:
-    target = claim_zip(n1, source_image(n1), "Lyra-dir-X4/absent-X4.txt", tmp_path / "claim.zip")
+    image = source_image(n1)
+    built = claim_zip(n1, image, "Lyra-dir-X4/absent-X4.txt", tmp_path / "claim.zip")
+    target = without_source_certificate(n1, built, image.certificate, tmp_path / "no-cert.zip")
     assert verify(n1, files, store_dir, checkpoint, zip_path=target) == ExitCode.HOLD
     claim = row(only_run(store_dir)[0], "image_claim")
     assert (claim.status, claim.reason) == (CheckStatus.INCONCLUSIVE, "I1b"), claim.message
@@ -369,8 +363,7 @@ def test_with_the_image_certificate_an_unlisted_path_is_rejected(
     reason: str,
 ) -> None:
     image = source_image(n1) if bytes_elsewhere else signed_image(n1.system_key)
-    built = claim_zip(n1, image, "Lyra-dir-X4/absent-X4.txt", tmp_path / "claim.zip")
-    target = with_source_certificate(n1, built, image.certificate, tmp_path / "with-cert.zip")
+    target = claim_zip(n1, image, "Lyra-dir-X4/absent-X4.txt", tmp_path / "claim.zip")
     assert verify(n1, files, store_dir, checkpoint, zip_path=target) == ExitCode.REJECT
     claim = row(only_run(store_dir)[0], "image_claim")
     assert (claim.status, claim.reason) == (CheckStatus.FAILED, reason), claim.message
