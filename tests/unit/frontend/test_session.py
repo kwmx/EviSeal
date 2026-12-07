@@ -637,3 +637,84 @@ def test_export_failures(status: int, message: str) -> None:
 
     assert caught.value.message == message
     assert BACKEND not in caught.value.message
+
+
+# ---------------------------------------------------------------------------
+# Upload token and registration
+# ---------------------------------------------------------------------------
+
+DECLARED = "ab" * 32
+
+
+def test_upload_token_returns_the_upload_only_token() -> None:
+    reply = {
+        "token": "test-upload-token",
+        "case_id": "TEST-0001",
+        "expires_at": "2026-12-07T10:00:00Z",
+        "idle_seconds": 600,
+    }
+    with client_for(replying(201, reply), token="test-token") as client:
+        assert session.upload_token(client, "TEST-0001").token == "test-upload-token"
+
+
+@pytest.mark.parametrize(
+    ("status", "message"),
+    [(403, session.UPLOAD_REFUSED), (500, session.UPLOAD_NOT_READY)],
+)
+def test_upload_token_failures(status: int, message: str) -> None:
+    with (
+        client_for(replying(status, error_body("x")), token="test-token") as client,
+        pytest.raises(FrontendError) as caught,
+    ):
+        session.upload_token(client, "TEST-0001")
+    assert caught.value.message == message
+    assert not caught.value.session_ended
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [("", None), ("   ", None), (DECLARED, DECLARED), (f" {DECLARED.upper()} ", DECLARED)],
+)
+def test_declared_sha256_is_optional_and_lower_case(text: str, expected: str | None) -> None:
+    assert session.declared_sha256(text) == expected
+
+
+@pytest.mark.parametrize("text", ["abc", "g" * 64, DECLARED + "0", "ab " * 21 + "a"])
+def test_a_malformed_sha256_is_refused(text: str) -> None:
+    with pytest.raises(FrontendError) as caught:
+        session.declared_sha256(text)
+    assert caught.value.message == session.SHA256_MALFORMED
+
+
+def test_register_upload_needs_a_finished_upload() -> None:
+    with client_for(unreachable()) as client, pytest.raises(FrontendError) as caught:
+        session.register_upload(client, "TEST-0001", None, "")
+    assert caught.value.message == session.REGISTER_NEEDS_UPLOAD
+
+
+def test_register_upload_counts_detail_bytes_before_sending() -> None:
+    # Two bytes each in UTF-8, so 2,049 of them pass the 4,096-byte limit.
+    text = chr(0x0639) * 2049
+    with client_for(unreachable()) as client, pytest.raises(FrontendError) as caught:
+        session.register_upload(client, "TEST-0001", "u" * 32, text)
+    assert caught.value.message == session.DETAILS_TOO_LONG
+
+
+@pytest.mark.parametrize(
+    ("status", "message"),
+    [
+        (403, session.REGISTER_REFUSED),
+        (404, session.REGISTER_GONE),
+        (409, session.REGISTER_CONFLICT),
+        (422, session.REGISTER_MISMATCH),
+        (500, session.REGISTER_FAILED),
+    ],
+)
+def test_register_upload_failures(status: int, message: str) -> None:
+    with (
+        client_for(replying(status, error_body("x")), token="test-token") as client,
+        pytest.raises(FrontendError) as caught,
+    ):
+        session.register_upload(client, "TEST-0001", "u" * 32, "Details.")
+    assert caught.value.message == message
+    assert BACKEND not in caught.value.message
