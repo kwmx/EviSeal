@@ -70,13 +70,13 @@ The expected outcomes were fixed before testing, following NIST CFTT practice (A
 
 | Group | Scenarios | Test owner |
 | --- | --- | --- |
-| Valid transfers | N1, N2, N3, V1 | Saeed |
+| Valid transfers | N1, N2, V1 | Saeed |
 | Integrity | T1 to T7, C1 to C3 | Saeed |
 | ZIP screening | S1 to S3 | Saeed |
 | Freshness | P1, P2a, P2b, P3, F0 to F5 | Saeed |
 | Transfer context | P4 to P8 | Saeed |
 | Approvals | A1 to A7, A3r | Saeed, with fixtures from Faisal |
-| Image claims | I1a, I1b, I2 to I4 | Adel |
+| Image claims | N3, I1a, I1b, I2 to I4 | Adel |
 | Receipts | R0 to R3 | Faisal |
 | Retries | X1, X2 | Saeed |
 
