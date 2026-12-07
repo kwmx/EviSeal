@@ -20,7 +20,6 @@ Owner: Adel Alrashdi (@adel14saad), tasks ADL-3 and ADL-4
 Design: A4 section 3.4, Appendix B.7 and view 07, docs/records.md (trees)
 """
 
-import hashlib
 import re
 import shutil
 import subprocess
@@ -29,9 +28,9 @@ import time
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Final
+from typing import BinaryIO, Final, cast
 
-from eviseal.core import merkle
+from eviseal.core import codec, merkle
 from eviseal.core.errors import EvisealError, NotBuiltError, RecordFormatError, UnsafeInputError
 from eviseal.core.package import ObservedFile
 from eviseal.core.records import ExtractionClaim, FileEntry, FileType, Inventory, RecordType
@@ -242,8 +241,6 @@ class _Tools:
         A timer kills icat when the time runs out, so a run that stops printing
         cannot hold the read open.
         """
-        digest = hashlib.sha256()
-        length = 0
         left = self._left("icat")
         with subprocess.Popen(  # noqa: S603  Fixed arguments, no shell.
             [self.paths["icat"], "-f", "ext4", self.image, str(inode)],
@@ -254,9 +251,9 @@ class _Tools:
             timer.start()
             try:
                 assert process.stdout is not None  # noqa: S101  Set by stdout=PIPE.
-                while chunk := process.stdout.read(_READ_CHUNK):
-                    digest.update(chunk)
-                    length += len(chunk)
+                # Popen types its pipe as IO[bytes]; it is a binary stream.
+                stdout = cast(BinaryIO, process.stdout)
+                sha256, length = codec.digest_stream(stdout, chunk_size=_READ_CHUNK)
                 status = process.wait()
             finally:
                 timer.cancel()
@@ -264,7 +261,7 @@ class _Tools:
             raise _ToolFailedError("icat ran out of time.")
         if status != 0:
             raise _ToolFailedError(f"icat failed with exit status {status}.")
-        return length, digest.hexdigest()
+        return length, sha256
 
 
 @dataclass

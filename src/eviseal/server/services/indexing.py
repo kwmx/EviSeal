@@ -33,15 +33,16 @@ Owner: Adel Alrashdi (@adel14saad), task ADL-3
 Design: A4 section 3.4, Appendix B.7, view 08, docs/records.md (raw-ext4-1 profile)
 """
 
-import hashlib
+import io
 import logging
 import shutil
 import stat
 import tempfile
+from collections.abc import Buffer
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Final
+from typing import BinaryIO, Final
 
 from sqlalchemy.orm import Session
 
@@ -247,14 +248,11 @@ def _copy_checked(source: Path, target: Path, *, size: int, sha256: str) -> None
         StorageError: If the copy differs from the size or SHA-256 given.
         OSError: If a file cannot be read or written.
     """
-    digest = hashlib.sha256()
-    length = 0
     with source.open("rb") as reader, target.open("xb") as writer:
-        while chunk := reader.read(_COPY_CHUNK):
-            digest.update(chunk)
-            length += len(chunk)
-            writer.write(chunk)
-    if length != size or digest.hexdigest() != sha256:
+        copied, length = codec.digest_stream(
+            io.BufferedReader(_Copy(reader, writer), _COPY_CHUNK), chunk_size=_COPY_CHUNK
+        )
+    if length != size or copied != sha256:
         raise StorageError("The image copy does not match the file intake hashed.")
 
 
@@ -268,3 +266,24 @@ def _remove_folder(folder: Path) -> None:
     shutil.rmtree(folder, ignore_errors=True)
     if folder.exists():
         logger.warning("Could not delete an image copy used for indexing.")
+
+
+class _Copy(io.RawIOBase):
+    """Read the source for hashing, writing every chunk to the copy as it goes."""
+
+    def __init__(self, source: BinaryIO, target: BinaryIO) -> None:
+        super().__init__()
+        self._source = source
+        self._target = target
+
+    def readable(self) -> bool:
+        """Return True: this is a read stream."""
+        return True
+
+    def readinto(self, buffer: Buffer, /) -> int:
+        """Copy the next chunk of the source into ``buffer`` and the copy."""
+        view = memoryview(buffer).cast("B")
+        chunk = self._source.read(len(view))
+        view[: len(chunk)] = chunk
+        self._target.write(chunk)
+        return len(chunk)
