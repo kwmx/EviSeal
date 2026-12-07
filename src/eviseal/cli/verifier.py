@@ -488,8 +488,16 @@ def _grant_rows(
             continue
         rows.append(Row(approval.check_leader(grant, inputs.roster), item))
         rows.append(_request_row(grant, log, item))
-        rows.append(Row(approval.match_item(grant, *item, GrantAction.EXPORT), item))
+        rows.append(Row(_item_row(grant, item), item))
     return rows
+
+
+def _item_row(grant: Approval, item: ItemKey) -> CheckResult:
+    """match_item for an export, with A3 reported as A3r: the receiver found it in a ZIP."""
+    result = approval.match_item(grant, *item, GrantAction.EXPORT)
+    if result.reason == "A3":
+        return result.model_copy(update={"reason": "A3r"})
+    return result
 
 
 def _request_row(grant: Approval, log: Sequence[CustodyEntry] | None, item: ItemKey) -> Row:
