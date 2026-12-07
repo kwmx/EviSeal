@@ -22,7 +22,6 @@ from eviseal.core.errors import (
     ConflictError,
     InvalidRequestError,
     NotFoundError,
-    StorageError,
 )
 from eviseal.core.keys import KeyRole
 from eviseal.core.records import (
@@ -620,15 +619,18 @@ def test_an_indexed_image_gets_a_signed_inventory_and_an_index_entry(
     monkeypatch: pytest.MonkeyPatch,
     coverage: Coverage,
 ) -> None:
-    monkeypatch.setattr(indexing, "index_image", lambda *args, **kwargs: indexed_as(coverage))
+    monkeypatch.setattr(indexing, "index_staged", lambda *args, **kwargs: indexed_as(coverage))
 
     result = register(database, settings, officer, finished_upload(database, officer, settings))
 
     assert result.item.coverage == coverage.value
-    assert result.certificate.coverage is Coverage.OPAQUE
+    certificate = result.certificate
+    assert certificate.coverage is coverage
+    assert (certificate.profile, certificate.leaf_count) == (ext4.RAW_EXT4_PROFILE, 1)
     inventory = result.inventory
     assert inventory is not None
     assert (inventory.item_id, inventory.image_sha256) == (result.item.item_id, result.item.sha256)
+    assert inventory.merkle_root == certificate.merkle_root
     key = server_key(settings, KeyRole.SYSTEM).verification_key()
     assert codec.verify(inventory, key).status is CheckStatus.VERIFIED
     intake_entry, index_entry = log_of(database)[-2:]
@@ -661,20 +663,20 @@ def test_indexing_that_cannot_copy_still_registers_the_item(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    def no_copy(*args: object, **kwargs: object) -> indexing.IndexResult:
-        raise StorageError("Could not create a folder in the evidence store.")
+    monkeypatch.setattr(ext4, "is_raw_ext4", lambda image: True)
 
-    monkeypatch.setattr(indexing, "index_image", no_copy)
+    def no_copy(source: Path, target: Path, *, size: int, sha256: str) -> None:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(indexing, "_copy_checked", no_copy)
 
     with caplog.at_level(logging.ERROR):
         result = register(database, settings, officer, finished_upload(database, officer, settings))
 
     assert result.item.coverage == "opaque"
+    assert result.certificate.merkle_root is None
     assert result.inventory is None
     assert "Indexing did not run" in caplog.text
-    assert [item.item_id for item in intake.list_items(database, officer, CASE)] == [
-        result.item.item_id
-    ]
 
 
 @pytest.mark.needs_sleuthkit

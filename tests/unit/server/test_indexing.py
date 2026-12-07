@@ -21,7 +21,6 @@ from eviseal.server.db.models.evidence import EvidenceItem, EvidenceItemVersion,
 from eviseal.server.db.session import Database
 from eviseal.server.services import indexing
 from eviseal.server.signing import server_key
-from eviseal.server.storage.evidence_store import FileEvidenceStore
 
 CASE = "case-001"
 ITEM = "item-001"
@@ -44,13 +43,14 @@ def entry(path: str, inode: int = 12) -> FileEntry:
     )
 
 
-def store_with(tmp_path: Path, content: bytes) -> FileEvidenceStore:
-    store = FileEvidenceStore(tmp_path / "evidence")
-    staged = tmp_path / "upload.part"
-    staged.write_bytes(content)
-    digest = hashlib.sha256(content).hexdigest()
-    store.store_original(staged, CASE, ITEM, 1, size=len(content), sha256=digest)
-    return store
+def staged_file(tmp_path: Path, content: bytes = CONTENT) -> Path:
+    path = tmp_path / "upload.part"
+    path.write_bytes(content)
+    return path
+
+
+def staged_settings(tmp_path: Path) -> Settings:
+    return Settings(data_dir=tmp_path / "data")
 
 
 @pytest.fixture
@@ -133,32 +133,32 @@ def test_the_tools_read_a_read_only_copy_that_is_deleted_afterwards(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(ext4, "is_raw_ext4", lambda image: True)
-    store = store_with(tmp_path, CONTENT)
-    original = store.original_path(CASE, ITEM, 1)
+    source = staged_file(tmp_path)
     seen: list[Path] = []
 
     def look(image: Path, *, time_limit: float) -> indexing.IndexResult:
         seen.append(image)
-        assert image != original
+        assert image != source
         assert image.read_bytes() == CONTENT
         assert not image.stat().st_mode & stat.S_IWUSR
         return indexing.OPAQUE
 
     monkeypatch.setattr(indexing, "index_copy", look)
 
-    result = indexing.index_image(store, CASE, ITEM, 1, size=len(CONTENT), sha256=DIGEST)
+    result = indexing.index_staged(
+        source, staged_settings(tmp_path), size=len(CONTENT), sha256=DIGEST
+    )
 
     assert result.coverage is Coverage.OPAQUE
     assert len(seen) == 1
-    assert not seen[0].exists()
-    assert original.read_bytes() == CONTENT
+    assert not seen[0].parent.exists()
+    assert source.read_bytes() == CONTENT
 
 
 def test_the_copy_is_deleted_when_indexing_fails(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(ext4, "is_raw_ext4", lambda image: True)
-    store = store_with(tmp_path, CONTENT)
     seen: list[Path] = []
 
     def fail(image: Path, *, time_limit: float) -> indexing.IndexResult:
@@ -168,17 +168,36 @@ def test_the_copy_is_deleted_when_indexing_fails(
     monkeypatch.setattr(indexing, "index_copy", fail)
 
     with pytest.raises(RuntimeError):
-        indexing.index_image(store, CASE, ITEM, 1, size=len(CONTENT), sha256=DIGEST)
-    assert not seen[0].exists()
+        indexing.index_staged(
+            staged_file(tmp_path), staged_settings(tmp_path), size=len(CONTENT), sha256=DIGEST
+        )
+    assert not seen[0].parent.exists()
+
+
+def test_a_copy_that_does_not_match_is_not_indexed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(ext4, "is_raw_ext4", lambda image: True)
+    monkeypatch.setattr(indexing, "index_copy", lambda image, *, time_limit: pytest.fail())
+    settings = staged_settings(tmp_path)
+
+    result = indexing.index_staged(
+        staged_file(tmp_path), settings, size=len(CONTENT), sha256="00" * 32
+    )
+
+    assert result == indexing.OPAQUE
+    assert list((settings.data_dir / indexing.INDEXING_DIR).iterdir()) == []
 
 
 def test_a_file_that_is_not_ext4_is_never_copied(tmp_path: Path) -> None:
-    store = store_with(tmp_path, CONTENT)
+    settings = staged_settings(tmp_path)
 
-    result = indexing.index_image(store, CASE, ITEM, 1, size=len(CONTENT), sha256=DIGEST)
+    result = indexing.index_staged(
+        staged_file(tmp_path), settings, size=len(CONTENT), sha256=DIGEST
+    )
 
     assert result == indexing.OPAQUE
-    assert not (store.root / "working").exists()
+    assert not (settings.data_dir / indexing.INDEXING_DIR).exists()
 
 
 @pytest.mark.needs_sleuthkit
@@ -186,10 +205,12 @@ def test_the_synthetic_image_is_indexed_complete(tmp_path: Path) -> None:
     if not SYNTHETIC_IMAGE.is_file():
         pytest.skip("Build the synthetic ext4 image first (fixtures/README.md).")
     content = SYNTHETIC_IMAGE.read_bytes()
-    store = store_with(tmp_path, content)
 
-    result = indexing.index_image(
-        store, CASE, ITEM, 1, size=len(content), sha256=hashlib.sha256(content).hexdigest()
+    result = indexing.index_staged(
+        staged_file(tmp_path, content),
+        staged_settings(tmp_path),
+        size=len(content),
+        sha256=hashlib.sha256(content).hexdigest(),
     )
 
     assert result.coverage is Coverage.COMPLETE

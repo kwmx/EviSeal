@@ -19,7 +19,8 @@ Approvals, releases and exports name one item version with a composite foreign
 key to ``item_versions.(case_id, item_id, version)``.
 
 The inventories table holds the signed file list of an indexed image version
-(task ADL-3), one row per version at most.
+(task ADL-3), one row per version at most. Intake writes it in the same unit
+of work as the version, whose certificate binds the same root.
 
 ``file_name`` and ``acquisition_details`` come from the uploader. They are
 claims, never part of a storage path. eviSeal records the acquisition details
@@ -74,8 +75,7 @@ class EvidenceItemVersion(Base):
     intake_time: Mapped[datetime] = mapped_column(UtcDateTime)
     # A value of eviseal.core.records.Coverage: opaque, complete or incomplete.
     coverage: Mapped[str] = mapped_column(String(16))
-    # Set only for an indexed image. A later inventory (ItemInventory) has its
-    # own table and leaves the certificate as issued.
+    # Set only for an indexed image. Its signed file list is in ItemInventory.
     profile: Mapped[str | None] = mapped_column(String(128))
     leaf_count: Mapped[int | None] = mapped_column(BigInteger)
     merkle_root: Mapped[str | None] = mapped_column(id_string(64))

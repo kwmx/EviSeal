@@ -1,25 +1,30 @@
-"""ext4 indexing of stored images: list the files, then sign and keep the inventory.
+"""ext4 indexing at intake: list an image's files, then sign and keep its inventory.
 
-index_image runs on one stored item version:
+Intake calls index_staged after hashing a finished upload and before signing
+the certificate, inside the same unit of work:
 
     1. A file that does not start with an ext4 superblock is opaque and is
        never copied. Only the first 100 bytes of its superblock are read.
-    2. The store copies the original into the working area and checks the copy
-       against the certificate's size and SHA-256. The copy is made read-only,
-       and the original is never handed to a tool.
+    2. The file is copied into its own folder under ``<data_dir>/indexing``.
+       The copy is hashed as it is written and must match the size and
+       SHA-256 intake measured, then it is made read-only. No tool ever reads
+       the staged upload or a stored original.
     3. eviseal.core.ext4.enumerate_files lists the copy under raw-ext4-1 within
        a time limit. A tool error, a timeout or a path that could not be read
-       makes coverage incomplete; it never fails the intake. Without The
-       Sleuth Kit indexing does not run and the item stays opaque.
-    4. The copy is deleted whatever happened.
+       makes coverage incomplete; it never fails the intake. If The Sleuth Kit
+       is missing or the copy cannot be made, indexing does not run and the
+       item is opaque.
+    4. The copy and its folder are deleted whatever happened.
 
-index_item is what intake calls once the item is committed. It runs
-index_image and, unless the item is opaque, signs an Inventory record with the
-system key, keeps it in the inventories table and logs an ``index`` custody
-entry, all in one unit of work. The intake certificate stays as issued: it
-says opaque, and the linked inventory carries the profile, leaf count and
-Merkle root (docs/records.md, intake certificate and inventory). Indexing
-after the commit keeps the case unlocked while the tools run.
+The intake certificate then binds the coverage, profile, leaf count and Merkle
+root (A4 section 3.4). For an indexed image intake also signs the Inventory
+with build_inventory, keeps it with save_inventory and logs an ``index``
+entry. A receiver reads the coverage from the certificate, which is why the
+values are bound there and not only in a later inventory: the Inventory record
+has no coverage field, and image claims need it to tell I1a from I1b.
+
+The case stays locked while the tools run. The time limit bounds that, and a
+file that is not ext4 adds no time.
 
 These functions do not check who is asking: intake has already checked that
 the caller is a seizing officer on the case.
@@ -28,13 +33,15 @@ Owner: Adel Alrashdi (@adel14saad), task ADL-3
 Design: A4 section 3.4, Appendix B.7, view 08, docs/records.md (raw-ext4-1 profile)
 """
 
+import hashlib
 import logging
+import shutil
 import stat
+import tempfile
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Final
-from uuid import uuid4
 
 from sqlalchemy.orm import Session
 
@@ -42,34 +49,26 @@ from eviseal.core import codec, ext4
 from eviseal.core.constants import MAX_INVENTORY_BYTES
 from eviseal.core.errors import (
     ConflictError,
-    EvisealError,
     InvalidRequestError,
+    StorageError,
     UnsafeInputError,
 )
-from eviseal.core.keys import KeyRole, SigningKey
-from eviseal.core.records import (
-    Coverage,
-    CustodyAction,
-    CustodyResult,
-    FileEntry,
-    Inventory,
-)
+from eviseal.core.keys import SigningKey
+from eviseal.core.records import Coverage, FileEntry, Inventory
 from eviseal.server.config import Settings
 from eviseal.server.db.models.evidence import ItemInventory
-from eviseal.server.db.session import Database
-from eviseal.server.services import approvals, custody_log
-from eviseal.server.services.context import RequestContext
-from eviseal.server.signing import server_key
-from eviseal.server.storage.evidence_store import EvidenceStore, open_evidence_store
 
 logger = logging.getLogger(__name__)
 
 # Time allowed for listing one image, tools included.
 INDEX_TIME_LIMIT_SECONDS: Final = ext4.LISTING_TIME_LIMIT_SECONDS
+# Folder under Settings.data_dir for the copies the tools read.
+INDEXING_DIR: Final = "indexing"
 # Custody details of an index entry.
 COVERAGE_DETAIL: Final = "coverage"
 LEAF_COUNT_DETAIL: Final = "leaf_count"
 MERKLE_ROOT_DETAIL: Final = "merkle_root"
+_COPY_CHUNK: Final = 1024 * 1024
 
 
 @dataclass(frozen=True)
@@ -90,117 +89,47 @@ class IndexResult:
 OPAQUE: Final = IndexResult(Coverage.OPAQUE)
 
 
-def index_item(
-    db: Database,
+def index_staged(
+    source: Path,
     settings: Settings,
-    ctx: RequestContext,
-    *,
-    case_id: str,
-    item_id: str,
-    version: int,
-    size: int,
-    sha256: str,
-) -> tuple[Coverage, Inventory | None]:
-    """Index a committed item version and keep its signed inventory.
-
-    Called by intake after its commit. A failure here never undoes the
-    intake: if the copy cannot be made the item stays opaque, and the error
-    is logged by IDs only.
-
-    Returns:
-        The item's coverage, and its inventory unless it is opaque.
-
-    Raises:
-        StorageError: If the inventory or its custody entry cannot be saved.
-        KeyMaterialError: If the system key cannot be loaded.
-    """
-    try:
-        result = index_image(
-            open_evidence_store(settings), case_id, item_id, version, size=size, sha256=sha256
-        )
-    except EvisealError as exc:
-        logger.error(
-            "Indexing did not run for case %s item %s version %s: %s",
-            case_id,
-            item_id,
-            version,
-            type(exc).__name__,
-        )
-        return Coverage.OPAQUE, None
-    if result.coverage is Coverage.OPAQUE:
-        return Coverage.OPAQUE, None
-    with db.scope() as session:
-        approvals.lock_case(session, case_id)
-        inventory = build_inventory(
-            case_id, item_id, version, sha256, result, server_key(settings, KeyRole.SYSTEM)
-        )
-        save_inventory(session, inventory, result.coverage, ctx.clock.now())
-        custody_log.record(
-            session,
-            settings,
-            custody_log.new_event(
-                ctx,
-                case_id=case_id,
-                action=CustodyAction.INDEX,
-                result=CustodyResult.SUCCESS,
-                item_id=item_id,
-                version=version,
-                details={
-                    COVERAGE_DETAIL: result.coverage.value,
-                    LEAF_COUNT_DETAIL: inventory.leaf_count,
-                    MERKLE_ROOT_DETAIL: inventory.merkle_root,
-                },
-            ),
-        )
-    return result.coverage, inventory
-
-
-def index_image(
-    store: EvidenceStore,
-    case_id: str,
-    item_id: str,
-    version: int,
     *,
     size: int,
     sha256: str,
     time_limit: float = INDEX_TIME_LIMIT_SECONDS,
 ) -> IndexResult:
-    """Index one stored item version from an isolated, read-only copy.
+    """Index a file intake has hashed, from an isolated read-only copy.
 
     Args:
-        store: The evidence store that holds the original.
-        case_id: The item's case.
-        item_id: The item.
-        version: The item version.
-        size: The original's size from its certificate (or from intake).
-        sha256: The original's SHA-256 from its certificate (or from intake).
+        source: The staged upload. It is only read.
+        settings: Where the copy goes (``<data_dir>/indexing``).
+        size: The length intake measured.
+        sha256: The SHA-256 intake measured.
         time_limit: Seconds allowed for the listing.
 
     Returns:
-        The coverage and, unless it is opaque, the inventory values.
-
-    Raises:
-        InvalidRequestError: If an ID, the version, the size or the digest is
-            malformed.
-        StorageError: If the copy cannot be made or does not match.
+        The coverage and, unless it is opaque, the values the certificate binds.
     """
-    if not ext4.is_raw_ext4(store.original_path(case_id, item_id, version)):
+    if not ext4.is_raw_ext4(source):
         return OPAQUE
-    copy_id = f"index-{uuid4().hex}"
-    copy = store.create_working_copy(case_id, item_id, version, copy_id, size=size, sha256=sha256)
     try:
+        parent = settings.data_dir / INDEXING_DIR
+        parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        folder = Path(tempfile.mkdtemp(dir=parent))
+    except OSError:
+        logger.error("Indexing did not run: no folder for the image copy.")
+        return OPAQUE
+    try:
+        copy = folder / "image"
+        try:
+            _copy_checked(source, copy, size=size, sha256=sha256)
+        except (OSError, StorageError) as exc:
+            logger.error("Indexing did not run: %s", type(exc).__name__)
+            return OPAQUE
         copy.chmod(stat.S_IRUSR)
         result = index_copy(copy, time_limit=time_limit)
     finally:
-        store.remove_working_copy(case_id, copy_id)
-    logger.info(
-        "Indexed case %s item %s version %s: %s, %s files.",
-        case_id,
-        item_id,
-        version,
-        result.coverage,
-        result.leaf_count or 0,
-    )
+        _remove_folder(folder)
+    logger.info("Indexed an image: %s, %s files.", result.coverage, result.leaf_count or 0)
     return result
 
 
@@ -309,3 +238,33 @@ def load_inventory(session: Session, case_id: str, item_id: str, version: int) -
     if row is None:
         return None
     return codec.parse_record(row.inventory_json.encode("utf-8"), Inventory)
+
+
+def _copy_checked(source: Path, target: Path, *, size: int, sha256: str) -> None:
+    """Copy ``source`` to a new file, hashing as it goes, and check the result.
+
+    Raises:
+        StorageError: If the copy differs from the size or SHA-256 given.
+        OSError: If a file cannot be read or written.
+    """
+    digest = hashlib.sha256()
+    length = 0
+    with source.open("rb") as reader, target.open("xb") as writer:
+        while chunk := reader.read(_COPY_CHUNK):
+            digest.update(chunk)
+            length += len(chunk)
+            writer.write(chunk)
+    if length != size or digest.hexdigest() != sha256:
+        raise StorageError("The image copy does not match the file intake hashed.")
+
+
+def _remove_folder(folder: Path) -> None:
+    """Delete a copy folder, even with a read-only file inside."""
+    try:
+        for path in folder.iterdir():
+            path.chmod(stat.S_IRUSR | stat.S_IWUSR)
+    except OSError:
+        pass
+    shutil.rmtree(folder, ignore_errors=True)
+    if folder.exists():
+        logger.warning("Could not delete an image copy used for indexing.")
