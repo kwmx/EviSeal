@@ -2,8 +2,9 @@
 
 write_receiver_files writes the example policy from examples/ to a folder,
 with the central server's public key files next to it and a fresh receiver
-key pair. Tests change one field or one file, so each differs from the valid
-inputs in exactly one way.
+key pair. trust_server_keys points that policy at other server keys, such as
+N1's, so eviseal verify can check a ZIP from build_n1. Tests change one field
+or one file, so each differs from the valid inputs in exactly one way.
 
 The system and checkpoint keys are seeded from their IDs, so the same IDs give
 the same keys on every run. The receiver key is generated fresh each time.
@@ -12,6 +13,7 @@ Owner: Saeed Alzahrani (@salza93), task SAE-2
 Design: A4 view 03, examples/README.md
 """
 
+import dataclasses
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -72,3 +74,21 @@ def write_receiver_files(folder: Path) -> ReceiverFiles:
     )
     files.write_policy(example_policy())
     return files
+
+
+def trust_server_keys(
+    files: ReceiverFiles, system_key: SigningKey, checkpoint_key: SigningKey
+) -> ReceiverFiles:
+    """Make the policy trust these server keys instead, such as N1's."""
+    keys = files.policy_path.parent / "keys"
+    trusted = []
+    for key, role in ((system_key, "system"), (checkpoint_key, "checkpoint")):
+        save_public_key(key, keys / f"{key.key_id}.pub.json")
+        trusted.append(
+            {"key_id": key.key_id, "file": f"keys/{key.key_id}.pub.json", "roles": [role]}
+        )
+    policy = example_policy()
+    policy["trusted_keys"] = trusted
+    policy["checkpoint_key_ids"] = [checkpoint_key.key_id]
+    files.write_policy(policy)
+    return dataclasses.replace(files, system_key=system_key, checkpoint_key=checkpoint_key)

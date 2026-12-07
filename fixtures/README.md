@@ -10,6 +10,69 @@ This folder holds the scripts that produce test inputs, and notes on where outsi
 | 8 MiB raw ext4 image | Built with `mkfs.ext4 -d` from files hashed first (A3 section 5.6) | File list and hashes compared with the source files and with debugfs |
 | NIST CFReDS DFR-15 EXT partition (318 MiB) | Downloaded from NIST, partition extracted from sector 1,302,472 for 651,236 sectors of 512 bytes (A3 section 3) | SHA-256 must equal `ca7cfcffcbba74771c8a484d8bd6f920ad37e301692b060ac9ebae8bc7152e37` |
 
+## Building the inputs
+
+The scripts need only Python 3.12 or later and its standard library, so they run without installing eviSeal. Run them from the repository root. Each one writes below `fixtures/generated/` and exits with status 1 if something does not match.
+
+| Script | Writes | Runs on |
+| --- | --- | --- |
+| `synthetic.py generate`, then `synthetic.py check` | `synthetic/synthetic-1kib.bin`, `synthetic-8mib.bin`, `synthetic-128mib.bin` | Any system |
+| `ext4_image.py` | `ext4/synthetic-8mib.ext4`, `source.json` (the source rows), `debugfs.json` and `ext4-image.json` (SHA-256 and e2fsprogs version) | Linux with e2fsprogs |
+| `debugfs_listing.py IMAGE --expect ext4/source.json` | Nothing unless `--out` is given | Linux with e2fsprogs |
+| `dfr15.py DOWNLOADED_IMAGE` | `dfr-15-ext.dd` | Any system |
+
+### Synthetic files
+
+```
+python fixtures/synthetic.py generate
+python fixtures/synthetic.py check
+```
+
+The bytes come from SHA-256 in counter mode over a fixed seed and the file name. `generate` stops if any file differs from the SHA-256 recorded in `synthetic.py`.
+
+### The 8 MiB ext4 image
+
+`ext4_image.py` writes the source folder, hashes every file and link, builds the image with `mkfs.ext4 -d`, and then lists the image with debugfs. It stops if any path, size, hash, link target or hard link differs. The source folder has nested folders, an empty file, a name with a space and one in Arabic, two paths with the same bytes (I3), a hard link (I4) and three symbolic links, one of them dangling.
+
+Every build with the same e2fsprogs version gives the same image. These settings make that possible:
+
+- `fixtures/mke2fs.conf` replaces the host's mkfs defaults.
+- The UUID, directory hash seed and every time stamp are fixed, and debugfs then sets each inode's owner and times.
+- The source folder is staged on tmpfs (`/dev/shm`), so `mkfs.ext4 -d` adds files in the same order on every machine.
+
+`ext4_image.py` keeps the image's SHA-256 for each e2fsprogs version that has been checked, in `RECORDED_IMAGES`. If you build with a version that is not listed yet, build twice, compare the two hashes, and add the version.
+
+| e2fsprogs | Image SHA-256 |
+| --- | --- |
+| 1.47.0 (Ubuntu 24.04) | `1094d8aba720a8fb6a0f735744474b232aa1137ec8c70eb3762541c43d1278fd` |
+
+You can build it in either of these:
+
+- **The backend Docker image** has e2fsprogs and The Sleuth Kit. From the repository root:
+
+  ```
+  docker compose build backend
+  docker run --rm --user root -v "$PWD/fixtures:/app/fixtures" eviseal-backend python fixtures/ext4_image.py
+  ```
+
+  In PowerShell, write `${PWD}` in place of `$PWD`.
+
+- **WSL on Windows**, for example Ubuntu 24.04, which has e2fsprogs:
+
+  ```
+  wsl -d Ubuntu --cd /mnt/c/path/to/EviSeal -- python3 fixtures/ext4_image.py
+  ```
+
+To check any ext4 image against a reference with the second parser, run `python fixtures/debugfs_listing.py IMAGE --expect fixtures/generated/ext4/source.json`. Without `--expect` it only lists the image, and `--out FILE` saves the rows as JSON.
+
+### NIST CFReDS DFR-15
+
+1. Open the [CFReDS DFR test images page](https://cfreds-archive.nist.gov/dfr-test-images.html) and download the DFR-15 image from the EXT column.
+2. Decompress it, so you have the raw disk image.
+3. Run `python fixtures/dfr15.py PATH_TO_IMAGE`.
+
+The script copies the partition from sector 1,302,472 for 651,236 sectors into `fixtures/generated/dfr-15-ext.dd`. It keeps the copy only if the SHA-256 is the one in the table above. A file that is already just the partition (333,432,832 bytes) is checked as it is.
+
 ## Rules
 
 - Never commit an image or other large binary. The pre-commit hook blocks files over 1 MiB.

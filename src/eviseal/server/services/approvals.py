@@ -893,24 +893,43 @@ def _required_note(value: str | None, what: str) -> str:
 
 
 def _optional_note(value: str | None, what: str) -> str | None:
-    """Trim a typed reason or note and check its length and characters.
+    """Trim a typed reason or note, or return None if it is blank (see clean_text)."""
+    return clean_text(value, what, max_chars=REQUEST_NOTE_MAX_LENGTH)
 
-    Returns None for a blank note. Windows and old Mac line breaks become
+
+def clean_text(
+    value: str | None,
+    what: str,
+    *,
+    max_chars: int | None = None,
+    max_bytes: int | None = None,
+) -> str | None:
+    """Trim free text a person typed and check its length and characters.
+
+    Used for request reasons and decision notes, and for the seizing
+    officer's acquisition details at intake. ``max_chars`` caps the length in
+    characters and ``max_bytes`` in bytes of UTF-8; give either or both.
+
+    Returns None for blank text. Windows and old Mac line breaks become
     newlines. Newlines and tabs are allowed; other control characters (C0, DEL
     and C1) and the bidirectional embedding, override and isolate characters
     are refused. PostgreSQL refuses NUL in text, and the others can disguise
-    what a note says on screen or in a terminal.
+    what the text says on screen or in a terminal.
+
+    Raises:
+        InvalidRequestError: If the text is over a cap or holds a refused
+            character. ``what`` names the text in the message.
     """
     text = (value or "").replace("\r\n", "\n").replace("\r", "\n").strip()
     if not text:
         return None
-    if len(text) > REQUEST_NOTE_MAX_LENGTH:
-        raise InvalidRequestError(
-            f"Keep the {what} to {REQUEST_NOTE_MAX_LENGTH} characters or fewer."
-        )
+    if max_chars is not None and len(text) > max_chars:
+        raise InvalidRequestError(f"Keep the {what} to {max_chars} characters or fewer.")
+    if max_bytes is not None and len(text.encode("utf-8")) > max_bytes:
+        raise InvalidRequestError(f"Keep the {what} to {max_bytes} bytes or fewer.")
     for char in text:
         if char in _BIDI_CONTROLS or (unicodedata.category(char) == "Cc" and char not in "\n\t"):
-            raise InvalidRequestError(f"The {what} contains a control character.")
+            raise InvalidRequestError(f"Remove the control character from the {what}.")
     return text
 
 
