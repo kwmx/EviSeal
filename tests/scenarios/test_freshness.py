@@ -7,8 +7,7 @@ Failed for Reject and Verified for Accept. F4, F5, P2a and P3 start from a
 restart: an earlier run commits a trusted checkpoint, and the store is
 reopened before the check reads it.
 
-The full decision for each scenario is tested once eviseal verify exists
-(SAE-3 part 2).
+tests/scenarios/test_verify.py tests the full decision for each scenario.
 
 Owner: Saeed Alzahrani (@salza93), task SAE-4
 Design: A4 view 06 and Appendix B, docs/testing.md, evaluation/expected/scenarios.csv

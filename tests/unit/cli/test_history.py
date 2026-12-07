@@ -10,11 +10,18 @@ Design: A4 view 06, docs/records.md (custody, checks in a report)
 
 from collections.abc import Mapping
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Final
 
 import pytest
 
-from eviseal.cli.history import HISTORY_CHECK, CheckpointTrust, HistoryResult, check_history
+from eviseal.cli.history import (
+    HISTORY_CHECK,
+    MAX_CHECKPOINT_BYTES,
+    CheckpointTrust,
+    HistoryResult,
+    check_history,
+)
 from eviseal.cli.store import ReceiverState
 from eviseal.core import codec, custody
 from eviseal.core.clock import parse_timestamp
@@ -82,7 +89,7 @@ def state(
 
 
 def run(
-    supplied: Checkpoint | bytes | None,
+    supplied: Checkpoint | bytes | Path | None,
     *,
     log: list[CustodyEntry] = LOG,
     saved_state: ReceiverState | None = None,
@@ -105,6 +112,37 @@ def assert_inconclusive(history: HistoryResult, reason: str) -> str:
     assert result.check == HISTORY_CHECK
     assert (result.status, result.reason) == (CheckStatus.INCONCLUSIVE, reason), result.message
     return result.message
+
+
+# ---------------------------------------------------------------------------
+# A checkpoint file given by its path
+# ---------------------------------------------------------------------------
+
+
+def test_a_checkpoint_file_is_read_from_its_path(tmp_path: Path) -> None:
+    path = tmp_path / "checkpoint.json"
+    path.write_bytes(codec.canonicalize(checkpoint_at(6)))
+    history = run(path)
+    assert history.result.status == CheckStatus.VERIFIED
+    assert history.trusted == checkpoint_at(6)
+
+
+def test_a_checkpoint_file_that_cannot_be_read_is_f2(tmp_path: Path) -> None:
+    message = assert_inconclusive(run(tmp_path / "missing.json"), "F2")
+    assert "cannot be read" in message
+
+
+def test_a_checkpoint_file_over_the_cap_is_f2(tmp_path: Path) -> None:
+    path = tmp_path / "checkpoint.json"
+    path.write_bytes(b" " * (MAX_CHECKPOINT_BYTES + 1))
+    message = assert_inconclusive(run(path), "F2")
+    assert f"{MAX_CHECKPOINT_BYTES:,}-byte limit" in message
+
+
+def test_a_fork_outranks_a_checkpoint_file_that_cannot_be_read(tmp_path: Path) -> None:
+    other = state(saved={2: "00" * 32})
+    result = run(tmp_path / "missing.json", saved_state=other).result
+    assert (result.status, result.reason) == (CheckStatus.FAILED, "F5")
 
 
 # ---------------------------------------------------------------------------

@@ -78,7 +78,7 @@ The expected outcomes were fixed before testing, following NIST CFTT practice (A
 | Approvals | A1 to A7, A3r | Saeed, with fixtures from Faisal |
 | Image claims | I1a, I1b, I2 to I4 | Adel |
 | Receipts | R0 to R3 | Faisal |
-| Retries | X1, X2 (stretch goals) | Saeed |
+| Retries | X1, X2 | Saeed |
 
 A scenario that cannot run yet is marked Not run in the results, never left out (A4 section 5.4).
 

@@ -20,6 +20,8 @@ Layout under the store folder:
                               report and receipt as canonical JSON bytes
     incoming/<attempt>.zip    the frozen ZIP while a run is in progress
     archives/<attempt>.zip    the frozen ZIP of a committed run, read-only
+    published/<attempt>/      report.json and receipt.json of a committed run,
+                              written by publish only after the commit
 
 The store uses the standard library's sqlite3, because the CLI may not import
 SQLAlchemy. One commit writes the attempt, the transfer reservation, the case
@@ -29,7 +31,9 @@ commit fails, nothing changes and the CLI publishes nothing (exit 1).
 
 Any commit with an authenticated sender and transfer ID reserves that pair,
 whatever the decision. A transfer that was rejected must be sent again under a
-new transfer ID. Unauthenticated IDs never reserve a transfer.
+new transfer ID. Unauthenticated IDs never reserve a transfer. An X2 conflict
+commits its Reject as Commit.conflicts_with, without reserving the pair again,
+so the pair keeps its first result (#38).
 
 The store takes no policy values and does not import the policy or the screen.
 The screen writes the frozen ZIP to Attempt.frozen_path.
@@ -53,6 +57,7 @@ from typing import Final, Self
 
 from eviseal.core import codec
 from eviseal.core.errors import RecordFormatError, StorageError
+from eviseal.core.files import write_new_file
 from eviseal.core.records import Checkpoint, Receipt, VerificationReport
 from eviseal.core.results import Decision
 
@@ -61,6 +66,9 @@ logger = logging.getLogger(__name__)
 DATABASE_NAME: Final = "receiver.sqlite3"
 INCOMING_FOLDER: Final = "incoming"
 ARCHIVES_FOLDER: Final = "archives"
+PUBLISHED_FOLDER: Final = "published"
+REPORT_FILE: Final = "report.json"
+RECEIPT_FILE: Final = "receipt.json"
 SCHEMA_VERSION: Final = 1
 # Seconds a run waits for another run's commit to finish before giving up.
 LOCK_TIMEOUT_SECONDS: Final = 30.0
@@ -213,9 +221,17 @@ class Commit:
         trusted_checkpoint: A checkpoint the history check trusted in this run,
             or None. Its hash is saved and it may raise the highest trusted
             checkpoint even after Hold or Reject. Only an Accept also makes it
-            the last accepted checkpoint.
+            the last accepted checkpoint. Leave out a checkpoint the history
+            check found in conflict (F5): its hash differs from a saved one, so
+            the commit would refuse it and the run would end with exit 1
+            instead of a Reject receipt. HistoryResult.trusted is never set
+            after F5.
         state_revision: The revision of the checkpoint's case the run read.
             Required with ``trusted_checkpoint``.
+        conflicts_with: For an X2 conflict, the attempt ID of the run that
+            reserved this sender and transfer ID, from find_transfer. The run
+            must be an authenticated Reject. Its attempt and audit entry are
+            saved without reserving the pair again (#38).
     """
 
     attempt: Attempt
@@ -224,6 +240,7 @@ class Commit:
     sender: str | None = None
     trusted_checkpoint: Checkpoint | None = None
     state_revision: int | None = None
+    conflicts_with: str | None = None
 
 
 class ReceiverStore:
@@ -360,8 +377,9 @@ class ReceiverStore:
                 the case since this run read it.
             StorageError: If the frozen ZIP is missing or the database or file
                 system fails.
-            ValueError: If the commit does not hold together, which is a bug
-                in the caller.
+            ValueError: If the commit does not hold together, or names an X2
+                conflict with a run that does not hold its transfer. Both are
+                bugs in the caller.
         """
         _check_commit(commit)
         attempt = commit.attempt
@@ -393,27 +411,64 @@ class ReceiverStore:
             self._roll_back()
             if moved:
                 _move_back(archive, attempt.frozen_path)
-            if isinstance(exc, sqlite3.IntegrityError):
-                raise CommitRefusedError(
-                    "Another run reserved this transfer while this run was verifying it."
-                ) from exc
+            # A taken transfer is caught by _reserve_transfer under BEGIN
+            # IMMEDIATE, so an IntegrityError here has another cause, such as a
+            # reused attempt ID or a trigger. Report it as it is.
             if isinstance(exc, (sqlite3.Error, OSError)):
                 raise StorageError(f"The receiver store commit failed: {exc}") from exc
             raise
         _make_read_only(archive)
         logger.info("Committed attempt %s (%s).", attempt.attempt_id, commit.receipt.decision)
 
+    def published_folder(self, attempt_id: str) -> Path:
+        """Return where a committed run's report and receipt are published."""
+        return self.root / PUBLISHED_FOLDER / attempt_id
+
+    def publish(self, commit: Commit) -> Path:
+        """Write a committed run's report and receipt as canonical JSON; return the folder.
+
+        Call this only after commit succeeds, so nothing is published for a run
+        the store does not hold. Files are never overwritten.
+
+        Raises:
+            ConflictError: If the run was already published.
+            StorageError: If the folder or a file cannot be written.
+        """
+        folder = self.published_folder(commit.attempt.attempt_id)
+        try:
+            folder.mkdir(parents=True)
+        except FileExistsError:
+            pass
+        except OSError as exc:
+            raise StorageError(f"The folder {folder} cannot be created: {exc.strerror}.") from exc
+        write_new_file(folder / REPORT_FILE, codec.canonicalize(commit.report))
+        write_new_file(folder / RECEIPT_FILE, codec.canonicalize(commit.receipt))
+        return folder
+
     # -- Steps of a commit ----------------------------------------------------
 
     def _reserve_transfer(self, commit: Commit) -> bool:
-        """Return True if the commit reserves its transfer; refuse a taken one."""
+        """Return True if the commit reserves its transfer; refuse a taken one.
+
+        An X2 conflict reserves nothing: the pair stays with the run that holds it.
+        """
         if commit.sender is None or commit.receipt.transfer_id is None:
             return False
         taken = self._connection.execute(
             "SELECT attempt_id FROM transfers WHERE sender = ? AND transfer_id = ?",
             (commit.sender, commit.receipt.transfer_id),
         ).fetchone()
-        if taken is not None:
+        holder = None if taken is None else taken[0]
+        if commit.conflicts_with is not None:
+            # Reservations are permanent, so the holder find_transfer returned
+            # is still the holder.
+            if holder != commit.conflicts_with:
+                raise ValueError(
+                    f"Attempt {commit.conflicts_with} does not hold this transfer,"
+                    " so this run is not its X2 conflict."
+                )
+            return False
+        if holder is not None:
             raise CommitRefusedError(
                 "Another run reserved this transfer while this run was verifying it."
             )
@@ -498,6 +553,7 @@ class ReceiverStore:
         details = {
             "archive_sha256": receipt.archive_sha256,
             "case_id": receipt.case_id,
+            "conflicts_with": commit.conflicts_with,
             "decision": receipt.decision.value,
             "receipt_id": receipt.receipt_id,
             "reserved_transfer": reserved,
@@ -569,6 +625,10 @@ def _check_commit(commit: Commit) -> None:
         raise ValueError("An authenticated transfer needs its sender, case and transfer ID.")
     if (commit.trusted_checkpoint is None) != (commit.state_revision is None):
         raise ValueError("A trusted checkpoint needs the state revision the run read.")
+    if commit.conflicts_with is not None and (
+        receipt.transfer_id is None or receipt.decision != Decision.REJECT
+    ):
+        raise ValueError("An X2 conflict is an authenticated Reject.")
 
 
 def _load[T: Checkpoint](data: bytes | None, model: type[T]) -> T | None:

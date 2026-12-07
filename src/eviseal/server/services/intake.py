@@ -39,7 +39,6 @@ Design: A4 sections 3.2 and 3.4, view 08, docs/uploads.md (handing over to intak
 
 import logging
 import secrets
-import unicodedata
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Final
@@ -82,12 +81,6 @@ LIST_ROLES: Final = frozenset({Role.SEIZING_OFFICER, Role.INVESTIGATOR, Role.LEA
 # The custody detail naming the SHA-256 intake measured.
 SHA256_DETAIL: Final = "sha256"
 COVERAGE_DETAIL: Final = "coverage"
-
-# Bidirectional embedding, override and isolate characters. They can make a
-# statement read differently on screen from what is stored.
-_BIDI_CONTROLS: Final = frozenset(
-    chr(code) for code in (*range(0x202A, 0x202F), *range(0x2066, 0x206A))
-)
 
 
 @dataclass(frozen=True)
@@ -304,28 +297,19 @@ def new_item_id() -> str:
 
 
 def clean_acquisition_details(value: str | None) -> str | None:
-    """Trim the officer's statement and check its size and characters.
+    """Trim the officer's statement, or return None if it is blank.
 
-    Returns None for a blank statement. Windows and old Mac line breaks become
-    newlines. Newlines and tabs are allowed; other control characters and the
-    bidirectional controls are refused, because PostgreSQL refuses NUL and the
-    others can disguise what the statement says.
+    The cap is 4 KiB of UTF-8, so text outside ASCII stays within what the
+    column holds on every database. The characters are checked as in
+    ``approvals.clean_text``.
 
     Raises:
-        InvalidRequestError: If the statement is over 4 KiB in UTF-8 or holds a
-            refused character.
+        InvalidRequestError: If the statement is too long or holds a refused
+            character.
     """
-    text = (value or "").replace("\r\n", "\n").replace("\r", "\n").strip()
-    if not text:
-        return None
-    if len(text.encode("utf-8")) > ACQUISITION_DETAILS_MAX_BYTES:
-        raise InvalidRequestError(
-            f"Keep the acquisition details to {ACQUISITION_DETAILS_MAX_BYTES} bytes or fewer."
-        )
-    for char in text:
-        if char in _BIDI_CONTROLS or (unicodedata.category(char) == "Cc" and char not in "\n\t"):
-            raise InvalidRequestError("The acquisition details contain a control character.")
-    return text
+    return approvals.clean_text(
+        value, "acquisition details", max_bytes=ACQUISITION_DETAILS_MAX_BYTES
+    )
 
 
 def _hash_staged(upload: uploads.CompletedUpload) -> str:

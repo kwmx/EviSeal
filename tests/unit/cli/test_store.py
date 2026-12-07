@@ -3,13 +3,14 @@
 Each test commits small runs through commit_run: an archive of plain bytes, a
 finished report and a receipt signed with a test receiver key. Reopening the
 store stands in for a restart, which X1, X2, F4 and F5 all start from. The
-end-to-end X1 and X2 scenarios come with eviseal verify (SAE-3 part 2).
+end-to-end X1 and X2 scenarios are in tests/scenarios/test_verify.py.
 
 Owner: Saeed Alzahrani (@salza93), task SAE-6
 Design: A4 views 03 and 05, docs/architecture.md (receiver store)
 """
 
 import dataclasses
+import json
 import os
 import sqlite3
 from collections.abc import Iterator
@@ -22,12 +23,14 @@ from eviseal.cli.store import (
     ARCHIVES_FOLDER,
     DATABASE_NAME,
     INCOMING_FOLDER,
+    RECEIPT_FILE,
+    REPORT_FILE,
     Attempt,
     CommitRefusedError,
     ReceiverStore,
 )
 from eviseal.core import codec
-from eviseal.core.errors import StorageError
+from eviseal.core.errors import ConflictError, StorageError
 from eviseal.core.keys import KeyRole
 from eviseal.core.records import Checkpoint
 from eviseal.core.results import Decision
@@ -60,6 +63,13 @@ def checkpoint(entry_number: int, entry_hash: str = HASH_A, case_id: str = CASE_
 
 def files_in(store: ReceiverStore, folder: str) -> list[str]:
     return sorted(path.name for path in (store.root / folder).iterdir())
+
+
+def audit_details(store: ReceiverStore) -> list[dict[str, object]]:
+    with sqlite3.connect(store.root / DATABASE_NAME) as connection:
+        rows = connection.execute("SELECT details FROM audit ORDER BY sequence").fetchall()
+    connection.close()
+    return [json.loads(details) for (details,) in rows]
 
 
 # ---------------------------------------------------------------------------
@@ -145,6 +155,38 @@ def test_x2_another_archive_after_a_restart_is_a_conflict(store: ReceiverStore) 
     assert record is not None
     assert not record.same_archive(codec.digest_bytes(b"archive two"))
     store.close()
+
+
+def test_an_x2_conflict_commits_its_reject_and_the_pair_keeps_its_first_result(
+    store: ReceiverStore,
+) -> None:
+    first = commit_run(store, b"archive one")
+    store = reopen(store)
+    holder = store.find_transfer(SENDER, TRANSFER_ID)
+    assert holder is not None
+    conflict = commit_run(store, b"archive two", Decision.REJECT, conflicts_with=holder.attempt_id)
+    assert store.attempt_ids() == [first.attempt.attempt_id, conflict.attempt.attempt_id]
+    record = store.find_transfer(SENDER, TRANSFER_ID)
+    assert record is not None
+    assert record.attempt_id == first.attempt.attempt_id
+    assert record.same_archive(codec.digest_bytes(b"archive one"))
+    audit = audit_details(store)[-1]
+    assert (audit["reserved_transfer"], audit["conflicts_with"]) == (False, holder.attempt_id)
+    assert audit["transfer_id"] == TRANSFER_ID
+    store.close()
+
+
+@pytest.mark.parametrize("holds", [False, True], ids=["pair-free", "another-holder"])
+def test_an_x2_conflict_with_a_run_that_does_not_hold_the_pair_is_a_bug(
+    store: ReceiverStore, holds: bool
+) -> None:
+    if holds:
+        commit_run(store, b"archive one")
+    conflict = prepare_run(store, b"archive two", Decision.REJECT, conflicts_with="not-the-holder")
+    with pytest.raises(ValueError, match="not its X2 conflict"):
+        store.commit(conflict)
+    assert conflict.attempt.attempt_id not in store.attempt_ids()
+    assert conflict.attempt.frozen_path.read_bytes() == b"archive two"
 
 
 @pytest.mark.parametrize("decision", [Decision.HOLD, Decision.REJECT])
@@ -276,6 +318,24 @@ def test_a_failed_commit_changes_nothing(
     assert store.find_transfer(SENDER, TRANSFER_ID) is not None
 
 
+def test_an_integrity_error_that_is_not_a_taken_transfer_keeps_its_cause(
+    store: ReceiverStore,
+) -> None:
+    # A reused attempt ID breaks the attempts table's key, not a reservation.
+    first = commit_run(store, authenticated=False)
+    second = prepare_run(store, b"archive two", authenticated=False)
+    reused = dataclasses.replace(
+        second, attempt=dataclasses.replace(second.attempt, attempt_id=first.attempt.attempt_id)
+    )
+    with pytest.raises(
+        StorageError, match=r"UNIQUE constraint failed: attempts\.attempt_id"
+    ) as err:
+        store.commit(reused)
+    assert not isinstance(err.value, CommitRefusedError)
+    assert store.attempt_ids() == [first.attempt.attempt_id]
+    assert second.attempt.frozen_path.read_bytes() == b"archive two"
+
+
 def test_a_missing_frozen_zip_is_a_storage_error(store: ReceiverStore) -> None:
     commit = prepare_run(store)
     store.discard(commit.attempt)
@@ -295,6 +355,7 @@ def test_a_frozen_zip_of_another_size_is_a_storage_error(store: ReceiverStore) -
     [
         pytest.param({"sender": None}, id="transfer-without-sender"),
         pytest.param({"state_revision": None}, id="checkpoint-without-revision"),
+        pytest.param({"conflicts_with": "holder"}, id="x2-conflict-not-a-reject"),
     ],
 )
 def test_a_commit_that_does_not_hold_together_is_a_bug(
@@ -304,6 +365,16 @@ def test_a_commit_that_does_not_hold_together_is_a_bug(
     broken = dataclasses.replace(commit, **change)
     with pytest.raises(ValueError):
         store.commit(broken)
+
+
+def test_publish_writes_the_committed_report_and_receipt_once(store: ReceiverStore) -> None:
+    commit = commit_run(store)
+    folder = store.publish(commit)
+    assert folder == store.published_folder(commit.attempt.attempt_id)
+    assert (folder / REPORT_FILE).read_bytes() == codec.canonicalize(commit.report)
+    assert (folder / RECEIPT_FILE).read_bytes() == codec.canonicalize(commit.receipt)
+    with pytest.raises(ConflictError):
+        store.publish(commit)
 
 
 def test_an_attempt_path_is_inside_incoming(store: ReceiverStore) -> None:
