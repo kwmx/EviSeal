@@ -10,13 +10,16 @@ screen that builds a signed ZIP from the person's export approvals, the
 Custody log with its chain status, checkpoints and the signed log as a file,
 Register evidence, where a seizing officer uploads a file and registers it, and
 the Evidence item screen with one version's signed intake certificate. The
-Evidence screen can be switched to Arabic; the others are English only.
+Evidence screen can be switched to Arabic; the others are English only. An
+approved download request gets Download copy on the Requests screen.
 
 The session token lives in this browser tab's server-side Streamlit session
 and is sent only to the backend. It is never written into the page, a URL or a
 log. Signing out, or the backend refusing the token, clears the whole session.
 The browser's upload component (static/uploader.js) gets an upload token
-instead, which works only on the upload routes of one case.
+instead, which works only on the upload routes of one case. A working copy is
+downloaded by the frontend server and handed to the browser, so the session
+token stays here for downloads too (agreed on #19).
 
 Settings:
     EVISEAL_API_URL         backend address the frontend server calls
@@ -56,7 +59,7 @@ from eviseal.contracts.api import (
     UserInfo,
 )
 from eviseal.core import codec, package
-from eviseal.core.records import Role
+from eviseal.core.records import GrantAction, Role
 from eviseal.frontend import session, ui
 from eviseal.frontend.session import FrontendError
 from eviseal.frontend.ui import Banner, Language, Screen
@@ -73,6 +76,9 @@ NOTICE: Final = "notice"
 DONE: Final = "done"
 # The language the Evidence screen is shown in, as a Language value.
 LANGUAGE: Final = "language"
+# A released working copy waiting for the browser to save it, as (case ID,
+# approval ID, ReleasedCopy). One at a time; dropped once saved or on leaving Requests.
+RELEASED_COPY: Final = "released-copy"
 # Bumped after a request is sent, so the request form starts empty again.
 FORM_ROUND: Final = "request-form-round"
 # The last released export: (case ID, reply, recipient name), shown until dismissed.
@@ -247,6 +253,9 @@ def show_workspace(client: EvisealClient) -> None:
 
     current = current_case(cases)
     screen = current_screen(current)
+    if screen != Screen.REQUESTS:
+        # A copy nobody saved doesn't stay in the server's memory.
+        forget_released_copy()
     draw_sidebar(client, current, screen)
     if current is None or screen == Screen.CASES:
         show_cases(user, cases, current)
@@ -543,7 +552,9 @@ def show_requests(client: EvisealClient, user: UserInfo, current: CaseSummary) -
         st.button("Try again", icon=":material/refresh:")
         return
     show_done()
-    names = item_names(client, current.case_id)
+    items = case_item_list(client, current.case_id)
+    names = {item.item_id: item.file_name for item in items}
+    sizes = {(item.item_id, item.version): item.size for item in items}
 
     def decide(request: ItemRequestView) -> None:
         decision_buttons(request, user.username, names)
@@ -551,8 +562,11 @@ def show_requests(client: EvisealClient, user: UserInfo, current: CaseSummary) -
     def withdraw(request: ItemRequestView) -> None:
         withdraw_button(request, names)
 
+    def download(request: ItemRequestView) -> None:
+        download_button(client, request, sizes.get((request.item_id, request.version)))
+
     if not leader:
-        request_list(lists["mine"], "mine", user.username, names, None)
+        request_list(lists["mine"], "mine", user.username, names, download)
         return
     waiting, decided, mine = st.tabs(
         ["Waiting for you", "Decided", "Requests you made"], key="request-tabs"
@@ -562,20 +576,83 @@ def show_requests(client: EvisealClient, user: UserInfo, current: CaseSummary) -
     with decided:
         request_list(lists["decided"], "decided", user.username, names, withdraw)
     with mine:
-        request_list(lists["mine"], "mine", user.username, names, None)
+        request_list(lists["mine"], "mine", user.username, names, download)
 
 
 def item_names(client: EvisealClient, case_id: str) -> dict[str, str]:
-    """Return the file name of each item ID, or nothing if the evidence list fails.
+    """Return the file name of each item ID, or nothing if the evidence list fails."""
+    return {item.item_id: item.file_name for item in case_item_list(client, case_id)}
 
-    The names only make the request lists easier to read. Without them the
-    lists show item IDs, so a failure here is not reported.
+
+def case_item_list(client: EvisealClient, case_id: str) -> list[ItemVersionView]:
+    """Return the case's item versions, or nothing if the evidence list fails.
+
+    The names only make the request lists easier to read, so a failure here
+    is not reported. Without the sizes a download says why it can't start.
     """
     try:
-        items = session.case_items(client, case_id)
+        return session.case_items(client, case_id)
     except FrontendError:
-        return {}
-    return {item.item_id: item.file_name for item in items}
+        return []
+
+
+def download_button(client: EvisealClient, request: ItemRequestView, size: int | None) -> None:
+    """Draw Download copy under an approved download request of the person's own.
+
+    The first click releases the copy, which the backend logs; the page
+    never releases anything by being drawn. The copy then waits in memory
+    behind Save the copy, which hands it to the browser and forgets it.
+    A copy over the cap, or of unknown size, gets no active button.
+    """
+    approval_id = request.approval_id
+    if request.action != GrantAction.DOWNLOAD or request.status != "approved" or not approval_id:
+        return
+    released = st.session_state.get(RELEASED_COPY)
+    if isinstance(released, tuple) and released[:2] == (request.case_id, approval_id):
+        copy = released[2]
+        st.download_button(
+            "Save the copy",
+            data=copy.data,
+            file_name=ui.working_copy_file_name(request),
+            mime="application/octet-stream",
+            key=f"save-{request.request_id}",
+            icon=":material/download:",
+            type="primary",
+            on_click=forget_released_copy,
+        )
+        st.html(ui.small_note_html(ui.COPY_READY))
+        return
+    blocker = None
+    if size is None:
+        blocker = ui.COPY_SIZE_UNKNOWN
+    elif size > session.DOWNLOAD_MAX_BYTES:
+        blocker = ui.COPY_TOO_LARGE
+    clicked = st.button(
+        "Download copy",
+        key=f"download-{request.request_id}",
+        icon=":material/download:",
+        disabled=blocker is not None,
+    )
+    if blocker is not None:
+        st.html(ui.small_note_html(blocker))
+        return
+    if not clicked:
+        return
+    try:
+        copy = session.download_copy(client, request, size)
+    except FrontendError as exc:
+        if exc.session_ended:
+            end_session(exc.message)
+            st.rerun()
+        st.html(ui.field_error_html(exc.message))
+        return
+    st.session_state[RELEASED_COPY] = (request.case_id, approval_id, copy)
+    st.rerun()
+
+
+def forget_released_copy() -> None:
+    """Drop the released copy held for the browser, so its bytes leave the server's memory."""
+    st.session_state.pop(RELEASED_COPY, None)
 
 
 EMPTY_LISTS: Final = {

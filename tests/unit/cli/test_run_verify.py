@@ -33,7 +33,7 @@ from support.policies import (
     trust_server_keys,
     write_receiver_files,
 )
-from support.receiver_inputs import EXTRACTED, claim_zip, source_image, with_source_certificate
+from support.receiver_inputs import EXTRACTED, claim_zip, source_image, without_source_certificate
 from support.receiver_runs import only_run, published, rewrite_zip, row, verify
 from support.transfers import (
     CASE_ID,
@@ -262,7 +262,9 @@ def test_a_claim_on_a_listed_path_reaches_check_claim_and_is_accepted(
 def test_an_unlisted_path_without_the_image_certificate_is_i1b(
     n1: N1Transfer, files: ReceiverFiles, store_dir: Path, checkpoint: Path, tmp_path: Path
 ) -> None:
-    target = claim_zip(n1, source_image(n1), "Lyra-dir-X4/absent-X4.txt", tmp_path / "claim.zip")
+    image = source_image(n1)
+    built = claim_zip(n1, image, "Lyra-dir-X4/absent-X4.txt", tmp_path / "claim.zip")
+    target = without_source_certificate(n1, built, image.certificate, tmp_path / "no-cert.zip")
     assert verify(n1, files, store_dir, checkpoint, zip_path=target) == ExitCode.HOLD
     claim = row(only_run(store_dir)[0], "image_claim")
     assert (claim.status, claim.reason) == (CheckStatus.INCONCLUSIVE, "I1b"), claim.message
@@ -285,8 +287,7 @@ def test_with_the_image_certificate_an_unlisted_path_is_rejected(
     reason: str,
 ) -> None:
     image = source_image(n1) if bytes_elsewhere else signed_image(n1.system_key)
-    built = claim_zip(n1, image, "Lyra-dir-X4/absent-X4.txt", tmp_path / "claim.zip")
-    target = with_source_certificate(n1, built, image.certificate, tmp_path / "with-cert.zip")
+    target = claim_zip(n1, image, "Lyra-dir-X4/absent-X4.txt", tmp_path / "claim.zip")
     assert verify(n1, files, store_dir, checkpoint, zip_path=target) == ExitCode.REJECT
     claim = row(only_run(store_dir)[0], "image_claim")
     assert (claim.status, claim.reason) == (CheckStatus.FAILED, reason), claim.message

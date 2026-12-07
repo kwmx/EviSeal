@@ -26,9 +26,9 @@ logged request asks for export, so the grant also fails the request match
 that second failure, so the control uses a lab ZIP whose grant and logged
 request both ask for access: A3r is then its only failure.
 
-The image control runs N3 and I3 from lab ZIPs that also carry the source
-image's intake certificate. Without it a path missing from the inventory is
-I1b, and the package builder does not pack it yet (#64).
+The image control runs N3 and I3 from ZIPs the package builder makes, which
+carry the source image's intake certificate (#64). Without it a path missing
+from the inventory would be I1b.
 
 Owner: Saeed Alzahrani (@salza93), task SAE-7
 Design: A4 section 5.3 and Appendix B.1, B.4, docs/testing.md (controls)
@@ -76,7 +76,6 @@ from support.receiver_inputs import (
     make_n1,
     source_image,
     trust_earlier,
-    with_source_certificate,
 )
 from support.receiver_runs import only_run, row, verify
 from support.scenarios import expected_outcome
@@ -371,22 +370,15 @@ def test_with_the_archive_binding_off_a_receipt_can_be_reused(
 
 
 def image_claims(tmp_path: Path) -> tuple[N1Transfer, Path, Path]:
-    """N1 and its N3 and I3 lab ZIPs, both carrying the source image's certificate.
+    """N1 and its N3 and I3 ZIPs from the package builder, with the source image's certificate.
 
     N3 claims N1's exhibit from EXTRACTED, where the image holds those bytes.
     I3 claims the same bytes from a path the image does not list.
     """
     n1 = make_n1(tmp_path)
     image = source_image(n1)
-    n3, i3 = (
-        with_source_certificate(
-            n1,
-            claim_zip(n1, image, path, tmp_path / f"{name}-built.zip"),
-            image.certificate,
-            tmp_path / f"{name}.zip",
-        )
-        for name, path in (("n3", EXTRACTED), ("i3", "Lyra-dir-X4/absent-X4.txt"))
-    )
+    n3 = claim_zip(n1, image, EXTRACTED, tmp_path / "n3.zip")
+    i3 = claim_zip(n1, image, "Lyra-dir-X4/absent-X4.txt", tmp_path / "i3.zip")
     return n1, n3, i3
 
 
