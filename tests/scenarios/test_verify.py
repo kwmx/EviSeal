@@ -20,8 +20,6 @@ evaluation/expected/scenarios.csv
 """
 
 import dataclasses
-import json
-import shutil
 import zipfile
 from datetime import timedelta
 from pathlib import Path
@@ -49,6 +47,10 @@ from support.policies import (
 from support.receiver_inputs import (
     APPROVAL,
     EXHIBIT,
+    add_member,
+    change_policy,
+    changed_exhibit,
+    changed_log,
     checkpoint_file,
     checkpoint_over,
     lab_zip,
@@ -92,32 +94,6 @@ def store_dir(tmp_path: Path) -> Path:
 @pytest.fixture
 def checkpoint(tmp_path: Path, n1: N1Transfer) -> Path:
     return checkpoint_file(tmp_path, codec.canonicalize(n1.checkpoint))
-
-
-def changed_exhibit(n1: N1Transfer) -> bytes:
-    with zipfile.ZipFile(n1.zip_path) as archive:
-        data = bytearray(archive.read(EXHIBIT))
-    data[0] ^= 1
-    return bytes(data)
-
-
-def changed_log(n1: N1Transfer, number: int, **update: object) -> bytes:
-    """N1's custody log member with one entry changed after signing."""
-    entries = list(n1.custody_log)
-    entries[number - 1] = entries[number - 1].model_copy(update=update)
-    return package.encode_custody_log(entries)
-
-
-def change_policy(files: ReceiverFiles, **fields: object) -> None:
-    policy = json.loads(files.policy_path.read_text(encoding="utf-8"))
-    files.write_policy(policy | fields)
-
-
-def add_member(n1: N1Transfer, target: Path, info: zipfile.ZipInfo, data: bytes) -> Path:
-    shutil.copyfile(n1.zip_path, target)
-    with zipfile.ZipFile(target, "a") as archive:
-        archive.writestr(info, data)
-    return target
 
 
 # ---------------------------------------------------------------------------

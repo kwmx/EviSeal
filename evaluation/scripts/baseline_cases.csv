@@ -1,0 +1,59 @@
+# ProofTrail counterpart of each A4 scenario, for the SAE-8 paired runs (#46).
+# recipe: the case prooftrail_case.sh builds and verifies, or "none" when
+# ProofTrail can't take the same change; those are listed as unsupported, not
+# scored (A4 section 5.2). a3_case: the A3 harness case with the same steps.
+# note: what the recipe changes, or for "none" the reason run_pairs.py records.
+# A4 Appendix B.3 splits A3's P2 into P2a and P2b and its I1 into I1a and I1b.
+# Image recipes need the NIST CFReDS DFR-15 ext4 partition (DFR15_IMAGE).
+id,recipe,a3_case,note
+N1,n1,N1,checkpoint supplied
+N2,n2,N2,current export verified against a checkpoint after the newer event
+N3,n3,N3,genuine file from the DFR-15 partition recorded as extracted
+V1,v1,,leader-01 grants access and export on the item; the holder exports
+T1,t1,T1,checkpoint supplied
+T2,t2,T2,cover.md removed
+T3,t3,T3,
+T4,t4,T4,no --pubkey; ProofTrail refuses before verifying
+T5,t5,T5,
+T6,t6,T6,
+T7,t7,T7,
+C1,c1,,manifest.json.sig bytes changed
+C2,c2,,one field of the first custody event changed
+C3,c3,,exhibit changed; manifest and SHA256SUMS digests recomputed; old signature kept
+S1,s1,,member ../outside.txt added
+S2,s2,,second member named cover.md added
+S3,s3,,member that expands past the receiver policy's ratio added
+P1,p1,P1,
+P2a,p2,P2,
+P2b,none,P2,ProofTrail takes no supersession reference; listed as unsupported rather than rerunning P2a's input (#46)
+P3,p3,P3,
+F0,f0,,no checkpoint supplied; A3's N1 run
+F1,none,,ProofTrail has no maximum checkpoint age; listed as unsupported rather than rerunning N2's input (#46)
+F2,none,,ProofTrail checkpoints are unsigned ledger references
+F3,f3,,checkpoint taken from the package's own last ledger entry
+F4,none,,ProofTrail keeps no receiver state across a restart
+F5,none,,ProofTrail keeps no receiver state across a restart
+P4,p4,P4,receiver expects case-n1
+P5,p5,P5,
+P6,p6,P6,
+P7,none,,ProofTrail packages name no recipient
+P8,p8,,T1's change with no checkpoint supplied
+A1,a1,A1,
+A2,a2,A2,
+A3,a3,A3,measured at export
+A3r,none,,ProofTrail blocks the export and has no separately signed lab package
+A4,a4,A4,
+A5,none,,ProofTrail grants carry no approver role
+A6,none,,ProofTrail grants carry no case assignment
+A7,none,,ProofTrail grants carry no item version
+I1a,i1a,I1,file never in the image recorded as extracted
+I1b,i1b,I1,file recorded as extracted from a FAT image
+I2,i2,,listed path recorded with other bytes
+I3,i3,,bytes of a listed file recorded under a path the image lacks
+I4,i4,,second hard-link path of one inode recorded as extracted
+R0,none,,receipt stage; ProofTrail issues no receipt
+R1,none,,receipt stage; ProofTrail issues no receipt
+R2,none,,receipt stage; ProofTrail issues no receipt
+R3,none,,receipt stage; ProofTrail issues no receipt
+X1,none,,retry stage; ProofTrail keeps no transfer record
+X2,none,,retry stage; ProofTrail keeps no transfer record
