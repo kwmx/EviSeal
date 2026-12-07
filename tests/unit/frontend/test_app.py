@@ -1257,6 +1257,7 @@ def test_opening_an_item_shows_its_certificate(backend: FakeBackend) -> None:
     assert "4,096 bytes (4 KiB)" in page
     assert DIGEST in page
     assert INTAKE_KEY.key_id in page
+    assert 'es-badge--ok" title="Checked by the eviSeal server">Signature valid' in page
     [download] = app.get("download_button")
     assert download.proto.label == "Download certificate (JSON)"
     assert "Custody history" in page

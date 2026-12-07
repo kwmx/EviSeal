@@ -957,7 +957,12 @@ def item_subtitle(item: ItemVersionView) -> str:
 
 
 def certificate_card_html(detail: ItemVersionDetail) -> str:
-    """Return the Intake certificate card: every value the certificate binds."""
+    """Return the Intake certificate card: every value the certificate binds.
+
+    The backend checks the system signature before it sends a certificate and
+    refuses one that fails, so a certificate that reached this screen carries
+    the kit's Signature valid badge.
+    """
     item = detail.item
     certificate = detail.certificate
     size = f"{certificate.size:,} bytes ({format_size(certificate.size)})"
@@ -989,8 +994,9 @@ def certificate_card_html(detail: ItemVersionDetail) -> str:
     )
     return (
         '<section class="es-card"><div class="es-card-h"><h2 class="es-h2">Intake certificate'
-        f'</h2></div><div class="es-card-b"><dl class="es-dl">{"".join(rows)}</dl></div>'
-        "</section>"
+        '</h2><span class="es-badge es-badge--ok" title="Checked by the eviSeal server">'
+        'Signature valid</span></div><div class="es-card-b">'
+        f'<dl class="es-dl">{"".join(rows)}</dl></div></section>'
     )
 
 

@@ -64,10 +64,15 @@ def list_items(case_id: str, ctx: ContextDep, db: DatabaseDep) -> ItemListRespon
 
 @router.get("/{case_id}/items/{item_id}/versions/{version}")
 def get_item_version(
-    case_id: str, item_id: str, version: int, ctx: ContextDep, db: DatabaseDep
+    case_id: str,
+    item_id: str,
+    version: int,
+    ctx: ContextDep,
+    db: DatabaseDep,
+    settings: SettingsDep,
 ) -> ItemVersionDetail:
-    """Return one item version and its signed intake certificate, never its content."""
-    detail = intake.get_item_version(db, ctx, case_id, item_id, version)
+    """Return one item version and its checked, signed intake certificate, never its content."""
+    detail = intake.get_item_version(db, settings, ctx, case_id, item_id, version)
     return ItemVersionDetail(item=_to_contract(detail.item), certificate=detail.certificate)
 
 
