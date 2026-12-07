@@ -6,6 +6,7 @@ Design: UI kit AGENTS.md sections 3 to 5
 
 import re
 from collections.abc import Callable
+from types import SimpleNamespace
 
 import pytest
 
@@ -563,6 +564,17 @@ def test_custody_event_text(
     action: CustodyAction, result: CustodyResult, details: dict[str, str], text: str
 ) -> None:
     assert ui.custody_event_text(log_entry(action, result, details)) == text
+
+
+def test_an_action_added_later_is_named_as_recorded() -> None:
+    entry = log_entry(CustodyAction.EXPORT, DONE, {"recipient": "lab-b"})
+    # Stands in for a CustodyAction member this screen does not know yet.
+    later = entry.model_copy(update={"action": SimpleNamespace(value="seal")})
+
+    text = ui.custody_event_text(later)
+
+    assert text == "Recorded the action seal"
+    assert "Export" not in text
 
 
 def test_the_log_table_escapes_details_and_shortens_hashes() -> None:

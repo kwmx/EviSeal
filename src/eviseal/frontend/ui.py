@@ -703,36 +703,40 @@ _COVERAGE_DETAIL: Final = "coverage"
 
 def custody_event_text(entry: CustodyEntry) -> str:
     """Return what happened in one entry, as the log's What happened column says it."""
-    done = entry.result is CustodyResult.SUCCESS
+    done = entry.result == CustodyResult.SUCCESS
     granted = _GRANT_OBJECTS.get(str(entry.details.get(_ACTION_DETAIL)), "a copy")
     action = entry.action
-    if action is CustodyAction.INTAKE:
+    if action == CustodyAction.INTAKE:
         return (
             "Registered evidence and received an intake certificate"
             if done
-            else ("Tried to register evidence")
+            else "Tried to register evidence"
         )
-    if action is CustodyAction.INDEX:
+    if action == CustodyAction.INDEX:
         coverage = entry.details.get(_COVERAGE_DETAIL)
         return (
             f"Indexed the files in the image, coverage {coverage}"
             if coverage
-            else ("Indexed the files in the image")
+            else "Indexed the files in the image"
         )
-    if action is CustodyAction.REQUEST:
+    if action == CustodyAction.REQUEST:
         return f"Asked for {granted}" if done else f"Tried to ask for {granted}"
-    if action is CustodyAction.APPROVE:
+    if action == CustodyAction.APPROVE:
         return f"Approved {granted}" if done else f"Tried to approve {granted}"
-    if action is CustodyAction.REFUSE and _APPROVAL_DETAIL in entry.details:
+    if action == CustodyAction.REFUSE and _APPROVAL_DETAIL in entry.details:
         return f"Withdrew the approval of {granted}" if done else "Tried to withdraw an approval"
-    if action is CustodyAction.REFUSE:
+    if action == CustodyAction.REFUSE:
         return f"Refused {granted}" if done else f"Tried to refuse {granted}"
-    if action is CustodyAction.RELEASE_COPY:
+    if action == CustodyAction.RELEASE_COPY:
         return "Released a working copy" if done else "Tried to download a working copy"
-    recipient = entry.details.get(_RECIPIENT_DETAIL)
-    if done:
+    if action == CustodyAction.EXPORT:
+        recipient = entry.details.get(_RECIPIENT_DETAIL)
+        if not done:
+            return "Tried to export"
         return f"Exported to {recipient}" if recipient else "Exported a signed ZIP"
-    return "Tried to export"
+    # An action added after this screen was written is named as recorded,
+    # never shown as something it is not.
+    return f"Recorded the action {action.value}"
 
 
 def item_label(entry: CustodyEntry) -> str:
@@ -773,10 +777,10 @@ def chain_card_html(check: CheckResult | None, count: int) -> str:
     """Return the Chain card: the backend's check of the whole log."""
     if check is None:
         status, text = "", "The log has no entries yet."
-    elif check.status is CheckStatus.VERIFIED:
+    elif check.status == CheckStatus.VERIFIED:
         status = '<span class="es-badge es-badge--ok">Verified</span>'
         text = f"Entries 1 to {count} link correctly" if count > 1 else "Entry 1 is signed"
-    elif check.status is CheckStatus.FAILED:
+    elif check.status == CheckStatus.FAILED:
         status = '<span class="es-badge es-badge--no">Failed</span>'
         text = "An entry is missing, changed or unsigned. Tell your case administrator."
     else:
