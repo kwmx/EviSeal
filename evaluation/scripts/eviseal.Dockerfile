@@ -9,8 +9,10 @@
 # eviseal verify CLI at the clock time each scenario test uses (FixedClock),
 # since the inputs carry fixed dates and the receiver policy limits checkpoint
 # age. Sleuth Kit reads the DFR-15 partition for the image scenarios and for
-# indexing in the performance runs (eviseal_perf.py). pytest
-# runs the scenario tests that capture each input (capture_inputs.py).
+# indexing in the performance runs (eviseal_perf.py); icat reads the claimed
+# files when eviseal_inputs.py builds the image inputs. The tests and their
+# support builders come with the source export; eviseal_inputs.py builds each
+# scenario's inputs with them.
 
 FROM python:3.12-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 
@@ -27,6 +29,6 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /opt/eviseal
 COPY . .
 # The server extra gives the real indexing service (its module imports SQLAlchemy).
-RUN pip install -c requirements/constraints.txt ".[server]" pytest
+RUN pip install -c requirements/constraints.txt ".[server]"
 
 CMD ["bash"]

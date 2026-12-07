@@ -4,9 +4,11 @@ make_n1 builds N1 in its own folder, with build_n1's options. lab_zip copies
 N1's ZIP with some members changed and the manifest rows to match, and signs
 the manifest again with a given key, as A4 Appendix B.7 does for a wrong count
 and a wrong root; B.4 calls such a ZIP a separately prepared signed lab ZIP.
-later_log, checkpoint_over and checkpoint_file make the checkpoints the
-freshness scenarios supply, and trust_earlier commits an earlier run of the
-same case and sender, so a run starts after a restart.
+changed_exhibit, changed_log, add_member and change_policy make a scenario's
+one change where no new signature is needed. later_log, checkpoint_over and
+checkpoint_file make the checkpoints the freshness scenarios supply, and
+trust_earlier commits an earlier run of the same case and sender, so a run
+starts after a restart.
 
 source_image and claim_zip build an image claim on N1's exhibit from DFR-15.
 The package builder packs the source image's inventory and intake certificate
@@ -18,6 +20,8 @@ Design: A4 Appendix B.4 and B.7, docs/testing.md (building scenario inputs)
 """
 
 import dataclasses
+import json
+import shutil
 import zipfile
 from collections.abc import Mapping
 from pathlib import Path
@@ -40,6 +44,7 @@ from eviseal.core.records import (
 from eviseal.core.results import Decision
 from eviseal.server.services.packaging import build_package
 from support.image_claims import DFR15_ROWS, SignedImage, claim_for, signed_image
+from support.policies import ReceiverFiles
 from support.receiver_runs import rewrite_zip
 from support.stores import commit_run
 from support.transfers import (
@@ -71,6 +76,35 @@ def checkpoint_file(tmp_path: Path, data: bytes) -> Path:
     path = tmp_path / "checkpoint.json"
     path.write_bytes(data)
     return path
+
+
+def changed_exhibit(n1: N1Transfer) -> bytes:
+    """N1's exhibit with one bit changed (T1)."""
+    with zipfile.ZipFile(n1.zip_path) as archive:
+        data = bytearray(archive.read(EXHIBIT))
+    data[0] ^= 1
+    return bytes(data)
+
+
+def changed_log(n1: N1Transfer, number: int, **update: object) -> bytes:
+    """N1's custody log member with one entry changed after signing."""
+    entries = list(n1.custody_log)
+    entries[number - 1] = entries[number - 1].model_copy(update=update)
+    return package.encode_custody_log(entries)
+
+
+def change_policy(files: ReceiverFiles, **fields: object) -> None:
+    """Change some fields of the receiver policy (P4, P7)."""
+    policy = json.loads(files.policy_path.read_text(encoding="utf-8"))
+    files.write_policy(policy | fields)
+
+
+def add_member(n1: N1Transfer, target: Path, info: zipfile.ZipInfo, data: bytes) -> Path:
+    """A copy of N1's ZIP with one more member appended (S1 to S3)."""
+    shutil.copyfile(n1.zip_path, target)
+    with zipfile.ZipFile(target, "a") as archive:
+        archive.writestr(info, data)
+    return target
 
 
 def lab_zip(

@@ -2,8 +2,9 @@
 
     python /scripts/eviseal_perf.py INPUT OUT
 
-Runs inside the eviSeal evaluation image, from /opt/eviseal. N1 is built with
-fresh keys, through build_n1's keys option (A4 section 5.3).
+Runs inside the eviSeal evaluation image, from /opt/eviseal. N1 is built
+around the input with fresh keys, through build_n1's exhibit and keys options
+(A4 section 5.3).
 The phases, as A4 section 5.4 lists them, each timed apart, setup excluded:
 
     hashing       codec.digest_stream over the input, as intake hashes uploads
@@ -17,9 +18,7 @@ The phases, as A4 section 5.4 lists them, each timed apart, setup excluded:
                   (A4 section 5.3: "Time signing separately")
 
 The intake phases time the functions register_item runs, not its database
-writes or upload staging. N1 is built around the input by swapping
-support.transfers.EXHIBIT_BYTES at run time. ZIP overhead is the ZIP's bytes
-minus the input's.
+writes or upload staging. ZIP overhead is the ZIP's bytes minus the input's.
 
 Owner: Saeed Alzahrani (@salza93), task SAE-8
 Design: A4 sections 5.3 and 5.4, Appendix B.5 (PF), issue #46
@@ -39,11 +38,12 @@ if str(TESTS) not in sys.path:
 
 from common import write_json  # noqa: E402
 from eviseal_case import timed_verify  # noqa: E402
+from eviseal_inputs import fresh_n1_keys  # noqa: E402
 
 import support.transfers as transfers  # noqa: E402 - after the path above
 from eviseal.core import codec  # noqa: E402
 from eviseal.core.clock import format_timestamp  # noqa: E402
-from eviseal.core.keys import KeyRole, generate_signing_key, load_signing_key  # noqa: E402
+from eviseal.core.keys import load_signing_key  # noqa: E402
 from eviseal.core.receipt import sign_receipt  # noqa: E402
 from eviseal.core.records import Coverage, IntakeCertificate, VerificationReport  # noqa: E402
 from eviseal.server.services import indexing  # noqa: E402
@@ -115,14 +115,9 @@ def main() -> None:
     work = out / "work"
     work.mkdir()
     data = source.read_bytes()
-    transfers.EXHIBIT_BYTES = data  # type: ignore[misc]
     phases: dict[str, Any] = {}
 
-    keys = transfers.N1Keys(
-        system=generate_signing_key("system-test", KeyRole.SYSTEM),
-        checkpoint=generate_signing_key("checkpoint-test", KeyRole.CHECKPOINT),
-    )
-    n1 = transfers.build_n1(work, keys=keys)  # setup, not timed
+    n1 = transfers.build_n1(work, keys=fresh_n1_keys(), exhibit=data)  # setup, not timed
     intake(source, phases, n1.system_key)
     exported = work / "export.zip"
     timed(phases, "export", lambda: build_package(n1.request, n1.system_key, exported))

@@ -14,6 +14,15 @@ every repetition agrees, otherwise "varies", which is never correct and is
 listed. Unsupported cases, cases not run, early stops, verifier errors and
 setup failures are listed apart and never scored.
 
+A ProofTrail run with no JSON report (T4's refusal) is an early stop for B0,
+B1 and B2, as posted on #46. "B0, A3 count" gives A3's figure as well, with
+those runs counted as Reject.
+
+Next to A4's rates each table gives A3's outcome categories (A3
+harness/summarize.py): correct, incorrect_acceptance, incorrect_rejection,
+unexpected_hold, other_mismatch, and inconsistent for a scenario whose
+repetitions disagree.
+
 Timings: the median verify time of each tool over the scenarios both ran, and
 the ratio against the target of at most 2x the baseline. The performance runs
 (perf_pairs.py) add intake, indexing, export and verify by input size, peak
@@ -30,7 +39,7 @@ from pathlib import Path
 from typing import Any, Final
 
 from common import RUNS, SCENARIOS_CSV, read_json, rows, write_json
-from readers import READERS, ProofTrailRun, read_report
+from readers import READERS, ProofTrailRun, b0, completed, read_report
 
 DECISION_BY_EXIT: Final = {0: "Accept", 3: "Hold", 4: "Reject"}
 RECEIPT_BY_EXIT: Final = {0: "Valid receipt", 4: "Invalid receipt"}
@@ -41,6 +50,22 @@ TARGET_INDEX_S: Final = 10.0
 TARGET_PEAK_KIB: Final = 256 * 1024
 TARGET_OVERHEAD_BYTES: Final = 64 * 1024
 VARIES: Final = "varies"
+B0_A3: Final = "B0, A3 count"
+A3_CATEGORIES: Final = (
+    "correct",
+    "incorrect_acceptance",
+    "incorrect_rejection",
+    "unexpected_hold",
+    "other_mismatch",
+    "inconsistent",
+)
+# Release and receipt outcomes as decisions, for A3's categories.
+AS_A3_DECISION: Final = {
+    "Release blocked": "Reject",
+    "Released": "Accept",
+    "Valid receipt": "Accept",
+    "Invalid receipt": "Reject",
+}
 
 
 def eviseal_decision(run: dict[str, Any], measure: dict[str, Any]) -> tuple[str | None, str]:
@@ -58,11 +83,12 @@ def prooftrail_decisions(
     run: dict[str, Any], measure: dict[str, Any], folder: Path
 ) -> dict[str, tuple[str | None, str]]:
     """ProofTrail's decision under each reader, or None with the reason."""
+    names = [*READERS, B0_A3]
     if run.get("status") != "ran":
-        return {name: (None, str(run.get("status"))) for name in READERS}
+        return {name: (None, str(run.get("status"))) for name in names}
     if run["stage"] == "sender":
         released = "Release blocked" if measure.get("exit_code") == 2 else "Released"
-        return dict.fromkeys(READERS, (released, "ran"))
+        return dict.fromkeys(names, (released, "ran"))
     pt_run = ProofTrailRun(
         measure.get("exit_code"),
         read_report(folder / "report.json"),
@@ -71,9 +97,27 @@ def prooftrail_decisions(
     )
     decisions: dict[str, tuple[str | None, str]] = {}
     for name, reader in READERS.items():
-        decision = reader(pt_run)
+        decision = reader(pt_run) if completed(pt_run) else None
         decisions[name] = (decision, "ran") if decision is not None else (None, "early stop")
+    decisions[B0_A3] = (b0(pt_run), "ran")
     return decisions
+
+
+def a3_category(expected: str, result: str) -> str:
+    """A3's classification of one scenario (A3 harness/summarize.py, classify)."""
+    if result == VARIES:
+        return "inconsistent"
+    actual = AS_A3_DECISION.get(result, result)
+    expected = AS_A3_DECISION.get(expected, expected)
+    if actual == expected:
+        return "correct"
+    if actual == "Accept":
+        return "incorrect_acceptance"
+    if expected == "Accept" and actual == "Reject":
+        return "incorrect_rejection"
+    if actual == "Hold":
+        return "unexpected_hold"
+    return "other_mismatch"
 
 
 def collect(host: str) -> dict[str, Any]:
@@ -136,6 +180,7 @@ def score(
                 "held_cases_rejected": [],
                 "varies": [],
                 "by_group": defaultdict(lambda: [0, 0]),
+                "a3_categories": dict.fromkeys(A3_CATEGORIES, 0),
                 "not_scored": defaultdict(list),
                 "rows": [],
             },
@@ -146,6 +191,7 @@ def score(
             bucket["not_scored"][result].append(scenario)
             continue
         bucket["tested"] += 1
+        bucket["a3_categories"][a3_category(expected, result)] += 1
         group = groups.get(scenario, stage)
         bucket["by_group"][group][1] += 1
         if result == expected:
@@ -280,6 +326,14 @@ def markdown(host: str, table: dict[str, Any], timing: dict[str, Any], perf: dic
                 f"| {len(b['unexpected_holds'])} | {len(b['held_cases_rejected'])} "
                 f"| {len(b['varies'])} |"
             )
+        out += ["", "A3's outcome categories, one per scenario (A3 harness/summarize.py):", ""]
+        out += [
+            "| Tool or reader | " + " | ".join(A3_CATEGORIES) + " |",
+            "| --- |" + " --- |" * len(A3_CATEGORIES),
+        ]
+        for name, b in tools.items():
+            counts = " | ".join(str(b["a3_categories"][key]) for key in A3_CATEGORIES)
+            out.append(f"| {name} | {counts} |")
         out.append("")
         for name, b in tools.items():
             details = [

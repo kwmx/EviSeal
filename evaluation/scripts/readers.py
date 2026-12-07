@@ -16,8 +16,9 @@ package manifest's case_id is not the case the run expects; Hold if the
 summary or the case_id can't be read; otherwise B1's result.
 
 A run with no pt-verify JSON report (a refusal before verifying, or a blocked
-export) is an early stop: B1 and B2 return None and the summary lists it with
-the early stops. B0 still gives A3's figure, with the run counted as Reject.
+export) is an early stop: B1 and B2 return None, and the summary lists it with
+the early stops for all three readers. b0 still returns Reject for it, which
+the summary reports apart as A3's figure ("B0, A3 count").
 
 Owner: Saeed Alzahrani (@salza93), task SAE-8
 Design: A4 sections 5.2 and 5.4 and Appendix B.4, issue #46

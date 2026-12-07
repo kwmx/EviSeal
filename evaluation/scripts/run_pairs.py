@@ -5,17 +5,19 @@
 
 Needs the baseline image (baseline.py) and Docker. Each repetition:
 
-1. builds nothing new for ProofTrail: each case makes its own vault and keys;
-2. runs the eviSeal scenario tests once in the eviSeal image, saving every
-   scenario's inputs (capture_inputs.py);
+1. makes one ProofTrail vault with its keys, shared by all the repetition's
+   ProofTrail cases, as A3's harness did (prooftrail_case.sh init);
+2. builds every scenario's eviSeal input files with fresh keys in the eviSeal
+   image (eviseal_inputs.py);
 3. for each scenario in evaluation/expected/scenarios.csv, runs both tools,
    eviSeal first in odd repetitions and ProofTrail first in even ones
-   (A4 section 5.2). A tool with no input for a scenario records why.
+   (A4 section 5.2). eviSeal runs the real CLI on the input files
+   (eviseal_case.py). A tool with no input for a scenario records why.
 
 Work files stay in the work folder. evaluation/runs/<stage>/<scenario>/
 rep<n>/<tool>/<host>/ gets the small results: measure.json, report.json,
 stderr.txt, archive.json (digest and size, never the ZIP), and run.json with
-the image record, the recipe or test, and the expected outcome.
+the image record, the recipe or command, and the expected outcome.
 
 H1 to H8 are not in scenarios.csv and are never read here.
 
@@ -53,7 +55,16 @@ BASELINE_CASES = SCRIPTS / "baseline_cases.csv"
 # SHA-256 of the DFR-15 ext4 partition (A3 docs/windows-harness.md).
 DFR15_SHA256 = "ca7cfcffcbba74771c8a484d8bd6f920ad37e301692b060ac9ebae8bc7152e37"
 IMAGE_RECIPES = {"n3", "i1a", "i1b", "i2", "i3", "i4"}
-SMALL_FILES = ("measure.json", "report.json", "stderr.txt", "stdout.txt", "archive.json")
+SMALL_FILES = (
+    "measure.json",
+    "report.json",
+    "stderr.txt",
+    "stdout.txt",
+    "archive.json",
+    "readable.txt",
+    "expected_case.txt",
+)
+SMALL_FOLDERS = ("groundtruth",)
 
 
 def docker_path(path: Path) -> str:
@@ -114,17 +125,14 @@ def shared_sources(work: Path) -> Path:
 # ---------------------------------------------------------------------------
 
 
-def capture(work: Path, rep: int) -> Path:
-    """Run the scenario tests in the eviSeal image with fresh keys; return the captures."""
-    captures = work / "captures" / f"rep{rep}"
-    remove_tree(captures)
-    captures.mkdir(parents=True)
-    _capture_run(captures)
-    return captures
+def eviseal_inputs(work: Path, source: Path, rep: int) -> tuple[Path, dict[str, str]]:
+    """Build one repetition's eviSeal inputs with fresh keys (eviseal_inputs.py).
 
-
-def _capture_run(captures: Path) -> None:
-    """Run every scenario test once; keep pytest's output next to the captures."""
+    Returns the inputs folder and the scenarios with no input, with why.
+    """
+    inputs = work / "eviseal-inputs" / f"rep{rep}"
+    remove_tree(inputs)
+    inputs.mkdir(parents=True)
     command = [
         "docker",
         "run",
@@ -134,44 +142,32 @@ def _capture_run(captures: Path) -> None:
         "-v",
         f"{docker_path(SCRIPTS)}:/scripts:ro",
         "-v",
-        f"{docker_path(captures)}:/captures",
-        "-e",
-        "EVISEAL_CAPTURE=/captures",
+        f"{docker_path(source)}:/src:ro",
+        "-v",
+        f"{docker_path(inputs)}:/inputs",
         "-e",
         "PYTHONPATH=/scripts",
         "-w",
         "/opt/eviseal",
         EVISEAL_IMAGE,
         "python",
-        "-m",
-        "pytest",
-        "tests/scenarios",
-        "-q",
-        "-p",
-        "no:cacheprovider",
-        "-p",
-        "capture_inputs",
-        "-m",
-        "scenario",
+        "/scripts/eviseal_inputs.py",
+        "/inputs",
+        "--dfr15",
+        "/src/dfr15.dd",
     ]
     result = attempt(command)
-    (captures / "pytest.txt").write_text(result.stdout + result.stderr, encoding="utf-8")
+    if result.returncode != 0:
+        raise SystemExit("Building the eviSeal inputs failed:\n" + result.stderr[-2000:])
+    return inputs, read_json(inputs / "unsupported.json")
 
 
-def eviseal_call(captures: Path, scenario: str) -> Path | None:
-    """The last verify call of the first passing test for ``scenario``, if any."""
-    for test in sorted((captures / scenario).glob("*")) if (captures / scenario).exists() else []:
-        passed = (test / "test.json").exists() and read_json(test / "test.json")["passed"]
-        calls = sorted(test.glob("call-*"), key=lambda call: int(call.name.split("-")[1]))
-        if passed and calls:
-            return calls[-1]
-    return None
-
-
-def run_eviseal(call: Path | None, out: Path) -> dict[str, object]:
-    """Run eviseal verify on one captured input in the eviSeal image."""
-    if call is None:
-        return {"status": "no input", "reason": "no passing scenario test reached eviseal verify"}
+def run_eviseal(
+    inputs: Path, unsupported: dict[str, str], scenario: str, out: Path
+) -> dict[str, object]:
+    """Run the eviseal CLI on one scenario's input files in the eviSeal image."""
+    if scenario in unsupported:
+        return {"status": "no input", "reason": unsupported[scenario]}
     command = [
         "docker",
         "run",
@@ -181,7 +177,7 @@ def run_eviseal(call: Path | None, out: Path) -> dict[str, object]:
         "-v",
         f"{docker_path(SCRIPTS)}:/scripts:ro",
         "-v",
-        f"{docker_path(call)}:/call:ro",
+        f"{docker_path(inputs / scenario)}:/inputs:ro",
         "-v",
         f"{docker_path(out)}:/out",
         "-e",
@@ -189,25 +185,25 @@ def run_eviseal(call: Path | None, out: Path) -> dict[str, object]:
         EVISEAL_IMAGE,
         "python",
         "/scripts/eviseal_case.py",
-        "/call",
+        "/inputs",
         "/out",
     ]
     run(command)
-    return {"status": "ran", "test": read_json(call / "inputs.json")["test"]}
+    return {"status": "ran", "command": read_json(inputs / scenario / "inputs.json")["command"]}
 
 
-def run_prooftrail(work: Path, recipe: str, source: Path, out: Path) -> dict[str, object]:
-    """Build and verify one ProofTrail case in the baseline image."""
-    if recipe == "none":
-        return {"status": "unsupported", "reason": "no ProofTrail counterpart"}
-    if recipe in IMAGE_RECIPES and not (source / "dfr15.dd").exists():
-        return {"status": "not run", "reason": "the DFR-15 partition is not in the work folder"}
-    command = [
+def prooftrail_command(
+    work: Path, source: Path, vault: Path, out: Path, recipe: str, rep: int
+) -> list[str | Path]:
+    """The docker command that runs one prooftrail_case.sh recipe in a repetition's vault."""
+    return [
         "docker",
         "run",
         "--rm",
         "--network",
         "none",
+        "-e",
+        f"REP={rep}",
         "-v",
         f"{docker_path(work / 'eviSeal-A3')}:/a3:ro",
         "-v",
@@ -215,13 +211,40 @@ def run_prooftrail(work: Path, recipe: str, source: Path, out: Path) -> dict[str
         "-v",
         f"{docker_path(source)}:/src:ro",
         "-v",
+        f"{docker_path(vault)}:/vault",
+        "-v",
         f"{docker_path(out)}:/out",
         BASELINE_IMAGE,
         "bash",
         "/scripts/prooftrail_case.sh",
         recipe,
     ]
-    result = attempt(command)
+
+
+def prooftrail_vault(work: Path, source: Path, rep: int) -> Path:
+    """A new vault and keys for one repetition, shared by all its scenarios (A3 run_rep)."""
+    vault = work / "pt-vault" / f"rep{rep}"
+    remove_tree(vault)
+    vault.mkdir(parents=True)
+    out = work / "pt-vault" / f"rep{rep}-init"
+    remove_tree(out)
+    out.mkdir()
+    result = attempt(prooftrail_command(work, source, vault, out, "init", rep))
+    if result.returncode != 0:
+        log = (out / "setup.log").read_text(encoding="utf-8")
+        raise SystemExit("ProofTrail vault setup failed:\n" + log)
+    return vault
+
+
+def run_prooftrail(
+    work: Path, recipe: str, source: Path, vault: Path, out: Path, rep: int
+) -> dict[str, object]:
+    """Build and verify one ProofTrail scenario in the repetition's vault."""
+    if recipe == "none":
+        return {"status": "unsupported", "reason": "no ProofTrail counterpart"}
+    if recipe in IMAGE_RECIPES and not (source / "dfr15.dd").exists():
+        return {"status": "not run", "reason": "the DFR-15 partition is not in the work folder"}
+    result = attempt(prooftrail_command(work, source, vault, out, recipe, rep))
     if result.returncode != 0:
         return {"status": "setup failed", "reason": (result.stderr or result.stdout)[-500:]}
     package = out / "package.zip"
@@ -230,7 +253,8 @@ def run_prooftrail(work: Path, recipe: str, source: Path, out: Path) -> dict[str
             out / "archive.json",
             {"sha256": sha256_file(package), "bytes": package.stat().st_size},
         )
-    expected_case = "case-img" if recipe in IMAGE_RECIPES else "case-n1"
+    expected = out / "expected_case.txt"
+    expected_case = expected.read_text(encoding="utf-8").strip() if expected.exists() else None
     return {
         "status": "ran",
         "recipe": recipe,
@@ -251,6 +275,9 @@ def keep(out: Path, target: Path, record: dict[str, object]) -> None:
     for name in SMALL_FILES:
         if (out / name).exists():
             shutil.copyfile(out / name, target / name)
+    for name in SMALL_FOLDERS:
+        if (out / name).is_dir():
+            shutil.copytree(out / name, target / name, dirs_exist_ok=True)
     write_json(target / "run.json", record)
 
 
@@ -274,7 +301,8 @@ def main() -> None:
     images = {"eviseal": eviseal, "prooftrail": baseline}
 
     for rep in range(options.first_rep, options.first_rep + options.reps):
-        captures = capture(work, rep)
+        inputs, unsupported = eviseal_inputs(work, source, rep)
+        vault = prooftrail_vault(work, source, rep)
         order = ["eviseal", "prooftrail"] if rep % 2 else ["prooftrail", "eviseal"]
         for scenario in scenarios:
             row = expected[scenario]
@@ -283,9 +311,10 @@ def main() -> None:
                 remove_tree(out)
                 out.mkdir(parents=True)
                 if tool == "eviseal":
-                    outcome = run_eviseal(eviseal_call(captures, scenario), out)
+                    outcome = run_eviseal(inputs, unsupported, scenario, out)
                 else:
-                    outcome = run_prooftrail(work, recipes.get(scenario, "none"), source, out)
+                    recipe = recipes.get(scenario, "none")
+                    outcome = run_prooftrail(work, recipe, source, vault, out, rep)
                 record = {
                     "scenario": scenario,
                     "stage": row["stage"],

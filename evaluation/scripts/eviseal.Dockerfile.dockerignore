@@ -1,6 +1,7 @@
 # Build context rules for eviseal.Dockerfile only; Docker reads this file
 # instead of the root .dockerignore. Unlike the backend image, the evaluation
-# image needs tests/ and fixtures/: the scenario tests build every eviSeal input.
+# image needs tests/ and fixtures/: eviseal_inputs.py builds every eviSeal input
+# with the support builders in tests/support.
 .git
 .github
 .env

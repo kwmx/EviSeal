@@ -6,10 +6,11 @@
 A4 sections 5.2 and 5.3 repeat N1, T1, T2, P2a and N2 on Fedora with the same
 frozen ZIP and trust settings as on Windows. `make` (on Windows, after
 run_pairs.py) takes one repetition's inputs for those five from the work
-folder: eviSeal's captured input (ZIP, policy, keys, checkpoint, store, clock)
-and ProofTrail's package with the public key and options pt-verify used. It
-writes fedora-bundle.zip to the work folder with SHA256SUMS and bundle.json,
-which names the eviSeal commit and the baseline image record.
+folder: eviSeal's input files (ZIP, policy, keys, checkpoint, store, clock)
+and ProofTrail's package with the public key, the options pt-verify used and
+the case ID the receiver expects. It writes fedora-bundle.zip to the work
+folder with SHA256SUMS and bundle.json, which names the eviSeal commit and the
+baseline image record.
 
 `replay` (on Fedora, after baseline.py there) checks the sums, builds the
 eviSeal image from the bundle's commit, verifies every frozen input with
@@ -40,10 +41,10 @@ from common import (
     write_json,
 )
 from readers import package_case
-from run_pairs import SCRIPTS, docker_path, eviseal_call, eviseal_image, keep
+from run_pairs import SCRIPTS, docker_path, eviseal_image, keep
 
 FEDORA_SCENARIOS = ("N1", "T1", "T2", "P2a", "N2")
-PROOFTRAIL_FILES = ("package.zip", "pubkey.pem", "verify-args.txt")
+PROOFTRAIL_FILES = ("package.zip", "pubkey.pem", "verify-args.txt", "expected_case.txt")
 
 
 def make(rep: int, host: str) -> Path:
@@ -55,10 +56,10 @@ def make(rep: int, host: str) -> Path:
     commit = None
     for scenario in FEDORA_SCENARIOS:
         stage = expected[scenario]["stage"]
-        call = eviseal_call(work / "captures" / f"rep{rep}", scenario)
-        if call is None:
+        inputs = work / "eviseal-inputs" / f"rep{rep}" / scenario
+        if not (inputs / "inputs.json").exists():
             raise SystemExit(f"No eviSeal input for {scenario} in repetition {rep}.")
-        shutil.copytree(call, bundle / scenario / "eviseal")
+        shutil.copytree(inputs, bundle / scenario / "eviseal")
         pt_out = work / "out" / stage / scenario / f"rep{rep}" / "prooftrail"
         (bundle / scenario / "prooftrail").mkdir(parents=True)
         for name in PROOFTRAIL_FILES:
@@ -132,8 +133,8 @@ def replay(source: Path, host: str) -> None:
             if tool == "eviseal":
                 command = [
                     "docker", "run", "--rm", "--network", "none", *mounts,
-                    "-v", f"{docker_path(frozen)}:/call:ro", "-e", "PYTHONPATH=/scripts",
-                    EVISEAL_IMAGE, "python", "/scripts/eviseal_case.py", "/call", "/out",
+                    "-v", f"{docker_path(frozen)}:/inputs:ro", "-e", "PYTHONPATH=/scripts",
+                    EVISEAL_IMAGE, "python", "/scripts/eviseal_case.py", "/inputs", "/out",
                 ]  # fmt: skip
             else:
                 command = [
@@ -150,7 +151,11 @@ def replay(source: Path, host: str) -> None:
                     out / "archive.json",
                     {"sha256": sha256_file(package), "bytes": package.stat().st_size},
                 )
-                extra = {"expected_case": "case-n1", "package_case": package_case(package)}
+                expected_case = (frozen / "expected_case.txt").read_text(encoding="utf-8")
+                extra = {
+                    "expected_case": expected_case.strip(),
+                    "package_case": package_case(package),
+                }
             record = {
                 "scenario": scenario,
                 "stage": stage,
