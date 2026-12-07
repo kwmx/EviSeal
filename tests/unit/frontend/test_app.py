@@ -11,6 +11,8 @@ Design: A4 view 13, UI kit AGENTS.md sections 3 to 5
 import json
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
+from unittest.mock import patch
 
 import httpx
 import pytest
@@ -22,11 +24,14 @@ from eviseal.core.custody import CustodyEvent, append, entry_hash
 from eviseal.core.keys import KeyRole, generate_signing_key
 from eviseal.core.records import (
     Checkpoint,
+    Coverage,
     CustodyAction,
     CustodyEntry,
     CustodyResult,
     GrantAction,
+    IntakeCertificate,
 )
+from eviseal.frontend import app as app_module
 from eviseal.frontend import session
 
 APP = Path(api_client.__file__).parents[1] / "frontend" / "app.py"
@@ -78,6 +83,8 @@ class FakeBackend:
         self.log: list[CustodyEntry] = []
         self.chain_check: dict[str, object] | None = None
         self.checkpoint_status = 201
+        self.upload_token_status = 201
+        self.register_status = 201
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.requests.append((request.method, request.url.path))
@@ -106,6 +113,11 @@ class FakeBackend:
                 for case_id, roles in self.roles.items()
             ]
             return httpx.Response(200, json={"cases": cases})
+        if path == "/api/v1/cases/TEST-0001/items" and request.method == "POST":
+            self.bodies[path] = json.loads(request.content)
+            if self.register_status != 201:
+                return httpx.Response(self.register_status, json={"error": "x", "message": "No."})
+            return httpx.Response(201, json=intake_reply())
         if path == "/api/v1/cases/TEST-0001/items":
             if self.items_status != 200:
                 return httpx.Response(
@@ -120,6 +132,18 @@ class FakeBackend:
         """Answer the request, decision, revocation, recipient and export routes."""
         if path.endswith("/custody"):
             return httpx.Response(200, json=self.custody_reply())
+        if path.endswith("/upload-tokens"):
+            if self.upload_token_status != 201:
+                return httpx.Response(
+                    self.upload_token_status, json={"error": "x", "message": "No."}
+                )
+            reply = {
+                "token": UPLOAD_TOKEN,
+                "case_id": "TEST-0001",
+                "expires_at": "2026-12-07T10:00:00Z",
+                "idle_seconds": 600,
+            }
+            return httpx.Response(201, json=reply)
         if path.endswith("/checkpoints"):
             if self.checkpoint_status != 201:
                 return httpx.Response(self.checkpoint_status, json={"error": "x", "message": "No."})
@@ -217,6 +241,35 @@ def export_reply() -> dict[str, object]:
 
 def recipient(recipient_id: str, name: str, *, full_log: bool = True) -> dict[str, object]:
     return {"recipient_id": recipient_id, "name": name, "full_log_allowed": full_log}
+
+
+UPLOAD_TOKEN = "test-upload-token"
+UPLOAD_ID = "u" * 32
+INTAKE_KEY = generate_signing_key("system-intake-test", KeyRole.SYSTEM)
+CERTIFICATE = codec.sign(
+    IntakeCertificate(
+        case_id="TEST-0001",
+        item_id="item-0000000000b2",
+        version=1,
+        file_name="seized-disk.dd",
+        size=4096,
+        sha256=DIGEST,
+        intake_time="2026-12-07T09:30:00Z",
+        officer="test-user",
+        coverage=Coverage.OPAQUE,
+        profile=None,
+        leaf_count=None,
+        merkle_root=None,
+        signer_key_id=INTAKE_KEY.key_id,
+    ),
+    INTAKE_KEY,
+)
+
+
+def intake_reply() -> dict[str, object]:
+    registered = item("item-0000000000b2", "seized-disk.dd")
+    registered["officer"] = "test-user"
+    return {"item": registered, "certificate": json.loads(codec.canonicalize(CERTIFICATE))}
 
 
 def unauthenticated() -> httpx.Response:
@@ -1010,3 +1063,161 @@ def test_a_refused_checkpoint_says_nothing_was_signed(backend: FakeBackend) -> N
     app = app.run()
 
     assert session.CHECKPOINT_REFUSED in html(app)
+
+
+# ---------------------------------------------------------------------------
+# Register evidence
+# ---------------------------------------------------------------------------
+
+
+def open_register(backend: FakeBackend) -> AppTest:
+    backend.roles["TEST-0001"] = ["seizing_officer"]
+    app = sign_in(start())
+    app.button(key="open-TEST-0001").click()
+    app = app.run()
+    app.button(key="open-register").click()
+    return app.run()
+
+
+def uploader_data(app: AppTest) -> dict[str, object]:
+    """Return the data the app handed the browser's upload component."""
+    [node] = [node for node in walk(app._tree) if node.type == "bidi_component"]
+    return json.loads(node.proto.json)
+
+
+def walk(node: object) -> Iterator[Any]:
+    for child in getattr(node, "children", {}).values():
+        yield child
+        yield from walk(child)
+
+
+def finish_upload(app: AppTest) -> AppTest:
+    """Stand in for the browser reporting a finished upload."""
+    app.session_state["upload-done"] = ("TEST-0001", 0, UPLOAD_ID, "seized-disk.dd", 4096)
+    return app.run()
+
+
+def test_only_a_seizing_officer_can_open_register(backend: FakeBackend) -> None:
+    app = open_evidence(backend)
+    assert not [button for button in app.button if button.key == "open-register"]
+
+    app = open_register(backend)
+
+    assert not app.exception
+    assert "Register evidence" in visible_text(app)
+    assert ("POST", "/api/v1/cases/TEST-0001/upload-tokens") in backend.requests
+
+
+def test_the_component_gets_the_upload_token_never_the_session_token(
+    backend: FakeBackend,
+) -> None:
+    app = open_register(backend)
+
+    data = uploader_data(app)
+    assert data["token"] == UPLOAD_TOKEN
+    assert data["caseId"] == "TEST-0001"
+    assert data["blocked"] == ""
+    assert TOKEN not in json.dumps(data)
+    assert TOKEN not in html(app)
+    # Reruns reuse the token instead of asking for a new one each time.
+    app.run()
+    asked = [r for r in backend.requests if r[1].endswith("/upload-tokens")]
+    assert len(asked) == 1
+
+
+def test_register_waits_for_the_upload_and_says_why(backend: FakeBackend) -> None:
+    app = open_register(backend)
+
+    assert app.button(key="register").disabled
+    assert "You can register once the upload finishes." in [c.value for c in app.caption]
+
+
+def test_a_malformed_sha256_blocks_the_upload(backend: FakeBackend) -> None:
+    app = open_register(backend)
+    app.text_input(key="register-sha-TEST-0001-0").input("not-a-hash")
+    app = app.run()
+
+    data = uploader_data(app)
+    assert data["blocked"] == session.SHA256_MALFORMED
+    assert data["sha256"] == ""
+    assert session.SHA256_MALFORMED in visible_text(app)
+
+
+def test_a_declared_sha256_goes_to_the_upload_in_lower_case(backend: FakeBackend) -> None:
+    app = open_register(backend)
+    app.text_input(key="register-sha-TEST-0001-0").input(DIGEST.upper())
+    app = app.run()
+
+    assert uploader_data(app)["sha256"] == DIGEST
+
+
+def test_a_refused_upload_token_blocks_the_upload(backend: FakeBackend) -> None:
+    backend.upload_token_status = 403
+
+    app = open_register(backend)
+
+    assert not app.exception
+    assert uploader_data(app)["blocked"] == session.UPLOAD_REFUSED
+
+
+def test_registering_a_finished_upload(backend: FakeBackend) -> None:
+    app = finish_upload(open_register(backend))
+    assert "seized-disk.dd" in html(app)
+    app.text_area(key="register-details-TEST-0001-0").input("Write blocker, test laptop.")
+    app = app.run()
+
+    app.button(key="register").click()
+    app = app.run()
+
+    assert not app.exception
+    assert backend.bodies["/api/v1/cases/TEST-0001/items"] == {
+        "upload_id": UPLOAD_ID,
+        "acquisition_details": "Write blocker, test laptop.",
+    }
+    page = html(app)
+    assert "item-0000000000b2" in page
+    assert DIGEST in page
+    [download] = app.get("download_button")
+    assert download.proto.label == "Download intake certificate"
+    # The next registration starts a fresh form and upload.
+    assert app.session_state["register-round"] == 1
+    assert "upload-done" not in app.session_state
+
+
+def test_a_hash_mismatch_is_explained_and_nothing_is_kept(backend: FakeBackend) -> None:
+    backend.register_status = 422
+    app = finish_upload(open_register(backend))
+
+    app.button(key="register").click()
+    app = app.run()
+
+    assert not app.exception
+    assert session.REGISTER_MISMATCH in visible_text(app)
+    assert "No." not in visible_text(app)
+    assert "register-result" not in app.session_state
+
+
+def test_an_expired_token_is_replaced(backend: FakeBackend) -> None:
+    app = open_register(backend)
+    # What the component's token_expired callback does.
+    app.session_state["upload-token"] = None
+    app = app.run()
+
+    asked = [r for r in backend.requests if r[1].endswith("/upload-tokens")]
+    assert len(asked) == 2
+    assert uploader_data(app)["token"] == UPLOAD_TOKEN
+
+
+@pytest.mark.parametrize(
+    "reported",
+    [
+        {"upload_id": "../../etc", "file_name": "x", "size": 1},
+        {"upload_id": UPLOAD_ID, "file_name": 5, "size": 1},
+        {"upload_id": UPLOAD_ID, "file_name": "x", "size": -1},
+        "not a dict",
+        None,
+    ],
+)
+def test_a_malformed_report_from_the_browser_is_ignored(reported: object) -> None:
+    with patch.object(app_module.st, "session_state", {}):
+        assert app_module.take_finished_upload("TEST-0001", 0, reported) is None

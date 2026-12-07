@@ -6,13 +6,15 @@ Run locally with:
 This version has sign-in, sign-out, the list of cases assigned to you, the
 Evidence list of the open case with a form to ask for a copy or an export, the
 Requests screen where team leads approve, refuse and withdraw, and the Exports
-screen that builds a signed ZIP from the person's export approvals, and the
-Custody log with its chain status, checkpoints and the signed log as a file.
-The upload component (docs/uploads.md) arrives in a later part of issue #19.
+screen that builds a signed ZIP from the person's export approvals, the
+Custody log with its chain status, checkpoints and the signed log as a file,
+and Register evidence, where a seizing officer uploads a file and registers it.
 
 The session token lives in this browser tab's server-side Streamlit session
 and is sent only to the backend. It is never written into the page, a URL or a
 log. Signing out, or the backend refusing the token, clears the whole session.
+The browser's upload component (static/uploader.js) gets an upload token
+instead, which works only on the upload routes of one case.
 
 Settings:
     EVISEAL_API_URL         backend address the frontend server calls
@@ -24,11 +26,12 @@ colours.
 
 Owner: Adel Alrashdi (@adel14saad), task ADL-5
 Design: A4 view 13, docs/uploads.md, UI kit mockup-pilot sign-in.html, cases.html,
-    evidence.html, requests.html, export.html and custody-log.html
+    evidence.html, requests.html, export.html, custody-log.html and register.html
 """
 
 import os
 from collections.abc import Callable
+from dataclasses import astuple, dataclass
 from typing import Final
 
 import streamlit as st
@@ -36,9 +39,14 @@ from streamlit.delta_generator import DeltaGenerator
 
 from eviseal.client.api_client import EvisealClient
 from eviseal.contracts.api import (
+    ACQUISITION_DETAILS_MAX_LENGTH,
     REQUEST_NOTE_MAX_LENGTH,
+    TUS_VERSION,
+    UPLOAD_ID_PATTERN,
+    UPLOADS_PATH,
     CaseSummary,
     ExportResponse,
+    IntakeResponse,
     ItemRequestView,
     ItemVersionView,
     RecipientSummary,
@@ -69,14 +77,49 @@ EXPORT_ROUND: Final = "export-round"
 # A checkpoint issued from the log screen: (case ID, checkpoint), offered until dismissed.
 NEW_CHECKPOINT: Final = "new-checkpoint"
 
+# The upload token for the browser, as (case ID, token). Only this one case.
+UPLOAD_TOKEN: Final = "upload-token"  # noqa: S105  A session-state key, not a secret.
+# The finished upload waiting to be registered, as (case ID, round, upload ID,
+# file name, size). Plain values, so they compare after the script reloads.
+UPLOAD_DONE: Final = "upload-done"
+# Starts a fresh form, component and upload after each registration.
+REGISTER_ROUND: Final = "register-round"
+# The last registration, as (case ID, IntakeResponse).
+REGISTER_RESULT: Final = "register-result"
+# Bytes the browser sends in one PATCH, within the backend's default chunk limit.
+UPLOAD_CHUNK_BYTES: Final = 8 * 1024 * 1024
+SHA256_INPUT_MAX: Final = 80
 SIGNED_OUT: Final = "You have signed out."
 # A SHA-256 is 64 characters; nothing longer can match.
 SEARCH_MAX_LENGTH: Final = 128
 
 
+@dataclass(frozen=True)
+class FinishedUpload:
+    """An upload the browser finished, as the component reported it."""
+
+    upload_id: str
+    file_name: str
+    size: int
+
+
+UPLOADER: Final = st.components.v2.component(
+    "eviseal_uploader",
+    js=(ui.STATIC_DIR / "uploader.js").read_text(encoding="utf-8"),
+    # The kit's stylesheet is on the page, so the component's buttons and
+    # progress bar use it instead of a shadow root of their own.
+    isolate_styles=False,
+)
+
+
 def api_url() -> str:
     """Return the backend address the frontend server calls."""
     return os.environ.get("EVISEAL_API_URL", DEFAULT_API_URL)
+
+
+def public_api_url() -> str:
+    """Return the backend address the browser uploads to, without a trailing slash."""
+    return os.environ.get("EVISEAL_PUBLIC_API_URL", api_url()).rstrip("/")
 
 
 def main() -> None:
@@ -206,6 +249,8 @@ def show_workspace(client: EvisealClient) -> None:
         show_requests(client, user, current)
     elif screen == Screen.EXPORTS:
         show_exports(client, user, current)
+    elif screen == Screen.REGISTER:
+        show_register(client, user, current)
     else:
         show_custody_log(client, user, current)
 
@@ -223,7 +268,7 @@ def current_case(cases: list[CaseSummary]) -> CaseSummary | None:
 def current_screen(current: CaseSummary | None) -> Screen:
     """Return the screen to show, falling back to Cases if it is not allowed."""
     screen = st.session_state.get(SCREEN)
-    allowed = ui.case_screens(current.roles) if current else []
+    allowed = ui.case_pages(current.roles) if current else []
     if isinstance(screen, Screen) and screen in allowed:
         return screen
     st.session_state[SCREEN] = Screen.CASES
@@ -346,6 +391,15 @@ def show_evidence(client: EvisealClient, user: UserInfo, current: CaseSummary) -
         return
 
     st.html(ui.page_heading_html("Evidence", ui.evidence_subtitle(len(items), current.roles)))
+    if ui.can_register(current.roles):
+        st.button(
+            ui.REGISTER_TITLE,
+            key="open-register",
+            icon=ui.SCREEN_ICONS[Screen.REGISTER],
+            type="primary",
+            on_click=go_to,
+            args=(Screen.REGISTER,),
+        )
     show_done()
     if not items:
         st.html(
@@ -888,6 +942,211 @@ def show_new_checkpoint(case_id: str) -> None:
     dismiss.button(
         "Done", key="checkpoint-done", on_click=st.session_state.pop, args=(NEW_CHECKPOINT, None)
     )
+
+
+# ---------------------------------------------------------------------------
+# Register evidence
+# ---------------------------------------------------------------------------
+
+
+def show_register(client: EvisealClient, user: UserInfo, current: CaseSummary) -> None:
+    """Draw Register evidence (mockup register.html): upload a file, then register it."""
+    case_id = current.case_id
+    st.html(
+        ui.top_bar_html(
+            ["Cases", current.title, ui.REGISTER_TITLE], user.display_name, current.roles
+        )
+    )
+    st.html(ui.page_heading_html(ui.REGISTER_TITLE, ui.REGISTER_SUBTITLE))
+    registered = st.session_state.get(REGISTER_RESULT)
+    if isinstance(registered, tuple) and registered[0] == case_id:
+        show_register_result(registered[1])
+        return
+
+    round_ = st.session_state.get(REGISTER_ROUND, 0)
+    steps = st.empty()
+    form, aside = st.columns([3, 2], gap="large")
+    with aside:
+        st.html(ui.when_you_register_html())
+    with form:
+        st.text_input("Case", value=f"{current.title} ({case_id})", disabled=True)
+        st.caption(ui.CASE_HELP)
+        sha_text = st.text_input(
+            "SHA-256 you recorded at acquisition (optional)",
+            placeholder="64 lowercase hex characters",
+            max_chars=SHA256_INPUT_MAX,
+            key=f"register-sha-{case_id}-{round_}",
+        )
+        st.caption(ui.SHA256_HELP)
+        blocked = ""
+        declared: str | None = None
+        try:
+            declared = session.declared_sha256(sha_text)
+        except FrontendError as exc:
+            blocked = exc.message
+            st.html(ui.field_error_html(exc.message))
+        token = ""
+        try:
+            token = upload_token_for(client, case_id)
+        except FrontendError as exc:
+            if exc.session_ended:
+                end_session(exc.message)
+                st.rerun()
+            blocked = blocked or exc.message
+        reply = UPLOADER(
+            key=f"uploader-{case_id}-{round_}",
+            data={
+                "apiBase": public_api_url(),
+                "uploadsPath": UPLOADS_PATH,
+                "tusVersion": TUS_VERSION,
+                "token": token,
+                "caseId": case_id,
+                "sha256": declared or "",
+                "chunkBytes": UPLOAD_CHUNK_BYTES,
+                "round": round_,
+                "blocked": blocked,
+            },
+            default={"chosen": False},
+            on_chosen_change=ignore,
+            on_finished_change=ignore,
+            on_token_expired_change=forget_upload_token,
+            on_cancelled_change=forget_finished_upload,
+        )
+        finished = take_finished_upload(case_id, round_, reply.get("finished"))
+        steps.html(
+            ui.steps_html(
+                ui.REGISTER_STEPS,
+                ui.register_step(chosen=bool(reply.get("chosen")), finished=finished is not None),
+            )
+        )
+        details = st.text_area(
+            "Acquisition details",
+            placeholder="Device, tool and version, who acquired it, where and when",
+            max_chars=ACQUISITION_DETAILS_MAX_LENGTH,
+            key=f"register-details-{case_id}-{round_}",
+        )
+        st.caption(ui.DETAILS_HELP)
+        st.caption(ui.INDEX_NOTE)
+        register_buttons(client, case_id, finished, details)
+
+
+def upload_token_for(client: EvisealClient, case_id: str) -> str:
+    """Return this case's upload token for the browser, asking for one if there is none."""
+    kept = st.session_state.get(UPLOAD_TOKEN)
+    if isinstance(kept, tuple) and kept[0] == case_id:
+        return str(kept[1])
+    token = session.upload_token(client, case_id).token
+    st.session_state[UPLOAD_TOKEN] = (case_id, token)
+    return token
+
+
+def forget_upload_token() -> None:
+    """Component callback: the backend refused the token, so ask for a new one."""
+    st.session_state.pop(UPLOAD_TOKEN, None)
+
+
+def forget_finished_upload() -> None:
+    """Component callback: the officer cancelled the upload, so nothing waits to register."""
+    st.session_state.pop(UPLOAD_DONE, None)
+
+
+def ignore() -> None:
+    """Component callback for values read from its result instead."""
+
+
+def take_finished_upload(case_id: str, round_: int, reported: object) -> FinishedUpload | None:
+    """Keep a finished upload the browser reported and return the one for this form.
+
+    The browser's report is checked before use: the upload ID must look like
+    one, so nothing else reaches the backend as an ID.
+    """
+    if isinstance(reported, dict):
+        finished = checked_upload(
+            reported.get("upload_id"), reported.get("file_name"), reported.get("size")
+        )
+        if finished is not None:
+            st.session_state[UPLOAD_DONE] = (case_id, round_, *astuple(finished))
+    kept = st.session_state.get(UPLOAD_DONE)
+    if isinstance(kept, tuple) and len(kept) == 5 and kept[:2] == (case_id, round_):
+        return checked_upload(*kept[2:])
+    return None
+
+
+def checked_upload(upload_id: object, file_name: object, size: object) -> FinishedUpload | None:
+    """Return the upload if every value has the right shape, otherwise None."""
+    if (
+        isinstance(upload_id, str)
+        and UPLOAD_ID_PATTERN.fullmatch(upload_id)
+        and isinstance(file_name, str)
+        and isinstance(size, int)
+        and not isinstance(size, bool)
+        and size >= 0
+    ):
+        return FinishedUpload(upload_id, file_name, size)
+    return None
+
+
+def register_buttons(
+    client: EvisealClient, case_id: str, finished: FinishedUpload | None, details: str
+) -> None:
+    """Draw Register evidence and Back to evidence, with why Register waits."""
+    if finished is not None:
+        st.html(ui.uploaded_file_html(finished.file_name, finished.size))
+    error_slot = st.empty()
+    with st.container(horizontal=True, vertical_alignment="center"):
+        clicked = st.button(
+            ui.REGISTER_TITLE, key="register", type="primary", disabled=finished is None
+        )
+        st.button("Back to evidence", key="register-back", on_click=go_to, args=(Screen.EVIDENCE,))
+        if finished is None:
+            st.caption(ui.REGISTER_WAITS)
+    if finished is None:
+        return
+    if not clicked:
+        return
+    try:
+        result = session.register_upload(client, case_id, finished.upload_id, details)
+    except FrontendError as exc:
+        if exc.session_ended:
+            end_session(exc.message)
+            st.rerun()
+        error_slot.html(ui.banner_html(Banner("plain", exc.message)))
+        return
+    st.session_state[REGISTER_RESULT] = (case_id, result)
+    st.session_state.pop(UPLOAD_DONE, None)
+    st.session_state[REGISTER_ROUND] = st.session_state.get(REGISTER_ROUND, 0) + 1
+    st.rerun()
+
+
+def show_register_result(result: IntakeResponse) -> None:
+    """Show the registered item, its certificate as a file, and where to go next."""
+    st.html(ui.steps_html(ui.REGISTER_STEPS, len(ui.REGISTER_STEPS)))
+    st.html(ui.intake_result_html(result))
+    st.download_button(
+        "Download intake certificate",
+        data=codec.canonicalize(result.certificate),
+        file_name=ui.certificate_file_name(result),
+        mime="application/json",
+        icon=":material/download:",
+    )
+    another, evidence = st.columns(2)
+    another.button("Register another", key="register-another", on_click=clear_register_result)
+    evidence.button(
+        "Go to Evidence",
+        key="register-to-evidence",
+        on_click=leave_register_result,
+    )
+
+
+def clear_register_result() -> None:
+    """Button callback: start a new registration on the same case."""
+    st.session_state.pop(REGISTER_RESULT, None)
+
+
+def leave_register_result() -> None:
+    """Button callback: forget the result and open the Evidence list."""
+    clear_register_result()
+    go_to(Screen.EVIDENCE)
 
 
 if __name__ == "__main__":

@@ -12,21 +12,25 @@ Owner: Adel Alrashdi (@adel14saad), task ADL-5
 Design: A4 view 13, UI kit AGENTS.md section 5 (Wording), docs/security.md
 """
 
+import re
 from contextlib import suppress
 from typing import Final
 
 from eviseal.client.api_client import ApiError, BackendUnavailableError, EvisealClient
 from eviseal.contracts.api import (
+    ACQUISITION_DETAILS_MAX_LENGTH,
     MAX_EXPORT_ITEMS,
     REQUEST_NOTE_MAX_LENGTH,
     CaseSummary,
     CustodyLogResponse,
     ExportItemCreate,
     ExportResponse,
+    IntakeResponse,
     ItemRequestView,
     ItemVersionView,
     RecipientSummary,
     SessionResponse,
+    UploadTokenResponse,
 )
 from eviseal.core.errors import EvisealError
 from eviseal.core.records import Checkpoint, GrantAction
@@ -151,6 +155,44 @@ CHECKPOINT_FAILED: Final = (
     "eviSeal could not issue a checkpoint. Nothing was signed. Try again, and if it keeps "
     "happening, tell your case administrator."
 )
+UPLOAD_REFUSED: Final = (
+    "Only a seizing officer on this case can upload evidence to it. Nothing was uploaded."
+)
+UPLOAD_NOT_READY: Final = (
+    "eviSeal could not get the upload ready. Try again, and if it keeps happening, tell your "
+    "case administrator."
+)
+SHA256_MALFORMED: Final = (
+    "A SHA-256 is 64 characters, each 0 to 9 or a to f. Fix it or clear it to choose the file."
+)
+DETAILS_TOO_LONG: Final = (
+    f"Keep the acquisition details to {ACQUISITION_DETAILS_MAX_LENGTH} bytes or fewer. "
+    "Letters outside English take two bytes or more."
+)
+REGISTER_NEEDS_UPLOAD: Final = "Upload the file first."
+REGISTER_REFUSED: Final = (
+    "eviSeal refused to register the evidence because only a seizing officer on this case "
+    "can. Nothing was registered, and the attempt was logged."
+)
+REGISTER_GONE: Final = (
+    "The upload is no longer there. It may have expired or been cancelled. Choose the file "
+    "again to upload it."
+)
+REGISTER_CONFLICT: Final = (
+    "This upload is still receiving bytes or was already registered. Check the Evidence list "
+    "before you try again."
+)
+REGISTER_MISMATCH: Final = (
+    "Not registered: the file eviSeal stored is not the one described. If you entered a "
+    "SHA-256, it is different from the one eviSeal computed. Check that you uploaded the "
+    "right file, cancel this upload, and choose the file again. This attempt is in the log."
+)
+REGISTER_FAILED: Final = (
+    "eviSeal could not register the evidence. Nothing was registered. Try again, and if it "
+    "keeps happening, tell your case administrator."
+)
+# What a declared SHA-256 must look like (docs/uploads.md, Upload-Metadata keys).
+_SHA256: Final = re.compile(r"[0-9a-f]{64}")
 
 
 class FrontendError(Exception):
@@ -435,6 +477,64 @@ def backend_version(client: EvisealClient) -> str | None:
         return client.health().version
     except EvisealError:
         return None
+
+
+def upload_token(client: EvisealClient, case_id: str) -> UploadTokenResponse:
+    """Ask for a token that lets the browser upload to this case, and nothing else.
+
+    The browser's upload component gets this token. The session token stays
+    on the frontend server (docs/security.md).
+
+    Raises:
+        FrontendError: With ``session_ended`` set if the backend no longer
+            accepts the session, otherwise if no token was issued.
+    """
+    try:
+        return client.issue_upload_token(case_id)
+    except EvisealError as exc:
+        raise _error_for(exc, refused=UPLOAD_REFUSED, failed=UPLOAD_NOT_READY) from exc
+
+
+def declared_sha256(text: str) -> str | None:
+    """Return the SHA-256 the officer typed, in lower case, or None if the field is empty.
+
+    Raises:
+        FrontendError: If it is not 64 hex characters.
+    """
+    text = text.strip().lower()
+    if not text:
+        return None
+    if not _SHA256.fullmatch(text):
+        raise FrontendError(SHA256_MALFORMED)
+    return text
+
+
+def register_upload(
+    client: EvisealClient, case_id: str, upload_id: str | None, details: str
+) -> IntakeResponse:
+    """Register a finished upload as a new item and return its signed intake certificate.
+
+    Raises:
+        FrontendError: If there is no finished upload, the details are too
+            long, or the backend refused or could not register it.
+    """
+    if upload_id is None:
+        raise FrontendError(REGISTER_NEEDS_UPLOAD)
+    text = details.strip()
+    # The backend counts bytes, so Arabic text reaches the limit sooner.
+    if len(text.encode("utf-8")) > ACQUISITION_DETAILS_MAX_LENGTH:
+        raise FrontendError(DETAILS_TOO_LONG)
+    try:
+        return client.register_item(case_id, upload_id, text or None)
+    except EvisealError as exc:
+        raise _error_for(
+            exc,
+            refused=REGISTER_REFUSED,
+            missing=REGISTER_GONE,
+            conflict=REGISTER_CONFLICT,
+            invalid=REGISTER_MISMATCH,
+            failed=REGISTER_FAILED,
+        ) from exc
 
 
 def _required_text(text: str, missing: str) -> str:

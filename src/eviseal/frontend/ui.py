@@ -27,6 +27,7 @@ from typing import Final, Literal
 from eviseal.contracts.api import (
     CustodyLogEntry,
     ExportResponse,
+    IntakeResponse,
     ItemRequestView,
     ItemVersionView,
 )
@@ -64,6 +65,8 @@ class Screen(StrEnum):
     REQUESTS = "requests"
     EXPORTS = "exports"
     CUSTODY_LOG = "custody-log"
+    # Reached from Evidence, not from the sidebar (mockup register.html).
+    REGISTER = "register"
 
 
 SCREEN_TITLES: Final[dict[Screen, str]] = {
@@ -72,6 +75,7 @@ SCREEN_TITLES: Final[dict[Screen, str]] = {
     Screen.REQUESTS: "Requests",
     Screen.EXPORTS: "Exports",
     Screen.CUSTODY_LOG: "Custody log",
+    Screen.REGISTER: "Register evidence",
 }
 
 # Material icons for the sidebar buttons, matching the kit's drawings.
@@ -81,6 +85,7 @@ SCREEN_ICONS: Final[dict[Screen, str]] = {
     Screen.REQUESTS: ":material/inbox:",
     Screen.EXPORTS: ":material/upload:",
     Screen.CUSTODY_LOG: ":material/list:",
+    Screen.REGISTER: ":material/add:",
 }
 
 # The kit's stylesheet, fonts and logo, and this app's Streamlit fixes.
@@ -153,6 +158,19 @@ def case_screens(roles: Collection[Role]) -> list[Screen]:
     if held & CASE_WORK_ROLES:
         screens.append(Screen.CUSTODY_LOG)
     return screens
+
+
+def can_register(roles: Collection[Role]) -> bool:
+    """Return True if ``roles`` let a person register evidence on the case."""
+    return Role.SEIZING_OFFICER in roles
+
+
+def case_pages(roles: Collection[Role]) -> list[Screen]:
+    """Return every screen inside a case that ``roles`` may open, sidebar or not."""
+    pages = case_screens(roles)
+    if can_register(roles):
+        pages.append(Screen.REGISTER)
+    return pages
 
 
 def can_open_case(roles: Collection[Role]) -> bool:
@@ -818,3 +836,99 @@ def log_file_name(case_id: str) -> str:
 def new_checkpoint_file_name(checkpoint: Checkpoint) -> str:
     """Return the download name of a checkpoint issued from the log screen."""
     return f"checkpoint-{checkpoint.case_id}-entry-{checkpoint.entry_number}.json"
+
+
+# ---------------------------------------------------------------------------
+# Register evidence (mockup register.html)
+# ---------------------------------------------------------------------------
+
+REGISTER_TITLE: Final = "Register evidence"
+REGISTER_SUBTITLE: Final = (
+    "Upload the file or disk image exactly as you acquired it. eviSeal stores it unchanged, "
+    "hashes every byte and signs an intake certificate."
+)
+REGISTER_STEPS: Final = ("Choose the file", "Upload", "Check and register")
+SHA256_HELP: Final = (
+    "Enter it before you choose the file, because it is sent with the upload. eviSeal always "
+    "computes its own hash. If yours is different, the item is not registered and the refusal "
+    "is logged."
+)
+DETAILS_HELP: Final = "Recorded as your statement. eviSeal doesn't check these details."
+INDEX_NOTE: Final = (
+    "A raw ext4 image is indexed on registration: eviSeal lists each file's path, size and "
+    "hash without mounting it. If indexing fails, the original is still kept and the gap is "
+    "recorded."
+)
+REGISTER_WAITS: Final = "You can register once the upload finishes."
+CASE_HELP: Final = "You can register evidence only for cases you opened as seizing officer."
+_WHEN_YOU_REGISTER: Final = (
+    ("The original is stored read-only", "Nobody edits or downloads it. People work on copies."),
+    (
+        "Every byte is hashed and storage is checked",
+        "The certificate is signed only after the stored file reads back correctly.",
+    ),
+    (
+        "The intake certificate is signed",
+        "It records the case, item, version, size, hash, time and your name.",
+    ),
+    (
+        "The custody log gets its first entry for this item",
+        "Once the case is assigned, the team sees the item in its case list.",
+    ),
+)
+
+
+def register_step(*, chosen: bool, finished: bool) -> int:
+    """Return which of REGISTER_STEPS the screen is on."""
+    if finished:
+        return 2
+    return 1 if chosen else 0
+
+
+def when_you_register_html() -> str:
+    """Return the When you register card: what intake does with the file."""
+    rows = "".join(
+        f'<li><span class="es-seq">{number}</span><div><p><strong>{escape(title)}</strong></p>'
+        f'<p class="es-small es-muted">{escape(text)}</p></div></li>'
+        for number, (title, text) in enumerate(_WHEN_YOU_REGISTER, start=1)
+    )
+    return (
+        '<section class="es-card"><div class="es-card-h"><h2 class="es-h2">When you register'
+        f'</h2></div><div class="es-card-b"><ol class="es-timeline">{rows}</ol></div></section>'
+    )
+
+
+def uploaded_file_html(file_name: str, size: int) -> str:
+    """Return the line naming the finished upload above the Register button."""
+    return (
+        f'<p class="es-small"><strong>{escape(file_name)}</strong> '
+        f'<span class="es-muted">{escape(format_size(size))} uploaded</span></p>'
+    )
+
+
+def intake_result_html(result: IntakeResponse) -> str:
+    """Return the Registered card: the new item and what its certificate binds."""
+    item = result.item
+    certificate = result.certificate
+    rows = [
+        f'<dt>Item</dt><dd><span class="es-mono">{escape(item.item_id)}</span>, '
+        f"version {item.version}</dd>",
+        f"<dt>File</dt><dd>{escape(item.file_name)}</dd>",
+        f"<dt>Size</dt><dd>{escape(format_size(item.size))}</dd>",
+        f'<dt>SHA-256</dt><dd><span class="es-hash">{escape(item.sha256)}</span></dd>',
+        f"<dt>Registered</dt><dd>{escape(format_time(certificate.intake_time))}</dd>",
+        f"<dt>Coverage</dt><dd>{coverage_html(certificate.coverage)}</dd>",
+    ]
+    if certificate.leaf_count is not None:
+        rows.append(f"<dt>Files indexed</dt><dd>{certificate.leaf_count}</dd>")
+    return (
+        '<section class="es-card"><div class="es-card-h"><h2 class="es-h2">Registered</h2>'
+        '<span class="es-badge es-badge--ok">Done</span></div>'
+        f'<div class="es-card-b"><dl class="es-dl">{"".join(rows)}</dl></div></section>'
+    )
+
+
+def certificate_file_name(result: IntakeResponse) -> str:
+    """Return the download name of an intake certificate."""
+    item = result.item
+    return f"intake-certificate-{item.case_id}-{item.item_id}-v{item.version}.json"
