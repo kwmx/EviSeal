@@ -6,8 +6,8 @@ T2 and P8, custody_chain for T7, C2 and P5. The check must fail with the
 scenario's reason, and the catalogue must expect Reject for it. C3 passes
 package_members and fails at the manifest signature.
 
-The full decision for each scenario is tested once eviseal verify exists
-(SAE-3 part 2). Members are measured by the archive screen, which must pass
+tests/scenarios/test_verify.py tests the full decision for each scenario.
+Members are measured by the archive screen, which must pass
 each changed ZIP so the scenario reaches the check that owns it.
 
 Owner: Saeed Alzahrani (@salza93), tasks SAE-3 and SAE-7
@@ -118,7 +118,7 @@ def test_c3_recomputed_rows_pass_package_members_but_not_the_signature(
 @pytest.mark.scenario("P8")
 def test_p8_the_exhibit_mismatch_fails_package_members(n1: N1Transfer, tmp_path: Path) -> None:
     # P8 is an exhibit mismatch with no trusted checkpoint. package_members
-    # reports the mismatch as T1; history's Inconclusive part comes with SAE-4.
+    # reports the mismatch as T1; test_verify.py checks history's Inconclusive part.
     result = check_members(
         screened_members(changed_exhibit_zip(n1, tmp_path), tmp_path), n1.package.manifest
     )

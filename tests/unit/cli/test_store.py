@@ -3,7 +3,7 @@
 Each test commits small runs through commit_run: an archive of plain bytes, a
 finished report and a receipt signed with a test receiver key. Reopening the
 store stands in for a restart, which X1, X2, F4 and F5 all start from. The
-end-to-end X1 and X2 scenarios come with eviseal verify (SAE-3 part 2).
+end-to-end X1 and X2 scenarios are in tests/scenarios/test_verify.py.
 
 Owner: Saeed Alzahrani (@salza93), task SAE-6
 Design: A4 views 03 and 05, docs/architecture.md (receiver store)

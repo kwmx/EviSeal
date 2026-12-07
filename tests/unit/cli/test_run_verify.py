@@ -12,7 +12,6 @@ Design: A4 views 05, 06 and 09, docs/records.md (checks in a report, CLI exit co
 
 import dataclasses
 import zipfile
-from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -20,19 +19,12 @@ import pytest
 from eviseal.cli import verifier
 from eviseal.cli.history import MAX_CHECKPOINT_BYTES
 from eviseal.cli.report import NOT_REACHED
-from eviseal.cli.store import (
-    INCOMING_FOLDER,
-    PUBLISHED_FOLDER,
-    RECEIPT_FILE,
-    REPORT_FILE,
-    ReceiverStore,
-)
-from eviseal.cli.verifier import RECEIVER_KEY_PASSPHRASE_ENV, run_verify
+from eviseal.cli.store import INCOMING_FOLDER, ReceiverStore
+from eviseal.cli.verifier import RECEIVER_KEY_PASSPHRASE_ENV
 from eviseal.core import codec, package
-from eviseal.core.clock import FixedClock, parse_timestamp
 from eviseal.core.errors import SigningError, UnsafeInputError
-from eviseal.core.records import Receipt, VerificationReport
-from eviseal.core.results import CheckResult, CheckStatus, Decision, ExitCode
+from eviseal.core.records import Receipt
+from eviseal.core.results import CheckStatus, Decision, ExitCode
 from eviseal.server.services.packaging import build_package
 from support.policies import (
     RECEIVER_PASSPHRASE,
@@ -40,6 +32,7 @@ from support.policies import (
     trust_server_keys,
     write_receiver_files,
 )
+from support.receiver_runs import only_run, published, rewrite_zip, row, verify
 from support.transfers import CASE_ID, SENDER, TRANSFER_ID, N1Transfer, build_n1
 
 
@@ -68,59 +61,6 @@ def checkpoint(tmp_path: Path, n1: N1Transfer) -> Path:
     path = tmp_path / "checkpoint.json"
     path.write_bytes(codec.canonicalize(n1.checkpoint))
     return path
-
-
-def verify(
-    n1: N1Transfer,
-    files: ReceiverFiles,
-    store_dir: Path,
-    checkpoint: Path | None = None,
-    *,
-    zip_path: Path | None = None,
-) -> ExitCode:
-    now = parse_timestamp(n1.checkpoint.issue_time) + timedelta(minutes=5)
-    return run_verify(
-        zip_path or n1.zip_path,
-        policy_path=files.policy_path,
-        signing_key_path=files.signing_key_path,
-        store_dir=store_dir,
-        checkpoint_path=checkpoint,
-        clock=FixedClock(now),
-    )
-
-
-def published(store_dir: Path) -> list[tuple[VerificationReport, Receipt]]:
-    folder = store_dir / PUBLISHED_FOLDER
-    runs = sorted(folder.iterdir()) if folder.exists() else []
-    return [
-        (
-            codec.parse_record((run / REPORT_FILE).read_bytes(), VerificationReport),
-            codec.parse_record((run / RECEIPT_FILE).read_bytes(), Receipt),
-        )
-        for run in runs
-    ]
-
-
-def only_run(store_dir: Path) -> tuple[VerificationReport, Receipt]:
-    runs = published(store_dir)
-    assert len(runs) == 1
-    return runs[0]
-
-
-def row(report: VerificationReport, check: str) -> CheckResult:
-    rows = [result for result in report.checks if result.check == check]
-    assert len(rows) == 1, rows
-    return rows[0]
-
-
-def rewrite_zip(source: Path, target: Path, changes: dict[str, bytes | None]) -> Path:
-    """Copy a stored ZIP member by member, replacing or (with None) dropping some."""
-    with zipfile.ZipFile(source) as old, zipfile.ZipFile(target, "w") as new:
-        for info in old.infolist():
-            data = changes.get(info.filename, old.read(info))
-            if data is not None:
-                new.writestr(info, data)
-    return target
 
 
 def assert_nothing_kept(store_dir: Path) -> None:
