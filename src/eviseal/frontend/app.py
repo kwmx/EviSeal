@@ -4,10 +4,11 @@ Run locally with:
     streamlit run src/eviseal/frontend/app.py
 
 This version has sign-in, sign-out, the list of cases assigned to you, the
-Evidence list of the open case with a form to ask for a copy or an export, and
-the Requests screen where team leads approve, refuse and withdraw. Exports, the
-custody log and the upload component (docs/uploads.md) arrive in later parts of
-issue #19.
+Evidence list of the open case with a form to ask for a copy or an export, the
+Requests screen where team leads approve, refuse and withdraw, and the Exports
+screen that builds a signed ZIP from the person's export approvals. The custody
+log and the upload component (docs/uploads.md) arrive in later parts of issue
+#19.
 
 The session token lives in this browser tab's server-side Streamlit session
 and is sent only to the backend. It is never written into the page, a URL or a
@@ -23,7 +24,7 @@ colours.
 
 Owner: Adel Alrashdi (@adel14saad), task ADL-5
 Design: A4 view 13, docs/uploads.md, UI kit mockup-pilot sign-in.html, cases.html,
-    evidence.html and requests.html
+    evidence.html, requests.html and export.html
 """
 
 import os
@@ -37,10 +38,13 @@ from eviseal.client.api_client import EvisealClient
 from eviseal.contracts.api import (
     REQUEST_NOTE_MAX_LENGTH,
     CaseSummary,
+    ExportResponse,
     ItemRequestView,
     ItemVersionView,
+    RecipientSummary,
     UserInfo,
 )
+from eviseal.core import codec
 from eviseal.core.records import Role
 from eviseal.frontend import session, ui
 from eviseal.frontend.session import FrontendError
@@ -58,6 +62,10 @@ NOTICE: Final = "notice"
 DONE: Final = "done"
 # Bumped after a request is sent, so the request form starts empty again.
 FORM_ROUND: Final = "request-form-round"
+# The last released export: (case ID, reply, recipient name), shown until dismissed.
+EXPORT_RESULT: Final = "export-result"
+# Bumped after an export, so the export choices start empty again.
+EXPORT_ROUND: Final = "export-round"
 
 SIGNED_OUT: Final = "You have signed out."
 # A SHA-256 is 64 characters; nothing longer can match.
@@ -194,6 +202,8 @@ def show_workspace(client: EvisealClient) -> None:
         show_evidence(client, user, current)
     elif screen == Screen.REQUESTS:
         show_requests(client, user, current)
+    elif screen == Screen.EXPORTS:
+        show_exports(client, user, current)
     else:
         show_case_screen(user, current, screen)
 
@@ -635,6 +645,149 @@ def finish(title: str, text: str) -> None:
     """Close the dialog and redraw the page with what was done shown at the top."""
     st.session_state[DONE] = (title, text)
     st.rerun()
+
+
+def show_exports(client: EvisealClient, user: UserInfo, current: CaseSummary) -> None:
+    """Draw the Exports screen (mockup export.html): choose, check and release one ZIP."""
+    st.html(ui.top_bar_html(["Cases", current.title, "Exports"], user.display_name, current.roles))
+    st.html(ui.page_heading_html(ui.EXPORT_TITLE, ui.EXPORT_SUBTITLE))
+    released = st.session_state.get(EXPORT_RESULT)
+    if isinstance(released, tuple) and released[0] == current.case_id:
+        show_export_result(released[1], released[2])
+        return
+    try:
+        approvals = session.export_approvals(client, current.case_id)
+        recipients = session.case_recipients(client, current.case_id) if approvals else []
+    except FrontendError as exc:
+        if exc.session_ended:
+            end_session(exc.message)
+            st.rerun()
+        st.html(ui.banner_html(Banner("plain", exc.message)))
+        st.button("Try again", icon=":material/refresh:")
+        return
+    if not approvals:
+        st.html(ui.steps_html(ui.EXPORT_STEPS, 0))
+        st.html(ui.banner_html(Banner("plain", ui.NO_EXPORT_APPROVALS)))
+        return
+    export_form(client, current, approvals, recipients)
+
+
+def export_form(
+    client: EvisealClient,
+    current: CaseSummary,
+    approvals: list[ItemRequestView],
+    recipients: list[RecipientSummary],
+) -> None:
+    """Draw the item and recipient choices, the release checks and the release button."""
+    names = item_names(client, current.case_id)
+    round_ = st.session_state.get(EXPORT_ROUND, 0)
+    steps = st.empty()
+    wide, narrow = st.columns([3, 2], gap="large")
+    with wide:
+        chosen = st.multiselect(
+            "Items in this export",
+            approvals,
+            format_func=lambda request: ui.export_approval_label(request, names),
+            placeholder="Choose items with an export approval",
+            key=f"export-items-{current.case_id}-{round_}",
+        )
+        if chosen:
+            st.html(ui.export_items_html(chosen, names))
+        if recipients:
+            recipient = st.selectbox(
+                "Receiving team",
+                recipients,
+                index=None,
+                format_func=lambda option: option.name,
+                placeholder="Choose the receiving team",
+                key=f"export-recipient-{current.case_id}-{round_}",
+            )
+        else:
+            recipient = None
+            st.html(
+                ui.banner_html(
+                    Banner(
+                        "plain",
+                        "No receiving team is named for this case yet.",
+                        "Ask your case administrator to add one, then come back here.",
+                    )
+                )
+            )
+        st.html(ui.small_note_html(ui.FULL_LOG_NOTE))
+    full_log = None if recipient is None else recipient.full_log_allowed
+    checks = [
+        ui.ReleaseCheck("You are allowed to export from this case", None),
+        ui.ReleaseCheck("Every item has its own export approval", True if chosen else None),
+        ui.ReleaseCheck(
+            "The recipient may read the full case log",
+            full_log,
+            "" if full_log is not False else "Choose another team, or ask your administrator.",
+        ),
+    ]
+    blocker = export_blocker(chosen, recipient)
+    steps.html(ui.steps_html(ui.EXPORT_STEPS, 0 if not chosen else 1 if recipient is None else 2))
+    with narrow:
+        st.html(ui.release_checks_html(checks))
+        error_slot = st.empty()
+        pressed = st.button(
+            "Build and sign the ZIP",
+            type="primary",
+            disabled=blocker is not None,
+            key=f"export-release-{current.case_id}",
+        )
+        if blocker is not None:
+            st.html(ui.small_note_html(blocker))
+        st.html(ui.small_note_html(ui.RECHECK_NOTE))
+    if not pressed:
+        return
+    try:
+        with st.spinner("Building and signing the ZIP..."):
+            result = session.export_items(client, current.case_id, recipient, chosen)
+    except FrontendError as exc:
+        if exc.session_ended:
+            end_session(exc.message)
+            st.rerun()
+        error_slot.html(ui.banner_html(Banner("plain", exc.message)))
+        return
+    name = recipient.name if recipient is not None else result.recipient_id
+    st.session_state[EXPORT_RESULT] = (current.case_id, result, name)
+    st.session_state[EXPORT_ROUND] = round_ + 1
+    st.rerun()
+
+
+def export_blocker(chosen: list[ItemRequestView], recipient: RecipientSummary | None) -> str | None:
+    """Return why the release button is disabled, or None if it can be pressed."""
+    if not chosen:
+        return "Choose at least one item to release."
+    if recipient is None:
+        return "Choose the receiving team to release."
+    if not recipient.full_log_allowed:
+        return (
+            "This team may not read the full case log, so eviSeal would refuse the export. "
+            "Choose another team."
+        )
+    return None
+
+
+def show_export_result(result: ExportResponse, recipient: str) -> None:
+    """Show a released export once: its IDs, the ZIP hash and the checkpoint to send."""
+    st.html(ui.steps_html(ui.EXPORT_STEPS, len(ui.EXPORT_STEPS)))
+    st.html(ui.export_result_html(result, recipient))
+    st.code(result.zip_sha256, language=None)
+    st.html(ui.banner_html(Banner("info", ui.CHECKPOINT_TITLE, ui.CHECKPOINT_TEXT)))
+    st.download_button(
+        "Download checkpoint file",
+        data=codec.canonicalize(result.checkpoint),
+        file_name=ui.checkpoint_file_name(result),
+        mime="application/json",
+        icon=":material/download:",
+    )
+    st.button(
+        "Start another export",
+        key="export-again",
+        on_click=st.session_state.pop,
+        args=(EXPORT_RESULT, None),
+    )
 
 
 def show_case_screen(user: UserInfo, current: CaseSummary, screen: Screen) -> None:

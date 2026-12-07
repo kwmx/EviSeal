@@ -1,4 +1,4 @@
-"""Sign-in, cases, evidence and requests, as the frontend asks the backend for them.
+"""Sign-in, cases, evidence, requests and exports, as the frontend asks the backend.
 
 These functions call ``eviseal.client`` and turn its errors into the sentences
 the screens show. They never import Streamlit, so tests drive them with a mock
@@ -17,10 +17,14 @@ from typing import Final
 
 from eviseal.client.api_client import ApiError, BackendUnavailableError, EvisealClient
 from eviseal.contracts.api import (
+    MAX_EXPORT_ITEMS,
     REQUEST_NOTE_MAX_LENGTH,
     CaseSummary,
+    ExportItemCreate,
+    ExportResponse,
     ItemRequestView,
     ItemVersionView,
+    RecipientSummary,
     SessionResponse,
 )
 from eviseal.core.errors import EvisealError
@@ -104,6 +108,30 @@ WITHDRAWAL_CONFLICT: Final = "This approval was already withdrawn. The list now 
 WITHDRAWAL_FAILED: Final = (
     "eviSeal could not withdraw the approval. Try again, and if it keeps happening, "
     "tell your case administrator."
+)
+
+RECIPIENTS_FAILED: Final = (
+    "eviSeal could not load the receiving teams for this case. Try again, and if it keeps "
+    "happening, tell your case administrator."
+)
+EXPORT_NEEDS_ITEMS: Final = "Choose at least one item to export."
+EXPORT_TOO_MANY: Final = f"Export {MAX_EXPORT_ITEMS} items or fewer at a time."
+EXPORT_NEEDS_RECIPIENT: Final = "Choose the receiving team."
+EXPORT_REFUSED: Final = (
+    "eviSeal refused the export. An approval may have been withdrawn, or the receiving team "
+    "may not be allowed to read the full case log. No ZIP was built, and the attempt was logged."
+)
+EXPORT_CONFLICT: Final = (
+    "eviSeal could not finish the export because the case changed while it ran. "
+    "No ZIP was released. Check your approvals, then try again."
+)
+EXPORT_GONE: Final = "The case or the receiving team is no longer available. No ZIP was built."
+EXPORT_INVALID: Final = (
+    "eviSeal could not accept that list of items. Choose each item once and try again."
+)
+EXPORT_FAILED: Final = (
+    "eviSeal could not build the export. No ZIP was released. Try again, and if it keeps "
+    "happening, tell your case administrator."
 )
 
 
@@ -287,6 +315,76 @@ def withdraw_approval(
         ) from exc
 
 
+def export_approvals(client: EvisealClient, case_id: str) -> list[ItemRequestView]:
+    """Return the person's own approved export requests in the case.
+
+    Only these can go into an export: the backend checks that each item's
+    grant is for export and names the exporter as its requester.
+
+    Raises:
+        FrontendError: As for case_requests.
+    """
+    return [
+        request
+        for request in case_requests(client, case_id, "mine")
+        if request.status == "approved"
+        and request.action == GrantAction.EXPORT
+        and request.approval_id is not None
+    ]
+
+
+def case_recipients(client: EvisealClient, case_id: str) -> list[RecipientSummary]:
+    """Return the receiving teams named for the case, sorted by name.
+
+    Raises:
+        FrontendError: With ``session_ended`` set if the backend no longer
+            accepts the session, otherwise if the list could not be loaded.
+    """
+    try:
+        recipients = client.recipients(case_id)
+    except EvisealError as exc:
+        raise _error_for(exc, refused=REQUESTS_REFUSED, failed=RECIPIENTS_FAILED) from exc
+    return sorted(
+        recipients, key=lambda recipient: (recipient.name.casefold(), recipient.recipient_id)
+    )
+
+
+def export_items(
+    client: EvisealClient,
+    case_id: str,
+    recipient: RecipientSummary | None,
+    approvals: list[ItemRequestView],
+) -> ExportResponse:
+    """Export the approved item versions to ``recipient`` as one signed ZIP.
+
+    Raises:
+        FrontendError: If nothing or too much is chosen, no recipient is
+            chosen, or the backend refused or could not build the export.
+    """
+    if not approvals:
+        raise FrontendError(EXPORT_NEEDS_ITEMS)
+    if len(approvals) > MAX_EXPORT_ITEMS:
+        raise FrontendError(EXPORT_TOO_MANY)
+    if recipient is None:
+        raise FrontendError(EXPORT_NEEDS_RECIPIENT)
+    items = [
+        ExportItemCreate(item_id=request.item_id, version=request.version, approval_id=approval)
+        for request in approvals
+        if (approval := request.approval_id) is not None
+    ]
+    try:
+        return client.export(case_id, recipient.recipient_id, items)
+    except EvisealError as exc:
+        raise _error_for(
+            exc,
+            refused=EXPORT_REFUSED,
+            conflict=EXPORT_CONFLICT,
+            missing=EXPORT_GONE,
+            invalid=EXPORT_INVALID,
+            failed=EXPORT_FAILED,
+        ) from exc
+
+
 def backend_version(client: EvisealClient) -> str | None:
     """Return the backend's version, or None if it does not answer."""
     try:
@@ -317,16 +415,18 @@ def _error_for(
     failed: str,
     conflict: str | None = None,
     missing: str | None = None,
+    invalid: str = TEXT_REFUSED,
 ) -> FrontendError:
     """Turn a client error into the sentence for the screen.
 
     401 ends the session, 403 gives ``refused``, 409 ``conflict``, 404
-    ``missing`` and 422 the text message. Anything else gives ``failed``.
+    ``missing`` and 422 ``invalid`` (by default the text message). Anything
+    else gives ``failed``.
     """
     if isinstance(exc, BackendUnavailableError):
         return FrontendError(BACKEND_DOWN)
     status = exc.status_code if isinstance(exc, ApiError) else None
     if status == 401:
         return FrontendError(SESSION_ENDED, session_ended=True)
-    by_status = {403: refused, 409: conflict, 404: missing, 422: TEXT_REFUSED}
+    by_status = {403: refused, 409: conflict, 404: missing, 422: invalid}
     return FrontendError(by_status.get(status or 0) or failed)

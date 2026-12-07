@@ -17,7 +17,9 @@ import pytest
 from streamlit.testing.v1 import AppTest
 
 from eviseal.client import api_client
-from eviseal.core.records import GrantAction
+from eviseal.core import codec
+from eviseal.core.keys import KeyRole, generate_signing_key
+from eviseal.core.records import Checkpoint, GrantAction
 from eviseal.frontend import session
 
 APP = Path(api_client.__file__).parents[1] / "frontend" / "app.py"
@@ -64,6 +66,8 @@ class FakeBackend:
         }
         self.request_status = 200
         self.bodies: dict[str, dict[str, object]] = {}
+        self.recipients: list[dict[str, object]] = []
+        self.export_status = 201
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.requests.append((request.method, request.url.path))
@@ -103,7 +107,14 @@ class FakeBackend:
         return httpx.Response(404, json={"error": "not_found", "message": "Not found."})
 
     def request_route(self, request: httpx.Request, path: str) -> httpx.Response:
-        """Answer the request, decision and revocation routes."""
+        """Answer the request, decision, revocation, recipient and export routes."""
+        if path.endswith("/recipients"):
+            return httpx.Response(200, json={"recipients": self.recipients})
+        if path.endswith("/exports"):
+            self.bodies[path] = json.loads(request.content)
+            if self.export_status != 201:
+                return httpx.Response(self.export_status, json={"error": "x", "message": "No."})
+            return httpx.Response(201, json=export_reply())
         if self.request_status != 200:
             return httpx.Response(self.request_status, json={"error": "x", "message": "No."})
         if request.method == "GET":
@@ -122,6 +133,7 @@ class FakeBackend:
 def item_request(
     status: str = "pending",
     *,
+    action: str = "download",
     request_id: str = "req-0001",
     requester: str = "test-investigator",
     reason: str = "Check the file list.",
@@ -132,7 +144,7 @@ def item_request(
         "case_id": "TEST-0001",
         "item_id": "item-0000000000a1",
         "version": 1,
-        "action": "download",
+        "action": action,
         "reason": reason,
         "requester": requester,
         "requested_at": "2026-12-07T10:00:00Z",
@@ -145,6 +157,39 @@ def item_request(
         "revoked_at": None,
         "revocation_reason": None,
     }
+
+
+CHECKPOINT_KEY = generate_signing_key("checkpoint-test", KeyRole.CHECKPOINT)
+CHECKPOINT = codec.sign(
+    Checkpoint(
+        case_id="TEST-0001",
+        issuer="test-investigator",
+        issue_time="2026-12-07T12:00:00Z",
+        entry_number=9,
+        entry_hash="ab" * 32,
+        signer_key_id=CHECKPOINT_KEY.key_id,
+    ),
+    CHECKPOINT_KEY,
+)
+
+
+def export_reply() -> dict[str, object]:
+    return {
+        "transfer_id": "trf-0001",
+        "case_id": "TEST-0001",
+        "recipient_id": "lab-b",
+        "export_actor": "test-user",
+        "zip_sha256": "cd" * 32,
+        "zip_length": 20480,
+        "member_count": 7,
+        "export_entry": 9,
+        "handoff_location": "handoff/lab-b/trf-0001.zip",
+        "checkpoint": json.loads(codec.canonicalize(CHECKPOINT)),
+    }
+
+
+def recipient(recipient_id: str, name: str, *, full_log: bool = True) -> dict[str, object]:
+    return {"recipient_id": recipient_id, "name": name, "full_log_allowed": full_log}
 
 
 def unauthenticated() -> httpx.Response:
@@ -700,3 +745,124 @@ def test_an_expired_session_on_requests_returns_to_sign_in(backend: FakeBackend)
 
     assert "token" not in app.session_state
     assert session.SESSION_ENDED in html(app)
+
+
+# ---------------------------------------------------------------------------
+# Exports
+# ---------------------------------------------------------------------------
+
+
+def open_exports(backend: FakeBackend) -> AppTest:
+    app = sign_in(start())
+    app.button(key="open-TEST-0001").click()
+    app = app.run()
+    app.sidebar.button(key="nav-exports").click()
+    return app.run()
+
+
+def export_ready(backend: FakeBackend) -> None:
+    backend.items = [item("item-0000000000a1", "dfr-15-ext.dd")]
+    backend.request_lists["mine"] = [
+        item_request("approved", action="export", approval_id="apr-0001"),
+        item_request("approved", action="download", request_id="req-0002", approval_id="apr-0002"),
+        item_request("pending", action="export", request_id="req-0003"),
+    ]
+    backend.recipients = [
+        recipient("lab-b", "Lab B receiving team"),
+        recipient("lab-c", "Lab C, items only", full_log=False),
+    ]
+
+
+def release_button(app: AppTest) -> object:
+    return app.button(key="export-release-TEST-0001")
+
+
+def test_no_export_approvals_says_how_to_get_one(backend: FakeBackend) -> None:
+    backend.request_lists["mine"] = [item_request("approved", approval_id="apr-0002")]
+
+    app = open_exports(backend)
+
+    assert not app.exception
+    assert "Export to another team" in html(app)
+    assert "You have no export approvals in this case." in html(app)
+    assert not app.multiselect
+
+
+def test_only_approved_exports_can_be_chosen(backend: FakeBackend) -> None:
+    export_ready(backend)
+
+    app = open_exports(backend)
+
+    assert app.multiselect[0].options == ["dfr-15-ext.dd (item-0000000000a1, v1)"]
+    assert release_button(app).disabled
+    assert "Choose at least one item to release." in html(app)
+
+
+def test_a_team_that_may_not_read_the_full_log_blocks_release(backend: FakeBackend) -> None:
+    export_ready(backend)
+    app = open_exports(backend)
+
+    app.multiselect[0].select(app.multiselect[0].options[0])
+    app = app.run()
+    app.selectbox[0].select_index(1)
+    app = app.run()
+
+    assert release_button(app).disabled
+    assert "may not read the full case log" in html(app)
+    assert "1 of 3 failed" in html(app)
+
+
+def test_releasing_an_export_shows_the_zip_and_the_checkpoint(backend: FakeBackend) -> None:
+    export_ready(backend)
+    app = open_exports(backend)
+    app.multiselect[0].select(app.multiselect[0].options[0])
+    app = app.run()
+    app.selectbox[0].select_index(0)
+    app = app.run()
+    assert not release_button(app).disabled
+    assert "Approved by test-lead" in html(app)
+
+    release_button(app).click()
+    app = app.run()
+
+    assert not app.exception
+    assert backend.bodies["/api/v1/cases/TEST-0001/exports"] == {
+        "recipient_id": "lab-b",
+        "items": [{"item_id": "item-0000000000a1", "version": 1, "approval_id": "apr-0001"}],
+    }
+    page = html(app)
+    assert "trf-0001" in page
+    assert "Entry 9" in page
+    assert "Send the checkpoint separately" in page
+    assert app.get("download_button")
+    assert TOKEN not in page
+
+    app.button(key="export-again").click()
+    app = app.run()
+    assert app.multiselect[0].value == []
+
+
+def test_a_refused_export_says_nothing_was_built(backend: FakeBackend) -> None:
+    export_ready(backend)
+    backend.export_status = 403
+    app = open_exports(backend)
+    app.multiselect[0].select(app.multiselect[0].options[0])
+    app = app.run()
+    app.selectbox[0].select_index(0)
+    app = app.run()
+
+    release_button(app).click()
+    app = app.run()
+
+    assert session.EXPORT_REFUSED in html(app)
+    assert "trf-0001" not in html(app)
+
+
+def test_no_receiving_team_says_who_to_ask(backend: FakeBackend) -> None:
+    export_ready(backend)
+    backend.recipients = []
+
+    app = open_exports(backend)
+
+    assert "No receiving team is named for this case yet." in html(app)
+    assert release_button(app).disabled
