@@ -6,9 +6,9 @@ Run locally with:
 This version has sign-in, sign-out, the list of cases assigned to you, the
 Evidence list of the open case with a form to ask for a copy or an export, the
 Requests screen where team leads approve, refuse and withdraw, and the Exports
-screen that builds a signed ZIP from the person's export approvals. The custody
-log and the upload component (docs/uploads.md) arrive in later parts of issue
-#19.
+screen that builds a signed ZIP from the person's export approvals, and the
+Custody log with its chain status, checkpoints and the signed log as a file.
+The upload component (docs/uploads.md) arrives in a later part of issue #19.
 
 The session token lives in this browser tab's server-side Streamlit session
 and is sent only to the backend. It is never written into the page, a URL or a
@@ -24,7 +24,7 @@ colours.
 
 Owner: Adel Alrashdi (@adel14saad), task ADL-5
 Design: A4 view 13, docs/uploads.md, UI kit mockup-pilot sign-in.html, cases.html,
-    evidence.html, requests.html and export.html
+    evidence.html, requests.html, export.html and custody-log.html
 """
 
 import os
@@ -44,7 +44,7 @@ from eviseal.contracts.api import (
     RecipientSummary,
     UserInfo,
 )
-from eviseal.core import codec
+from eviseal.core import codec, package
 from eviseal.core.records import Role
 from eviseal.frontend import session, ui
 from eviseal.frontend.session import FrontendError
@@ -66,6 +66,8 @@ FORM_ROUND: Final = "request-form-round"
 EXPORT_RESULT: Final = "export-result"
 # Bumped after an export, so the export choices start empty again.
 EXPORT_ROUND: Final = "export-round"
+# A checkpoint issued from the log screen: (case ID, checkpoint), offered until dismissed.
+NEW_CHECKPOINT: Final = "new-checkpoint"
 
 SIGNED_OUT: Final = "You have signed out."
 # A SHA-256 is 64 characters; nothing longer can match.
@@ -205,7 +207,7 @@ def show_workspace(client: EvisealClient) -> None:
     elif screen == Screen.EXPORTS:
         show_exports(client, user, current)
     else:
-        show_case_screen(user, current, screen)
+        show_custody_log(client, user, current)
 
 
 def current_case(cases: list[CaseSummary]) -> CaseSummary | None:
@@ -790,19 +792,101 @@ def show_export_result(result: ExportResponse, recipient: str) -> None:
     )
 
 
-def show_case_screen(user: UserInfo, current: CaseSummary, screen: Screen) -> None:
-    """Draw a case screen that is not built yet, saying when it arrives."""
-    title = ui.SCREEN_TITLES[screen]
-    st.html(ui.top_bar_html(["Cases", current.title, title], user.display_name, current.roles))
-    st.html(ui.page_heading_html(title))
+def show_custody_log(client: EvisealClient, user: UserInfo, current: CaseSummary) -> None:
+    """Draw the Custody log screen (mockup custody-log.html)."""
+    st.html(
+        ui.top_bar_html(["Cases", current.title, ui.LOG_TITLE], user.display_name, current.roles)
+    )
+    heading, action = st.columns([4, 1], vertical_alignment="bottom")
+    heading.html(ui.page_heading_html(ui.LOG_TITLE, ui.LOG_SUBTITLE))
+    try:
+        log = session.custody_log(client, current.case_id)
+    except FrontendError as exc:
+        if exc.session_ended:
+            end_session(exc.message)
+            st.rerun()
+        st.html(ui.banner_html(Banner("plain", exc.message)))
+        st.button("Try again", icon=":material/refresh:")
+        return
+    if Role.LEADER in current.roles:
+        checkpoint_button(client, current, action)
+    show_new_checkpoint(current.case_id)
+    chain, latest = st.columns(2)
+    chain.html(ui.chain_card_html(log.chain_check, len(log.entries)))
+    latest.html(ui.checkpoint_card_html(log.latest_checkpoint))
+    if not log.entries:
+        return
+    by_action, by_item, by_result = st.columns(3)
+    actions = by_action.selectbox(
+        "Action", list(ui.LOG_ACTIONS), key=f"log-action-{current.case_id}"
+    )
+    items = sorted({entry.entry.item_id for entry in log.entries if entry.entry.item_id})
+    item = by_item.selectbox("Item", [ui.ALL_ITEMS, *items], key=f"log-item-{current.case_id}")
+    results = by_result.selectbox(
+        "Result", list(ui.LOG_RESULTS), key=f"log-result-{current.case_id}"
+    )
+    shown = [
+        row
+        for row in log.entries
+        if row.entry.action in ui.LOG_ACTIONS[actions]
+        and row.entry.result in ui.LOG_RESULTS[results]
+        and (item == ui.ALL_ITEMS or row.entry.item_id == item)
+    ]
+    if shown:
+        st.html(ui.custody_table_html(shown))
+    else:
+        st.html(ui.banner_html(Banner("plain", "No entry matches these filters.")))
+    st.download_button(
+        "Download signed log (JSON)",
+        data=package.encode_custody_log([row.entry for row in log.entries]),
+        file_name=ui.log_file_name(current.case_id),
+        mime="application/jsonl",
+        icon=":material/download:",
+    )
+    st.html(ui.small_note_html(ui.FIRST_ENTRY_NOTE))
+
+
+def checkpoint_button(client: EvisealClient, current: CaseSummary, slot: DeltaGenerator) -> None:
+    """Draw Issue checkpoint for a team lead, and issue one when it is pressed."""
+    if not slot.button("Issue checkpoint", key=f"issue-checkpoint-{current.case_id}"):
+        return
+    try:
+        checkpoint = session.issue_checkpoint(client, current.case_id)
+    except FrontendError as exc:
+        if exc.session_ended:
+            end_session(exc.message)
+            st.rerun()
+        st.html(ui.banner_html(Banner("plain", exc.message)))
+        return
+    st.session_state[NEW_CHECKPOINT] = (current.case_id, checkpoint)
+    st.rerun()
+
+
+def show_new_checkpoint(case_id: str) -> None:
+    """Offer a checkpoint issued on this screen as a file, until it is dismissed."""
+    issued = st.session_state.get(NEW_CHECKPOINT)
+    if not (isinstance(issued, tuple) and issued[0] == case_id):
+        return
+    checkpoint = issued[1]
     st.html(
         ui.banner_html(
             Banner(
                 "info",
-                f"The {title} screen is not built yet.",
-                "It arrives in a later update of the pilot.",
+                f"Checkpoint issued at entry {checkpoint.entry_number}.",
+                ui.CHECKPOINT_TEXT,
             )
         )
+    )
+    download, dismiss = st.columns([2, 1])
+    download.download_button(
+        "Download checkpoint file",
+        data=codec.canonicalize(checkpoint),
+        file_name=ui.new_checkpoint_file_name(checkpoint),
+        mime="application/json",
+        icon=":material/download:",
+    )
+    dismiss.button(
+        "Done", key="checkpoint-done", on_click=st.session_state.pop, args=(NEW_CHECKPOINT, None)
     )
 
 
