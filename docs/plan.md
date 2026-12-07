@@ -80,7 +80,7 @@ If a foundation task slips, the owner says so in the team channel the same day, 
 
 ## Stretch and later work
 
-Stretch goals for the pilot (A4 section 8): extra screens and the remaining cases. Every untested case is reported as Not run. Retries after a restart (X1, X2) are part of the pilot: the receiver gives the saved result for the same archive and rejects another archive under the same authenticated transfer ID.
+Stretch goals for the pilot (A4 section 8): extra screens, crash recovery and the remaining cases. Crash recovery means recovering a commit that was interrupted, such as an archive left without its committed run. Every untested case is reported as Not run. Retries after a restart (X1, X2) are part of the pilot: the receiver gives the saved result for the same archive and rejects another archive under the same authenticated transfer ID.
 
 Semester 2 (A4 section 8 and Appendix D.2): hosted access over HTTPS, public key discovery, encrypted evidence storage, key rotation, trusted timestamps, case and team management, derived items, dismissal, retention review and dual-approved deletion, and the optional extension interfaces from A4 view 12.
 

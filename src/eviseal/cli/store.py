@@ -21,7 +21,8 @@ Layout under the store folder:
     incoming/<attempt>.zip    the frozen ZIP while a run is in progress
     archives/<attempt>.zip    the frozen ZIP of a committed run, read-only
     published/<attempt>/      report.json and receipt.json of a committed run,
-                              written by publish only after the commit
+                              written by publish only after the commit, or
+                              by republish on X1 if publish never finished
 
 The store uses the standard library's sqlite3, because the CLI may not import
 SQLAlchemy. One commit writes the attempt, the transfer reservation, the case
@@ -56,7 +57,7 @@ from types import MappingProxyType
 from typing import Final, Self
 
 from eviseal.core import codec
-from eviseal.core.errors import RecordFormatError, StorageError
+from eviseal.core.errors import ConflictError, RecordFormatError, StorageError
 from eviseal.core.files import write_new_file
 from eviseal.core.records import Checkpoint, Receipt, VerificationReport
 from eviseal.core.results import Decision
@@ -434,15 +435,39 @@ class ReceiverStore:
             ConflictError: If the run was already published.
             StorageError: If the folder or a file cannot be written.
         """
-        folder = self.published_folder(commit.attempt.attempt_id)
+        folder = self._published_folder_made(commit.attempt.attempt_id)
+        write_new_file(folder / REPORT_FILE, codec.canonicalize(commit.report))
+        write_new_file(folder / RECEIPT_FILE, codec.canonicalize(commit.receipt))
+        return folder
+
+    def republish(self, record: TransferRecord) -> Path:
+        """Write a reserving run's missing report or receipt; return the folder (X1).
+
+        If publish failed after that run's commit, the folder or one of its
+        files is missing. This writes them from the committed record, so X1
+        always points to the saved result. A file that is there is never
+        overwritten.
+
+        Raises:
+            StorageError: If the folder or a file cannot be written.
+        """
+        folder = self._published_folder_made(record.attempt_id)
+        for name, saved in ((REPORT_FILE, record.report), (RECEIPT_FILE, record.receipt)):
+            try:
+                write_new_file(folder / name, codec.canonicalize(saved))
+            except ConflictError:
+                continue  # already published
+        return folder
+
+    def _published_folder_made(self, attempt_id: str) -> Path:
+        """Return a run's published folder, creating it if needed."""
+        folder = self.published_folder(attempt_id)
         try:
             folder.mkdir(parents=True)
         except FileExistsError:
             pass
         except OSError as exc:
             raise StorageError(f"The folder {folder} cannot be created: {exc.strerror}.") from exc
-        write_new_file(folder / REPORT_FILE, codec.canonicalize(commit.report))
-        write_new_file(folder / RECEIPT_FILE, codec.canonicalize(commit.receipt))
         return folder
 
     # -- Steps of a commit ----------------------------------------------------
