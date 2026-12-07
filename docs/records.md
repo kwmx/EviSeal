@@ -91,7 +91,7 @@ For an indexed image the certificate also binds `profile`, `leaf_count` and `mer
 | Symbolic link | Never followed. `size` is the length of the target in bytes, `sha256` is null and `link_target` is the target text. |
 | Hard links | One row per path, each with the shared `inode` (I4). |
 | Not valid UTF-8 | A file whose name or link target is not valid UTF-8 is left out, and coverage is `incomplete`. `FileEntry.path` and `link_target` are UTF-8 strings, so such a name is never signed and no record changes. fls may show bytes it cannot print as `^`, so the indexer checks every name containing `^` against the debugfs listing and treats a name it cannot confirm as not valid UTF-8. |
-| Tools | fls and icat run on an isolated read-only copy of the image, with fixed arguments, no shell and a time limit for each run. |
+| Tools | fls, icat, istat and debugfs run on an isolated read-only copy of the image, with fixed arguments, no shell and a time limit for each run. istat confirms what fls reports for an inode, and debugfs is read only to check names fls prints with `^`. |
 
 The receiver reads an inventory whole, so its canonical form must fit `MAX_INVENTORY_BYTES` in `core/constants.py`. The package builder refuses to export a larger one.
 

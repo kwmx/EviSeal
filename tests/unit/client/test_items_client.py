@@ -8,7 +8,7 @@ import json
 
 import httpx
 
-from eviseal.client.api_client import EvisealClient
+from eviseal.client.api_client import REGISTER_TIMEOUT_SECONDS, EvisealClient
 from eviseal.core import codec
 from eviseal.core.keys import KeyRole
 from eviseal.core.records import Coverage, IntakeCertificate
@@ -68,6 +68,8 @@ def test_register_item_posts_the_upload_and_parses_the_certificate() -> None:
         "acquisition_details": "Seized at the scene.",
     }
     assert reply.certificate == signed
+    # Registering hashes, stores and indexes the file, which outlasts the usual limit.
+    assert seen[0].extensions["timeout"]["read"] == REGISTER_TIMEOUT_SECONDS
     assert reply.item.coverage == Coverage.OPAQUE
 
 

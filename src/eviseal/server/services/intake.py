@@ -16,8 +16,13 @@ A seizing officer on the case hands over an upload they finished
     and, last, moves the staged file into the evidence store, which makes it
     read-only and hashes the stored copy against the same size and SHA-256.
 
-Indexing ext4 images comes with ADL-3 part 2, so every item is ``opaque`` for
-now and the certificate's profile, leaf count and Merkle root are null.
+Before signing, intake indexes the file (eviseal.server.services.indexing).
+A raw ext4 image gets a coverage of complete or incomplete, and the
+certificate binds its profile, leaf count and Merkle root. Intake then signs
+the Inventory, keeps it and logs an ``index`` entry after the ``intake`` one,
+in the same unit of work. Anything else, or an image The Sleuth Kit could not
+read at all, is ``opaque`` with those three fields null. A parsing problem
+never refuses the item: it only makes coverage incomplete.
 
 Refusals and failures are logged in their own unit of work after the main one
 rolls back, as in eviseal.server.services.release: a caller without the seizing
@@ -44,22 +49,24 @@ from datetime import datetime
 from typing import Final
 
 from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from eviseal.core import codec
 from eviseal.core.clock import format_timestamp
 from eviseal.core.errors import AuthorizationError, InvalidRequestError, NotFoundError
-from eviseal.core.keys import KeyRole
+from eviseal.core.keys import KeyRole, SigningKey
 from eviseal.core.records import (
     Coverage,
     CustodyAction,
     CustodyResult,
     IntakeCertificate,
+    Inventory,
     Role,
 )
 from eviseal.server.config import Settings
 from eviseal.server.db.models.evidence import EvidenceItem, EvidenceItemVersion
 from eviseal.server.db.session import Database
-from eviseal.server.services import approvals, custody_log, uploads
+from eviseal.server.services import approvals, custody_log, indexing, uploads
 from eviseal.server.services.approvals import DENIAL_REASON_DETAIL
 from eviseal.server.services.cases import roles_on_case
 from eviseal.server.services.context import RequestContext
@@ -101,10 +108,11 @@ class ItemVersionView:
 
 @dataclass(frozen=True)
 class IntakeResult:
-    """A registered item and its signed intake certificate."""
+    """A registered item, its signed intake certificate and any inventory."""
 
     item: ItemVersionView
     certificate: IntakeCertificate
+    inventory: Inventory | None = None
 
 
 @dataclass
@@ -167,6 +175,9 @@ def register_item(
                 # Same reply as an unknown upload, so nothing about other cases leaks.
                 raise NotFoundError(uploads.NOT_FOUND_MESSAGE)
             sha256 = _hash_staged(upload)
+            indexed = indexing.index_staged(
+                upload.staged_path, settings, size=upload.length, sha256=sha256
+            )
 
             now = ctx.clock.now()
             item_id = new_item_id()
@@ -181,10 +192,10 @@ def register_item(
                     sha256=sha256,
                     intake_time=format_timestamp(now),
                     officer=ctx.actor.username,
-                    coverage=Coverage.OPAQUE,
-                    profile=None,
-                    leaf_count=None,
-                    merkle_root=None,
+                    coverage=indexed.coverage,
+                    profile=indexed.profile,
+                    leaf_count=indexed.leaf_count,
+                    merkle_root=indexed.merkle_root,
                     signer_key_id=key.key_id,
                 ),
                 key,
@@ -200,7 +211,10 @@ def register_item(
                 sha256=sha256,
                 officer=ctx.actor.username,
                 intake_time=now,
-                coverage=Coverage.OPAQUE.value,
+                coverage=indexed.coverage.value,
+                profile=indexed.profile,
+                leaf_count=indexed.leaf_count,
+                merkle_root=indexed.merkle_root,
                 certificate_json=codec.canonicalize(certificate).decode("utf-8"),
                 storage_ref=store.original_path(case_id, item_id, FIRST_VERSION)
                 .relative_to(store.root)
@@ -219,9 +233,10 @@ def register_item(
                     result=CustodyResult.SUCCESS,
                     item_id=item_id,
                     version=FIRST_VERSION,
-                    details={SHA256_DETAIL: sha256, COVERAGE_DETAIL: Coverage.OPAQUE.value},
+                    details={SHA256_DETAIL: sha256, COVERAGE_DETAIL: indexed.coverage.value},
                 ),
             )
+            inventory = _keep_inventory(session, settings, ctx, row, indexed, key)
             view = _view(row)
             # Last, so that anything above failing leaves the staged file alone.
             stored = store.store_original(
@@ -254,7 +269,7 @@ def register_item(
         upload_id,
         ctx.actor.username,
     )
-    return IntakeResult(item=view, certificate=certificate)
+    return IntakeResult(item=view, certificate=certificate, inventory=inventory)
 
 
 def list_items(db: Database, ctx: RequestContext, case_id: str) -> list[ItemVersionView]:
@@ -337,6 +352,44 @@ def _hash_staged(upload: uploads.CompletedUpload) -> str:
             ),
         )
     return sha256
+
+
+def _keep_inventory(
+    session: Session,
+    settings: Settings,
+    ctx: RequestContext,
+    row: EvidenceItemVersion,
+    indexed: indexing.IndexResult,
+    key: SigningKey,
+) -> Inventory | None:
+    """Sign and keep the inventory of an indexed image, and log the index entry.
+
+    Returns None for an opaque item, which has no inventory.
+    """
+    if indexed.coverage == Coverage.OPAQUE:
+        return None
+    inventory = indexing.build_inventory(
+        row.case_id, row.item_id, row.version, row.sha256, indexed, key
+    )
+    indexing.save_inventory(session, inventory, indexed.coverage, row.intake_time)
+    custody_log.record(
+        session,
+        settings,
+        custody_log.new_event(
+            ctx,
+            case_id=row.case_id,
+            action=CustodyAction.INDEX,
+            result=CustodyResult.SUCCESS,
+            item_id=row.item_id,
+            version=row.version,
+            details={
+                indexing.COVERAGE_DETAIL: indexed.coverage.value,
+                indexing.LEAF_COUNT_DETAIL: inventory.leaf_count,
+                indexing.MERKLE_ROOT_DETAIL: inventory.merkle_root,
+            },
+        ),
+    )
+    return inventory
 
 
 def _view(row: EvidenceItemVersion) -> ItemVersionView:

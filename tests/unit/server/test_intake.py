@@ -15,13 +15,14 @@ import pytest
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from eviseal.core import codec
+from eviseal.core import codec, ext4
 from eviseal.core.clock import FixedClock, format_timestamp
 from eviseal.core.errors import (
     AuthorizationError,
     ConflictError,
     InvalidRequestError,
     NotFoundError,
+    StorageError,
 )
 from eviseal.core.keys import KeyRole
 from eviseal.core.records import (
@@ -29,6 +30,8 @@ from eviseal.core.records import (
     CustodyAction,
     CustodyEntry,
     CustodyResult,
+    FileEntry,
+    FileType,
     IntakeCertificate,
     Role,
 )
@@ -36,7 +39,7 @@ from eviseal.core.results import CheckStatus
 from eviseal.server.config import Settings
 from eviseal.server.db.models.evidence import EvidenceItem, EvidenceItemVersion
 from eviseal.server.db.session import Database
-from eviseal.server.services import cases, custody_log, intake, release, uploads
+from eviseal.server.services import cases, custody_log, indexing, intake, release, uploads
 from eviseal.server.services.context import Actor, RequestContext
 from eviseal.server.services.uploads import UploadStatus
 from eviseal.server.signing import server_key
@@ -580,3 +583,147 @@ def test_someone_off_the_case_cannot_list(
         intake.list_items(database, as_user(fixed_clock, "outsider.one"), CASE)
     with pytest.raises(AuthorizationError):
         intake.list_items(database, admin_ctx, CASE)
+
+
+# --- indexing after intake (ADL-3) -------------------------------------------
+
+SYNTHETIC_IMAGE = (
+    Path(__file__).resolve().parents[3] / "fixtures" / "generated" / "ext4" / "synthetic-8mib.ext4"
+)
+
+
+def indexed_as(coverage: Coverage) -> indexing.IndexResult:
+    files = (
+        FileEntry(
+            path="notes.txt",
+            inode=12,
+            type=FileType.REGULAR,
+            size=5,
+            sha256="ab" * 32,
+            link_target=None,
+        ),
+    )
+    return indexing.IndexResult(
+        coverage=coverage,
+        profile=ext4.RAW_EXT4_PROFILE,
+        leaf_count=1,
+        merkle_root=ext4.root(files),
+        files=files,
+    )
+
+
+@pytest.mark.parametrize("coverage", [Coverage.COMPLETE, Coverage.INCOMPLETE])
+def test_an_indexed_image_gets_a_signed_inventory_and_an_index_entry(
+    database: Database,
+    settings: Settings,
+    officer: RequestContext,
+    monkeypatch: pytest.MonkeyPatch,
+    coverage: Coverage,
+) -> None:
+    monkeypatch.setattr(indexing, "index_staged", lambda *args, **kwargs: indexed_as(coverage))
+
+    result = register(database, settings, officer, finished_upload(database, officer, settings))
+
+    assert result.item.coverage == coverage.value
+    certificate = result.certificate
+    assert certificate.coverage is coverage
+    assert (certificate.profile, certificate.leaf_count) == (ext4.RAW_EXT4_PROFILE, 1)
+    inventory = result.inventory
+    assert inventory is not None
+    assert (inventory.item_id, inventory.image_sha256) == (result.item.item_id, result.item.sha256)
+    assert inventory.merkle_root == certificate.merkle_root
+    key = server_key(settings, KeyRole.SYSTEM).verification_key()
+    assert codec.verify(inventory, key).status is CheckStatus.VERIFIED
+    intake_entry, index_entry = log_of(database)[-2:]
+    assert intake_entry.action == CustodyAction.INTAKE
+    assert index_entry.action == CustodyAction.INDEX
+    assert index_entry.result == CustodyResult.SUCCESS
+    assert index_entry.details == {
+        indexing.COVERAGE_DETAIL: coverage.value,
+        indexing.LEAF_COUNT_DETAIL: 1,
+        indexing.MERKLE_ROOT_DETAIL: inventory.merkle_root,
+    }
+    [listed] = intake.list_items(database, officer, CASE)
+    assert listed.coverage == coverage.value
+
+
+def test_a_failure_keeping_the_inventory_registers_nothing(
+    database: Database,
+    settings: Settings,
+    officer: RequestContext,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    upload_id = finished_upload(database, officer, settings)
+    monkeypatch.setattr(
+        indexing, "index_staged", lambda *args, **kwargs: indexed_as(Coverage.COMPLETE)
+    )
+
+    def no_room(*args: Any, **kwargs: Any) -> None:
+        raise StorageError("The inventory could not be saved.")
+
+    monkeypatch.setattr(indexing, "save_inventory", no_room)
+    entries_before = len(log_of(database))
+
+    with pytest.raises(StorageError):
+        register(database, settings, officer, upload_id)
+
+    # The inventory is kept in the same unit of work as the item, so a failure
+    # rolls everything back: no item, no stored original, no log entries, and
+    # the upload can be registered again.
+    assert item_count(database) == 0
+    assert stored_originals(settings) == []
+    assert len(log_of(database)) == entries_before
+    monkeypatch.undo()
+    retry = register(database, settings, officer, upload_id)
+    assert retry.item.coverage == "opaque"
+
+
+def test_a_file_that_is_not_ext4_stays_opaque_with_no_index_entry(
+    database: Database, settings: Settings, officer: RequestContext
+) -> None:
+    result = register(database, settings, officer, finished_upload(database, officer, settings))
+
+    assert result.item.coverage == "opaque"
+    assert result.inventory is None
+    assert log_of(database)[-1].action == CustodyAction.INTAKE
+
+
+def test_indexing_that_cannot_copy_still_registers_the_item(
+    database: Database,
+    settings: Settings,
+    officer: RequestContext,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.setattr(ext4, "is_raw_ext4", lambda image: True)
+
+    def no_copy(source: Path, target: Path, *, size: int, sha256: str) -> None:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(indexing, "_copy_checked", no_copy)
+
+    with caplog.at_level(logging.ERROR):
+        result = register(database, settings, officer, finished_upload(database, officer, settings))
+
+    assert result.item.coverage == "opaque"
+    assert result.certificate.merkle_root is None
+    assert result.inventory is None
+    assert "Indexing did not run" in caplog.text
+
+
+@pytest.mark.needs_sleuthkit
+def test_the_synthetic_ext4_image_is_registered_complete(
+    database: Database, server_settings: Settings, officer: RequestContext
+) -> None:
+    if not SYNTHETIC_IMAGE.is_file():
+        pytest.skip("Build the synthetic ext4 image first (fixtures/README.md).")
+    content = SYNTHETIC_IMAGE.read_bytes()
+    settings = server_settings.model_copy(update={"upload_free_space_margin_bytes": 0})
+
+    result = register(
+        database, settings, officer, finished_upload(database, officer, settings, content)
+    )
+
+    assert result.item.coverage == "complete"
+    assert result.inventory is not None
+    assert result.inventory.leaf_count == len(result.inventory.files) > 0
