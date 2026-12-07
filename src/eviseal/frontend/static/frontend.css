@@ -31,5 +31,10 @@
 
 /* Case list rows: the kit's table look on Streamlit columns. */
 .es-row-head { padding-block: 2px; }
-.st-key-case-list > [data-testid="stLayoutWrapper"] + [data-testid="stLayoutWrapper"] { border-block-start: 1px solid var(--es-line); padding-block-start: var(--es-3); }
+.st-key-case-list > [data-testid="stLayoutWrapper"] + [data-testid="stLayoutWrapper"],
+[class*="st-key-request-list-"] > [data-testid="stLayoutWrapper"] + [data-testid="stLayoutWrapper"] { border-block-start: 1px solid var(--es-line); padding-block-start: var(--es-3); }
 .es-case-actions { display: flex; justify-content: flex-end; }
+
+/* Request rows: a cell can hold several lines, and free text wraps. */
+.es-cell-stack { display: flex; flex-direction: column; align-items: flex-start; gap: var(--es-1); }
+.es-cell-text { overflow-wrap: anywhere; white-space: pre-line; }

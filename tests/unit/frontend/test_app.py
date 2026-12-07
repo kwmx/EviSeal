@@ -1,4 +1,4 @@
-"""Runs the Streamlit app against a fake backend: sign-in, cases, sidebar and sign-out.
+"""Runs the Streamlit app against a fake backend: sign-in, cases, evidence and requests.
 
 Streamlit's AppTest runs app.py in this process. Every EvisealClient the app
 opens is pointed at FakeBackend through a mock transport, so no server or
@@ -17,6 +17,7 @@ import pytest
 from streamlit.testing.v1 import AppTest
 
 from eviseal.client import api_client
+from eviseal.core.records import GrantAction
 from eviseal.frontend import session
 
 APP = Path(api_client.__file__).parents[1] / "frontend" / "app.py"
@@ -54,6 +55,15 @@ class FakeBackend:
         self.session_valid = True
         self.down = False
         self.requests: list[tuple[str, str]] = []
+        # Request lists by view, the status each request route answers with,
+        # and the JSON bodies the app sent, by path.
+        self.request_lists: dict[str, list[dict[str, object]]] = {
+            "mine": [],
+            "waiting": [],
+            "decided": [],
+        }
+        self.request_status = 200
+        self.bodies: dict[str, dict[str, object]] = {}
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.requests.append((request.method, request.url.path))
@@ -88,7 +98,53 @@ class FakeBackend:
                     self.items_status, json={"error": "forbidden", "message": "No."}
                 )
             return httpx.Response(200, json={"items": self.items})
+        if path.startswith("/api/v1/cases/TEST-0001/"):
+            return self.request_route(request, path)
         return httpx.Response(404, json={"error": "not_found", "message": "Not found."})
+
+    def request_route(self, request: httpx.Request, path: str) -> httpx.Response:
+        """Answer the request, decision and revocation routes."""
+        if self.request_status != 200:
+            return httpx.Response(self.request_status, json={"error": "x", "message": "No."})
+        if request.method == "GET":
+            view = request.url.params["view"]
+            return httpx.Response(200, json={"requests": self.request_lists[view]})
+        body = json.loads(request.content)
+        self.bodies[path] = body
+        if path.endswith("/requests"):
+            return httpx.Response(201, json=item_request(reason=body["reason"]))
+        if path.endswith("/decision"):
+            status = "approved" if body["decision"] == "approve" else "refused"
+            return httpx.Response(200, json={"request": item_request(status), "approval": None})
+        return httpx.Response(200, json=item_request("revoked", approval_id="apr-0001"))
+
+
+def item_request(
+    status: str = "pending",
+    *,
+    request_id: str = "req-0001",
+    requester: str = "test-investigator",
+    reason: str = "Check the file list.",
+    approval_id: str | None = None,
+) -> dict[str, object]:
+    return {
+        "request_id": request_id,
+        "case_id": "TEST-0001",
+        "item_id": "item-0000000000a1",
+        "version": 1,
+        "action": "download",
+        "reason": reason,
+        "requester": requester,
+        "requested_at": "2026-12-07T10:00:00Z",
+        "status": status,
+        "decided_by": None if status == "pending" else "test-lead",
+        "decided_at": None if status == "pending" else "2026-12-07T11:00:00Z",
+        "decision_note": None,
+        "approval_id": approval_id,
+        "revoked_by": None,
+        "revoked_at": None,
+        "revocation_reason": None,
+    }
 
 
 def unauthenticated() -> httpx.Response:
@@ -415,3 +471,232 @@ def test_a_refused_list_explains_and_keeps_the_session(backend: FakeBackend) -> 
     assert not app.exception
     assert session.ITEMS_REFUSED.replace("'", "&#x27;") in html(app)
     assert app.session_state["token"] == TOKEN
+
+
+# ---------------------------------------------------------------------------
+# Asking for a copy or an export (Evidence)
+# ---------------------------------------------------------------------------
+
+REQUESTS_PATH = "/api/v1/cases/TEST-0001/requests"
+
+
+def test_the_request_form_is_for_investigators_and_leads(backend: FakeBackend) -> None:
+    backend.items = [item("item-0000000000a1", "phone.img")]
+
+    app = open_evidence(backend)
+
+    assert "Request a copy or an export" in html(app)
+    assert app.selectbox[0].label == "Item version"
+    assert app.selectbox[0].options == ["phone.img (item-0000000000a1, v1)"]
+    assert app.radio[0].options == ["Download a copy", "Export to another team"]
+
+    backend.roles["TEST-0001"] = ["seizing_officer"]
+    app = open_evidence(backend)
+    assert "Request a copy or an export" not in html(app)
+    assert len(app.selectbox) == 0
+
+
+def test_a_request_needs_a_reason(backend: FakeBackend) -> None:
+    backend.items = [item("item-0000000000a1", "phone.img")]
+    app = open_evidence(backend)
+
+    app.button(key="FormSubmitter:request-form-0-Send request").click()
+    app = app.run()
+
+    assert session.REQUEST_NEEDS_REASON in html(app)
+    assert ("POST", REQUESTS_PATH) not in backend.requests
+
+
+def test_sending_a_request(backend: FakeBackend) -> None:
+    backend.items = [item("item-0000000000a1", "phone.img")]
+    app = open_evidence(backend)
+
+    app.radio[0].set_value(GrantAction.EXPORT)
+    app.text_area[0].input("Formal handoff to the receiving team.")
+    app.button(key="FormSubmitter:request-form-0-Send request").click()
+    app = app.run()
+
+    assert not app.exception
+    assert backend.bodies[REQUESTS_PATH] == {
+        "item_id": "item-0000000000a1",
+        "version": 1,
+        "action": "export",
+        "reason": "Formal handoff to the receiving team.",
+    }
+    page = html(app)
+    assert "Request sent." in page
+    assert "is waiting for a team lead." in page
+    # The form starts again, empty.
+    assert app.text_area[0].value == ""
+
+
+def test_a_second_request_for_the_same_thing_is_explained(backend: FakeBackend) -> None:
+    backend.items = [item("item-0000000000a1", "phone.img")]
+    app = open_evidence(backend)
+    backend.request_status = 409
+
+    app.text_area[0].input("Again.")
+    app.button(key="FormSubmitter:request-form-0-Send request").click()
+    app = app.run()
+
+    assert "You already asked for this" in html(app)
+
+
+# ---------------------------------------------------------------------------
+# Requests screen
+# ---------------------------------------------------------------------------
+
+
+def open_requests(backend: FakeBackend, role: str = "leader") -> AppTest:
+    backend.roles["TEST-0001"] = [role]
+    backend.items = [item("item-0000000000a1", "phone.img")]
+    app = open_evidence(backend)
+    app.button(key="nav-requests").click()
+    return app.run()
+
+
+def test_an_investigator_sees_only_their_own_requests(backend: FakeBackend) -> None:
+    backend.request_lists["mine"] = [item_request(requester="test-user", reason=HOSTILE_TITLE)]
+
+    app = open_requests(backend, "investigator")
+
+    assert not app.exception
+    page = html(app)
+    assert '<h1 class="es-h1">Requests</h1>' in page
+    assert len(app.tabs) == 0
+    assert "test-user (you)" in page
+    assert '<span class="es-cell-title">phone.img</span>' in page
+    assert "Download a copy" in page
+    assert "Waiting for team lead" in page
+    assert "<b>Escaping check</b>" not in page
+    assert "&lt;b&gt;Escaping check&lt;/b&gt;" in page
+    assert ("GET", REQUESTS_PATH) in backend.requests
+    assert not [b for b in app.main.button if b.label in ("Approve", "Refuse")]
+
+
+def test_an_investigator_with_no_requests_is_told_where_to_ask(backend: FakeBackend) -> None:
+    app = open_requests(backend, "investigator")
+
+    assert "You haven&#x27;t asked for any copies or exports in this case." in html(app)
+
+
+def test_a_team_lead_sees_three_lists(backend: FakeBackend) -> None:
+    backend.request_lists["waiting"] = [
+        item_request(),
+        item_request(request_id="req-0002", requester="test-user"),
+    ]
+
+    app = open_requests(backend)
+
+    assert not app.exception
+    assert [tab.label for tab in app.tabs] == ["Waiting for you", "Decided", "Requests you made"]
+    assert app.button(key="approve-req-0001").label == "Approve"
+    assert app.button(key="refuse-req-0001").label == "Refuse"
+    # The lead's own request has the kit's sentence in place of the buttons.
+    assert "Another team lead has to." in html(app)
+    keys = {button.key for button in app.button}
+    assert "approve-req-0002" not in keys
+    assert "refuse-req-0002" not in keys
+    assert "No requests in this case have been decided yet." in html(app)
+
+
+def test_approving_a_request(backend: FakeBackend) -> None:
+    backend.request_lists["waiting"] = [item_request()]
+    app = open_requests(backend)
+
+    app.button(key="approve-req-0001").click()
+    app = app.run()
+    assert "<dt>Allows</dt><dd>One working copy of this version</dd>" in html(app)
+    app.text_input(key="approve-note-req-0001").input("For the file list only.")
+    app.button(key="approve-sign-req-0001").click()
+    app = app.run()
+
+    assert not app.exception
+    path = f"{REQUESTS_PATH}/req-0001/decision"
+    assert backend.bodies[path] == {"decision": "approve", "note": "For the file list only."}
+    assert "Request approved." in html(app)
+
+
+def test_refusing_needs_a_reason(backend: FakeBackend) -> None:
+    backend.request_lists["waiting"] = [item_request()]
+    app = open_requests(backend)
+
+    app.button(key="refuse-req-0001").click()
+    app = app.run()
+    app.button(key="refuse-send-req-0001").click()
+    app = app.run()
+    assert session.REFUSAL_NEEDS_REASON in html(app)
+    assert f"{REQUESTS_PATH}/req-0001/decision" not in backend.bodies
+
+    app.text_area(key="refuse-reason-req-0001").input("Wrong version.")
+    app.button(key="refuse-send-req-0001").click()
+    app = app.run()
+
+    assert backend.bodies[f"{REQUESTS_PATH}/req-0001/decision"] == {
+        "decision": "refuse",
+        "note": "Wrong version.",
+    }
+    assert "Request refused." in html(app)
+
+
+def test_a_decision_someone_else_made_first(backend: FakeBackend) -> None:
+    backend.request_lists["waiting"] = [item_request()]
+    app = open_requests(backend)
+    app.button(key="approve-req-0001").click()
+    app = app.run()
+
+    backend.request_status = 409
+    app.button(key="approve-sign-req-0001").click()
+    app = app.run()
+
+    assert not app.exception
+    assert "Someone else may have decided it" in html(app)
+
+
+def test_withdrawing_an_approval(backend: FakeBackend) -> None:
+    backend.request_lists["decided"] = [
+        item_request("approved", approval_id="apr-0001"),
+        item_request("refused", request_id="req-0002"),
+    ]
+    app = open_requests(backend)
+
+    assert "Approved by test-lead" in html(app)
+    assert "Refused by test-lead" in html(app)
+    keys = {button.key for button in app.button}
+    assert "withdraw-req-0001" in keys
+    assert "withdraw-req-0002" not in keys
+
+    app.button(key="withdraw-req-0001").click()
+    app = app.run()
+    app.text_area(key="withdraw-reason-req-0001").input("Sent to the wrong team.")
+    app.button(key="withdraw-send-req-0001").click()
+    app = app.run()
+
+    assert not app.exception
+    path = "/api/v1/cases/TEST-0001/approvals/apr-0001/revocation"
+    assert backend.bodies[path] == {"reason": "Sent to the wrong team."}
+    assert "Approval withdrawn." in html(app)
+
+
+def test_a_refused_request_list_keeps_the_session(backend: FakeBackend) -> None:
+    backend.roles["TEST-0001"] = ["leader"]
+    app = open_evidence(backend)
+    backend.request_status = 403
+    app.button(key="nav-requests").click()
+    app = app.run()
+
+    assert not app.exception
+    assert "You no longer have access to this case&#x27;s requests." in html(app)
+    assert app.session_state["token"] == TOKEN
+
+
+def test_an_expired_session_on_requests_returns_to_sign_in(backend: FakeBackend) -> None:
+    app = open_requests(backend)
+    backend.session_valid = False
+
+    app.button(key="nav-evidence").click()
+    app.button(key="nav-requests").click()
+    app = app.run()
+
+    assert "token" not in app.session_state
+    assert session.SESSION_ENDED in html(app)
