@@ -17,17 +17,26 @@ locked first as in every service that logs to the custody chain, the server:
 5. Builds the ZIP with the package builder into the evidence store's exports
    folder, from the stored originals, their signed intake certificates, the
    grants and the full log.
-6. Checks every grant again, then places a copy of the ZIP in the recipient's
-   subfolder of the handoff folder. The pilot simulates the folder's access
-   restriction with owner-only permissions.
-7. Signs a checkpoint at the export entry and publishes it in the checkpoint
+6. Checks every grant again, then stages a copy of the ZIP for the handoff
+   folder.
+7. Signs a checkpoint at the export entry and stages it for the checkpoint
    folder, apart from the handoff folder, so the receiver gets it through a
    separate channel (A4 view 06).
 
+Only after the unit of work commits are the staged files published: the
+checkpoint into ``checkpoints/<case_id>/``, then the ZIP into
+``handoff/<recipient_id>/``, each by an atomic rename from a ``.staging``
+folder that no recipient reads. So a recipient never sees a partial ZIP, or a
+ZIP whose export rolled back. The pilot simulates the handoff folder's access
+restriction with owner-only permissions.
+
 Any refusal is logged as a denied export entry, in its own unit of work, with
 ``details["denial_reason"]``, and no ZIP bytes are released: every file the
-export wrote is deleted, and the export entry rolls back with the unit of
-work. The same happens when anything else fails part way.
+export wrote, staged copies included, is deleted, and the export entry rolls
+back with the unit of work. The same happens when anything else fails before
+the commit. If publishing fails after the commit, which needs a rename in the
+server's own folders to fail, the staged files stay for the operator and the
+error says so.
 
 Who may export: the pilot has no export role. The export actors are the case's
 investigators and team leads (approvals.case_roster), and each exported item
@@ -86,6 +95,11 @@ logger = logging.getLogger(__name__)
 TRANSFER_ID_DETAIL: Final = "transfer_id"
 RECIPIENT_DETAIL: Final = "recipient"
 
+# Where exports stage files before publishing them, inside the handoff and
+# checkpoint folders. Recipient and case IDs start with a letter or digit, so
+# this name never collides with a recipient's or a case's folder.
+STAGING_DIR: Final = ".staging"
+
 # Folders and copies in the handoff and checkpoint folders are for the
 # server's own user only, which stands in for the restricted handoff folder.
 _DIR_MODE: Final = 0o700
@@ -141,6 +155,8 @@ class _Written:
     """Files the export has written so far, deleted again if it does not finish."""
 
     paths: list[Path] = field(default_factory=list)
+    # Staged file and its published place, in publication order.
+    to_publish: list[tuple[Path, Path]] = field(default_factory=list)
 
     def remove_all(self) -> None:
         for path in reversed(self.paths):
@@ -187,6 +203,10 @@ def export_transfer(
     except BaseException:
         written.remove_all()
         raise
+    # The export is recorded. Publish the checkpoint first, so a ZIP never
+    # appears without its checkpoint.
+    for staged, published in written.to_publish:
+        _publish(staged, published, transfer_id)
     logger.info(
         "%s exported transfer %s of case %s to %s: %d items, %d bytes.",
         actor,
@@ -287,12 +307,14 @@ def _export_in(
 
     # Recheck access before any byte leaves the server (A4 view 08, step 5).
     _verify_grants(session, settings, case_id, actor, items)
-    handoff_path = _place_in_handoff(settings, recipient_id, transfer_id, zip_path, built.sha256)
-    written.paths.append(handoff_path)
+    staged_zip = _stage_handoff(settings, transfer_id, zip_path, built.sha256)
+    written.paths.append(staged_zip)
+    handoff_path = settings.handoff_dir / recipient_id / f"{transfer_id}.zip"
 
     checkpoint = checkpoints.issue_checkpoint_in(session, settings, ctx.clock, case_id)
-    checkpoint_path = _publish_checkpoint(settings, checkpoint)
-    written.paths.append(checkpoint_path)
+    staged_checkpoint, checkpoint_path = _stage_checkpoint(settings, checkpoint)
+    written.paths.append(staged_checkpoint)
+    written.to_publish = [(staged_checkpoint, checkpoint_path), (staged_zip, handoff_path)]
 
     session.flush()
     checkpoint_id = session.scalar(
@@ -371,16 +393,14 @@ def _verify_grants(
     return grants
 
 
-def _place_in_handoff(
-    settings: Settings, recipient_id: str, transfer_id: str, zip_path: Path, sha256: str
-) -> Path:
-    """Copy the finished ZIP into the recipient's handoff folder and confirm the copy.
+def _stage_handoff(settings: Settings, transfer_id: str, zip_path: Path, sha256: str) -> Path:
+    """Copy the finished ZIP into the handoff staging folder and confirm the copy.
 
     Raises:
-        ConflictError: If the handoff folder already holds this transfer.
+        ConflictError: If a copy of this transfer is already staged.
         StorageError: If the copy cannot be written or does not match.
     """
-    folder = settings.handoff_dir / recipient_id
+    folder = settings.handoff_dir / STAGING_DIR
     destination = folder / f"{transfer_id}.zip"
     _make_private_dir(folder)
     try:
@@ -392,27 +412,28 @@ def _place_in_handoff(
         with destination.open("rb") as copied:
             digest, _length = codec.digest_stream(copied)
     except FileExistsError as exc:
-        raise ConflictError(f"The handoff folder already holds transfer {transfer_id}.") from exc
+        raise ConflictError(f"Transfer {transfer_id} is already staged for handoff.") from exc
     except OSError as exc:
         destination.unlink(missing_ok=True)
-        raise StorageError(
-            f"Could not place transfer {transfer_id} in the handoff folder."
-        ) from exc
+        raise StorageError(f"Could not stage transfer {transfer_id} for handoff.") from exc
     if not hmac.compare_digest(digest, sha256):
         destination.unlink(missing_ok=True)
         raise StorageError(f"The handoff copy of transfer {transfer_id} does not match the ZIP.")
     return destination
 
 
-def _publish_checkpoint(settings: Settings, checkpoint: Checkpoint) -> Path:
-    """Write the checkpoint's canonical bytes to the case's checkpoint folder.
+def _stage_checkpoint(settings: Settings, checkpoint: Checkpoint) -> tuple[Path, Path]:
+    """Write the checkpoint's canonical bytes to the staging folder.
+
+    Returns the staged file and the place it is published at after the commit.
 
     Raises:
-        ConflictError: If a checkpoint for this entry was already published.
+        ConflictError: If this checkpoint is already staged.
         StorageError: If the file cannot be written.
     """
-    folder = settings.checkpoint_dir / checkpoint.case_id
-    destination = folder / f"{checkpoint.case_id}-entry-{checkpoint.entry_number}.json"
+    name = f"{checkpoint.case_id}-entry-{checkpoint.entry_number}.json"
+    folder = settings.checkpoint_dir / STAGING_DIR
+    destination = folder / name
     _make_private_dir(folder)
     try:
         with destination.open("xb") as target:
@@ -423,12 +444,36 @@ def _publish_checkpoint(settings: Settings, checkpoint: Checkpoint) -> Path:
     except FileExistsError as exc:
         raise ConflictError(
             f"A checkpoint for entry {checkpoint.entry_number} of case {checkpoint.case_id} "
-            "was already published."
+            "is already staged."
         ) from exc
     except OSError as exc:
         destination.unlink(missing_ok=True)
-        raise StorageError("Could not publish the checkpoint.") from exc
-    return destination
+        raise StorageError("Could not stage the checkpoint.") from exc
+    return destination, settings.checkpoint_dir / checkpoint.case_id / name
+
+
+def _publish(staged: Path, published: Path, transfer_id: str) -> None:
+    """Move a staged file to its published place in one rename, never replacing a file.
+
+    Raises:
+        StorageError: If the file cannot be published. The staged file stays,
+            and the transfer is already recorded.
+    """
+    try:
+        _make_private_dir(published.parent)
+        if published.exists():
+            raise FileExistsError(published.name)
+        staged.rename(published)
+    except (OSError, StorageError) as exc:
+        logger.error(
+            "Transfer %s is recorded but %s could not be published; it stays staged.",
+            transfer_id,
+            staged.name,
+        )
+        raise StorageError(
+            f"Transfer {transfer_id} is recorded, but {published.name} could not be published. "
+            "Ask the operator to publish it from the staging folder."
+        ) from exc
 
 
 def _make_private_dir(path: Path) -> None:

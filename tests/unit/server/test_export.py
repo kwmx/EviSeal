@@ -37,7 +37,14 @@ from eviseal.core.results import CheckStatus
 from eviseal.server.config import Settings
 from eviseal.server.db.models.transfers import Transfer, TransferItem
 from eviseal.server.db.session import Database
-from eviseal.server.services import approvals, cases, custody_log, export, recipients
+from eviseal.server.services import (
+    approvals,
+    cases,
+    checkpoints,
+    custody_log,
+    export,
+    recipients,
+)
 from eviseal.server.services.context import Actor, RequestContext
 from eviseal.server.signing import server_key
 from eviseal.server.storage.evidence_store import open_evidence_store
@@ -152,7 +159,13 @@ def log_of(database: Database) -> list[CustodyEntry]:
 def released_files(settings: Settings) -> list[Path]:
     """Every file an export could have written: ZIPs, handoff copies and checkpoints."""
     folders = (settings.evidence_dir / "exports", settings.handoff_dir, settings.checkpoint_dir)
-    return [path for folder in folders if folder.exists() for path in folder.rglob("*.*")]
+    return [
+        path
+        for folder in folders
+        if folder.exists()
+        for path in folder.rglob("*")
+        if path.is_file()
+    ]
 
 
 def assert_nothing_released(database: Database, settings: Settings) -> None:
@@ -507,9 +520,9 @@ def test_a_failure_after_the_build_releases_nothing(
     approval_id = grant(database, server_settings, fixed_clock)
 
     def full_disk(*args: object) -> Path:
-        raise StorageError("Could not place the transfer in the handoff folder.")
+        raise StorageError("Could not stage the transfer for handoff.")
 
-    monkeypatch.setattr(export, "_place_in_handoff", full_disk)
+    monkeypatch.setattr(export, "_stage_handoff", full_disk)
     with pytest.raises(StorageError):
         run_export(
             database,
@@ -605,3 +618,65 @@ def test_case_members_list_the_recipients(
     ]
     with pytest.raises(AuthorizationError):
         recipients.list_recipients(database, act_as("outsider.one"), CASE)
+
+
+def test_nothing_is_visible_to_the_recipient_before_the_commit(
+    database: Database,
+    server_settings: Settings,
+    team: str,
+    act_as: ActAs,
+    fixed_clock: FixedClock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # While the export is still in its unit of work, the ZIP and the
+    # checkpoint are only staged; the recipient's folder and the case's
+    # checkpoint folder stay empty until the commit.
+    approval_id = grant(database, server_settings, fixed_clock)
+    seen: dict[str, list[Path]] = {}
+    real_issue = checkpoints.issue_checkpoint_in
+
+    def look_first(*args: object) -> Checkpoint:
+        recipient_folder = server_settings.handoff_dir / RECIPIENT
+        case_folder = server_settings.checkpoint_dir / CASE
+        seen["handoff"] = list(recipient_folder.glob("*")) if recipient_folder.exists() else []
+        seen["checkpoints"] = list(case_folder.glob("*")) if case_folder.exists() else []
+        return real_issue(*args)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(checkpoints, "issue_checkpoint_in", look_first)
+    result = run_export(
+        database,
+        server_settings,
+        act_as("investigator.one"),
+        [export.ExportItem(item_id=ITEM, version=1, approval_id=approval_id)],
+    )
+
+    assert seen == {"handoff": [], "checkpoints": []}
+    assert result.handoff_path.exists() and result.checkpoint_path.exists()
+    staging = server_settings.handoff_dir / export.STAGING_DIR
+    assert not any(staging.iterdir())
+
+
+def test_a_failure_after_staging_publishes_nothing(
+    database: Database,
+    server_settings: Settings,
+    team: str,
+    act_as: ActAs,
+    fixed_clock: FixedClock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The ZIP is already staged when the checkpoint cannot be signed: the
+    # staged copy goes, and the recipient never sees it.
+    approval_id = grant(database, server_settings, fixed_clock)
+
+    def no_checkpoint_key(*args: object) -> Checkpoint:
+        raise StorageError("The checkpoint key cannot be read.")
+
+    monkeypatch.setattr(checkpoints, "issue_checkpoint_in", no_checkpoint_key)
+    with pytest.raises(StorageError):
+        run_export(
+            database,
+            server_settings,
+            act_as("investigator.one"),
+            [export.ExportItem(item_id=ITEM, version=1, approval_id=approval_id)],
+        )
+    assert_nothing_released(database, server_settings)

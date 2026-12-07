@@ -109,10 +109,11 @@ The export actor picks items and names a recipient (A4 views 04 and 08). The pil
 2. Confirms the recipient is named for the case and may receive the full case log.
 3. Appends the export event and freezes the case log through that entry.
 4. Builds the package rows, signs the manifest with the member list, count, root and log tip, writes the ZIP into the evidence store's exports folder and hashes the finished file.
-5. Rechecks every grant and places a copy of the ZIP in `handoff/<recipient_id>/` under the data folder. The pilot simulates the folder's access restriction with owner-only permissions.
-6. Signs a checkpoint at the export entry and publishes it in `checkpoints/<case_id>/`, a separate folder.
+5. Rechecks every grant and stages a copy of the ZIP for the handoff folder.
+6. Signs a checkpoint at the export entry and stages it for `checkpoints/<case_id>/`, a separate folder.
+7. After the unit of work commits, publishes the checkpoint, then the ZIP into `handoff/<recipient_id>/` under the data folder, each by an atomic rename from a `.staging` folder no recipient reads. A recipient never sees a partial ZIP, or one whose export rolled back. The pilot simulates the handoff folder's access restriction with owner-only permissions.
 
-If any right is unconfirmed, the backend logs the refusal and releases no ZIP bytes: every file the export wrote is deleted and the export entry rolls back.
+If any right is unconfirmed, the backend logs the refusal and releases no ZIP bytes: every file the export wrote, staged copies included, is deleted and the export entry rolls back.
 
 ## Inside the companion CLI
 
