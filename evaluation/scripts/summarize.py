@@ -1,0 +1,348 @@
+"""Score the paired runs and compare the medians with the A4 targets.
+
+    python evaluation/scripts/summarize.py [--host windows]
+
+Reads evaluation/runs/ and writes evaluation/runs/summary-<host>.md and
+summary-<host>.json. Each ProofTrail run is read three ways (readers.py), so
+the tables show eviSeal, B0, B1 and B2 side by side (#46).
+
+For each stage, tool and reader (A4 Appendix B.4 and section 5.4): correct
+decisions out of the cases tested; false accepts over the cases expected Hold
+or Reject; false rejects over the cases expected Accept; unexpected holds;
+rejections of cases expected Hold. A scenario counts once: its decision when
+every repetition agrees, otherwise "varies", which is never correct and is
+listed. Unsupported cases, cases not run, early stops, verifier errors and
+setup failures are listed apart and never scored.
+
+Timings: the median verify time of each tool over the scenarios both ran, and
+the ratio against the target of at most 2x the baseline. The performance runs
+(perf_pairs.py) add intake, indexing, export and verify by input size, peak
+verifier memory and ZIP overhead. Budget misses are reported as they are.
+
+Owner: Saeed Alzahrani (@salza93), task SAE-8
+Design: A4 sections 5.2 to 5.4 and Appendix B.4, issue #46
+"""
+
+import argparse
+import statistics
+from collections import defaultdict
+from pathlib import Path
+from typing import Any, Final
+
+from common import RUNS, SCENARIOS_CSV, read_json, rows, write_json
+from readers import READERS, ProofTrailRun, read_report
+
+DECISION_BY_EXIT: Final = {0: "Accept", 3: "Hold", 4: "Reject"}
+RECEIPT_BY_EXIT: Final = {0: "Valid receipt", 4: "Invalid receipt"}
+# Catalogue outcomes of the release and retry stages, as decisions.
+EXPECTED_AS_DECISION: Final = {"Prior result": "Accept", "Reject conflict": "Reject"}
+TARGET_RATIO: Final = 2.0
+TARGET_INDEX_S: Final = 10.0
+TARGET_PEAK_KIB: Final = 256 * 1024
+TARGET_OVERHEAD_BYTES: Final = 64 * 1024
+VARIES: Final = "varies"
+
+
+def eviseal_decision(run: dict[str, Any], measure: dict[str, Any]) -> tuple[str | None, str]:
+    """EviSeal's decision for one run, or None with the reason it has none."""
+    if run.get("status") != "ran":
+        return None, str(run.get("status"))
+    code = measure.get("exit_code")
+    table = RECEIPT_BY_EXIT if run["stage"] == "receipt" else DECISION_BY_EXIT
+    if code in table:
+        return table[code], "ran"
+    return None, "verifier error"
+
+
+def prooftrail_decisions(
+    run: dict[str, Any], measure: dict[str, Any], folder: Path
+) -> dict[str, tuple[str | None, str]]:
+    """ProofTrail's decision under each reader, or None with the reason."""
+    if run.get("status") != "ran":
+        return {name: (None, str(run.get("status"))) for name in READERS}
+    if run["stage"] == "sender":
+        released = "Release blocked" if measure.get("exit_code") == 2 else "Released"
+        return dict.fromkeys(READERS, (released, "ran"))
+    pt_run = ProofTrailRun(
+        measure.get("exit_code"),
+        read_report(folder / "report.json"),
+        run.get("package_case"),
+        str(run.get("expected_case")),
+    )
+    decisions: dict[str, tuple[str | None, str]] = {}
+    for name, reader in READERS.items():
+        decision = reader(pt_run)
+        decisions[name] = (decision, "ran") if decision is not None else (None, "early stop")
+    return decisions
+
+
+def collect(host: str) -> dict[str, Any]:
+    """Every decision and timing, by scenario and by tool or reader."""
+    decisions: dict[tuple[str, str], dict[str, Any]] = {}
+    timings: dict[str, dict[str, list[float]]] = defaultdict(lambda: defaultdict(list))
+    peaks: dict[str, list[int]] = defaultdict(list)
+    for path in sorted(RUNS.glob(f"*/*/rep*/*/{host}/run.json")):
+        if path.parts[-6] == "pf":
+            continue
+        run = read_json(path)
+        folder = path.parent
+        measure = read_json(folder / "measure.json") if (folder / "measure.json").exists() else {}
+        if run["tool"] == "eviseal":
+            per_reader = {"eviSeal": eviseal_decision(run, measure)}
+        else:
+            per_reader = prooftrail_decisions(run, measure, folder)
+        for name, (decision, status) in per_reader.items():
+            entry = decisions.setdefault(
+                (run["scenario"], name),
+                {"stage": run["stage"], "expected": run["expected"], "runs": {}},
+            )
+            entry["runs"][run["rep"]] = decision if decision is not None else status
+        if run.get("status") == "ran" and measure.get("step") == "verify":
+            timings[run["scenario"]][run["tool"]].append(float(measure["wall_s"]))
+            if measure.get("max_rss_kb") is not None:
+                peaks[run["tool"]].append(int(measure["max_rss_kb"]))
+    return {"decisions": decisions, "timings": timings, "peaks": peaks}
+
+
+def scenario_result(runs: dict[int, str]) -> str:
+    """The scenario's single result: the agreed value, or VARIES."""
+    values = set(runs.values())
+    return values.pop() if len(values) == 1 else VARIES
+
+
+SCORED_STATUSES: Final = {"Accept", "Hold", "Reject", "Valid receipt", "Invalid receipt"}
+SCORED_STATUSES_SENDER: Final = {"Release blocked", "Released"}
+
+
+def score(
+    decisions: dict[tuple[str, str], dict[str, Any]], groups: dict[str, str]
+) -> dict[str, Any]:
+    """Scores and lists per stage and per tool or reader."""
+    table: dict[str, dict[str, dict[str, Any]]] = defaultdict(dict)
+    for (scenario, name), entry in sorted(decisions.items()):
+        stage = entry["stage"]
+        expected = EXPECTED_AS_DECISION.get(entry["expected"], entry["expected"])
+        result = scenario_result(entry["runs"])
+        bucket = table[stage].setdefault(
+            name,
+            {
+                "tested": 0,
+                "correct": 0,
+                "expected_hold_or_reject": 0,
+                "false_accepts": [],
+                "expected_accept": 0,
+                "false_rejects": [],
+                "unexpected_holds": [],
+                "held_cases_rejected": [],
+                "varies": [],
+                "by_group": defaultdict(lambda: [0, 0]),
+                "not_scored": defaultdict(list),
+                "rows": [],
+            },
+        )
+        bucket["rows"].append((scenario, entry["expected"], result))
+        decided = result in SCORED_STATUSES | SCORED_STATUSES_SENDER or result == VARIES
+        if not decided:
+            bucket["not_scored"][result].append(scenario)
+            continue
+        bucket["tested"] += 1
+        group = groups.get(scenario, stage)
+        bucket["by_group"][group][1] += 1
+        if result == expected:
+            bucket["correct"] += 1
+            bucket["by_group"][group][0] += 1
+        if result == VARIES:
+            bucket["varies"].append(scenario)
+        if expected in {"Hold", "Reject"}:
+            bucket["expected_hold_or_reject"] += 1
+            if result == "Accept":
+                bucket["false_accepts"].append(scenario)
+        if expected == "Accept":
+            bucket["expected_accept"] += 1
+            if result == "Reject":
+                bucket["false_rejects"].append(scenario)
+        if expected in {"Accept", "Reject"} and result == "Hold":
+            bucket["unexpected_holds"].append(scenario)
+        if expected == "Hold" and result == "Reject":
+            bucket["held_cases_rejected"].append(scenario)
+    return table
+
+
+def timing_summary(collected: dict[str, Any]) -> dict[str, Any]:
+    """Median verify times over the scenarios both tools ran, and peak memory."""
+    paired = [
+        scenario
+        for scenario, tools in collected["timings"].items()
+        if tools.get("eviseal") and tools.get("prooftrail")
+    ]
+    medians = {}
+    for tool in ("eviseal", "prooftrail"):
+        values = [v for s in paired for v in collected["timings"][s][tool]]
+        medians[tool] = statistics.median(values) if values else None
+    ratio = (
+        medians["eviseal"] / medians["prooftrail"]
+        if medians["eviseal"] and medians["prooftrail"]
+        else None
+    )
+    peak = {tool: max(values) for tool, values in collected["peaks"].items() if values}
+    return {
+        "paired_scenarios": sorted(paired),
+        "verify_median_s": medians,
+        "verify_ratio": ratio,
+        "verify_ratio_target": TARGET_RATIO,
+        "verify_ratio_met": ratio is not None and ratio <= TARGET_RATIO,
+        "peak_verifier_kib": peak,
+        "peak_target_kib": TARGET_PEAK_KIB,
+        "peak_met": peak.get("eviseal") is not None and peak["eviseal"] <= TARGET_PEAK_KIB,
+    }
+
+
+def perf_summary(host: str) -> dict[str, Any]:
+    """Medians per input size, tool and phase from the performance runs."""
+    phases: dict[str, dict[str, dict[str, list[float]]]] = defaultdict(
+        lambda: defaultdict(lambda: defaultdict(list))
+    )
+    extra: dict[str, dict[str, dict[str, list[float]]]] = defaultdict(
+        lambda: defaultdict(lambda: defaultdict(list))
+    )
+    for path in sorted((RUNS / "pf").glob(f"*/rep*/*/{host}/measure.json")):
+        label, tool = path.parts[-5], path.parts[-3]
+        measure = read_json(path)
+        for phase, values in measure.get("phases", {}).items():
+            if values.get("exit_code", 0) == 0:
+                phases[label][tool][phase].append(float(values["wall_s"]))
+                if phase == "verify" and values.get("max_rss_kb") is not None:
+                    extra[label][tool]["verify_peak_kib"].append(float(values["max_rss_kb"]))
+        for key in ("zip_overhead_bytes", "zip_bytes"):
+            if measure.get(key) is not None:
+                extra[label][tool][key].append(float(measure[key]))
+    result: dict[str, Any] = {}
+    for label, tools in phases.items():
+        result[label] = {}
+        for tool, by_phase in tools.items():
+            row = {phase: statistics.median(v) for phase, v in by_phase.items()}
+            row |= {key: statistics.median(v) for key, v in extra[label][tool].items()}
+            row["runs"] = max((len(v) for v in by_phase.values()), default=0)
+            result[label][tool] = row
+    return result
+
+
+def perf_checks(perf: dict[str, Any]) -> list[str]:
+    """One line per A4 performance target and input size, met or missed."""
+    pairs = {"intake": "acquire", "export": "export", "verify": "verify"}
+    lines = []
+    for label, tools in sorted(perf.items()):
+        ours, base = tools.get("eviseal", {}), tools.get("prooftrail", {})
+        for phase, baseline_phase in pairs.items():
+            if phase in ours and baseline_phase in base and base[baseline_phase] > 0:
+                ratio = ours[phase] / base[baseline_phase]
+                met = "met" if ratio <= TARGET_RATIO else "MISSED"
+                lines.append(
+                    f"- {label} {phase}: {ours[phase]:.3f} s against {base[baseline_phase]:.3f} s, "
+                    f"{ratio:.1f}x (target at most {TARGET_RATIO:g}x): {met}"
+                )
+        if "indexing" in ours:
+            met = "met" if ours["indexing"] <= TARGET_INDEX_S else "MISSED"
+            lines.append(f"- {label} indexing: {ours['indexing']:.3f} s (target 10 s): {met}")
+        if "receipt_signing" in ours:
+            signing = ours["receipt_signing"] * 1000
+            lines.append(f"- {label} receipt signing: {signing:.2f} ms (no target)")
+        if "verify_peak_kib" in ours:
+            met = "met" if ours["verify_peak_kib"] <= TARGET_PEAK_KIB else "MISSED"
+            lines.append(
+                f"- {label} peak verifier memory: {ours['verify_peak_kib'] / 1024:.1f} MiB "
+                f"(target 256 MiB): {met}"
+            )
+        if "zip_overhead_bytes" in ours:
+            met = "met" if ours["zip_overhead_bytes"] <= TARGET_OVERHEAD_BYTES else "MISSED"
+            lines.append(
+                f"- {label} ZIP overhead: {ours['zip_overhead_bytes']:,.0f} bytes "
+                f"(target 64 KiB): {met}"
+            )
+    return lines
+
+
+def markdown(host: str, table: dict[str, Any], timing: dict[str, Any], perf: dict[str, Any]) -> str:
+    """The summary as Markdown for the report."""
+    out = [f"# SAE-8 paired runs: {host}", ""]
+    for stage, tools in sorted(table.items()):
+        out += [f"## Stage: {stage}", ""]
+        out += [
+            "| Tool or reader | Correct | False accepts | False rejects | Unexpected holds "
+            "| Held cases rejected | Varies |",
+            "| --- | --- | --- | --- | --- | --- | --- |",
+        ]
+        for name, b in tools.items():
+            out.append(
+                f"| {name} | {b['correct']} of {b['tested']} "
+                f"| {len(b['false_accepts'])} of {b['expected_hold_or_reject']} "
+                f"| {len(b['false_rejects'])} of {b['expected_accept']} "
+                f"| {len(b['unexpected_holds'])} | {len(b['held_cases_rejected'])} "
+                f"| {len(b['varies'])} |"
+            )
+        out.append("")
+        for name, b in tools.items():
+            details = [
+                f"{label}: {', '.join(cases)}"
+                for label, cases in (
+                    ("false accepts", b["false_accepts"]),
+                    ("false rejects", b["false_rejects"]),
+                    ("unexpected holds", b["unexpected_holds"]),
+                    ("held cases rejected", b["held_cases_rejected"]),
+                    ("varies", b["varies"]),
+                    *sorted(b["not_scored"].items()),
+                )
+                if cases
+            ]
+            if details:
+                out.append(f"- {name}: " + "; ".join(details))
+        out.append("")
+    out += ["## Verify time and memory", ""]
+    medians = timing["verify_median_s"]
+    if timing["verify_ratio"] is not None:
+        met = "met" if timing["verify_ratio_met"] else "MISSED"
+        out.append(
+            f"- Median verify time over {len(timing['paired_scenarios'])} paired scenarios: "
+            f"eviSeal {medians['eviseal']:.3f} s, ProofTrail {medians['prooftrail']:.3f} s, "
+            f"{timing['verify_ratio']:.1f}x (target at most {TARGET_RATIO:g}x): {met}"
+        )
+    for tool, peak in sorted(timing["peak_verifier_kib"].items()):
+        out.append(f"- Peak verifier memory, {tool}: {peak / 1024:.1f} MiB")
+    out.append("")
+    if perf:
+        out += ["## Performance runs (medians)", "", *perf_checks(perf), ""]
+    return "\n".join(out)
+
+
+def main() -> None:
+    """Write the summary for one host."""
+    parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
+    parser.add_argument("--host", default="windows")
+    host = parser.parse_args().host
+    groups = {row["id"]: row["group"] for row in rows(SCENARIOS_CSV)}
+    collected = collect(host)
+    table = score(collected["decisions"], groups)
+    timing = timing_summary(collected)
+    perf = perf_summary(host)
+    text = markdown(host, table, timing, perf)
+    (RUNS / f"summary-{host}.md").write_text(text, encoding="utf-8", newline="\n")
+    write_json(
+        RUNS / f"summary-{host}.json",
+        {
+            "scores": {
+                stage: {
+                    name: {k: v for k, v in b.items() if k not in {"by_group", "not_scored"}}
+                    | {"by_group": dict(b["by_group"]), "not_scored": dict(b["not_scored"])}
+                    for name, b in tools.items()
+                }
+                for stage, tools in table.items()
+            },
+            "timing": timing,
+            "performance": perf,
+        },
+    )
+    print(text)
+
+
+if __name__ == "__main__":
+    main()
