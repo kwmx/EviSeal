@@ -663,7 +663,9 @@ def test_the_live_roster_reads_the_case_assignments(database: Database, team: st
         roster = approvals.case_roster(session, CASE)
     assert roster.leaders == {"leader.one", "leader.two"}
     assert roster.investigators == {"investigator.one"}
-    assert roster.export_actors == frozenset()
+    # No export role in the pilot: investigators and team leads may export,
+    # each under export grants that name them.
+    assert roster.export_actors == {"investigator.one", "leader.one", "leader.two"}
 
 
 # --- Decisions: refusals, removed people and tampering ------------------------

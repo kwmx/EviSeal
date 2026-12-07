@@ -301,3 +301,17 @@ def test_uploads_cleanup_reports_how_many_were_removed(
 ) -> None:
     assert main(["uploads", "cleanup"]) == 0
     assert "Removed 0 expired upload session(s)." in capsys.readouterr().out
+
+
+def test_an_administrator_names_a_recipient(
+    migrated: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main(["cases", "create", "--case-id", "case-001", "--title", "Pilot case"]) == 0
+    add = ["recipients", "add", "--case-id", "case-001", "--name", "Receiving team"]
+    assert main([*add, "--recipient-id", "receiving-team", "--full-log"]) == 0
+    assert main([*add, "--recipient-id", "summary-team"]) == 0
+    output = capsys.readouterr().out
+    assert "Named recipient receiving-team for case case-001, with the full log." in output
+    assert "Named recipient summary-team for case case-001, without the full log." in output
+    # Naming the same recipient twice is refused.
+    assert main([*add, "--recipient-id", "receiving-team"]) == 1

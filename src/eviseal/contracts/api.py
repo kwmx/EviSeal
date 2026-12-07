@@ -216,3 +216,58 @@ class DownloadCreate(ApiModel):
 # signed intake certificate), so the client can check what it saved.
 RELEASE_ID_HEADER: Final = "X-Eviseal-Release-Id"
 CONTENT_SHA256_HEADER: Final = "X-Eviseal-Content-SHA256"
+
+
+# Most item versions one export may carry.
+MAX_EXPORT_ITEMS: Final = 100
+
+
+class RecipientSummary(ApiModel):
+    """A receiving team a case's exports may go to."""
+
+    recipient_id: str
+    name: str
+    full_log_allowed: bool
+
+
+class RecipientListResponse(ApiModel):
+    """Reply from GET /api/v1/cases/<case_id>/recipients."""
+
+    recipients: list[RecipientSummary]
+
+
+class ExportItemCreate(ApiModel):
+    """One item version to export, with the caller's export grant for it."""
+
+    item_id: str = Field(min_length=1, max_length=128)
+    version: int = Field(ge=1, le=MAX_ITEM_VERSION, strict=True)
+    approval_id: str = Field(min_length=1, max_length=128)
+
+
+class ExportCreate(ApiModel):
+    """Body of POST /api/v1/cases/<case_id>/exports."""
+
+    recipient_id: str = Field(min_length=1, max_length=128)
+    items: list[ExportItemCreate] = Field(min_length=1, max_length=MAX_EXPORT_ITEMS)
+
+
+class ExportResponse(ApiModel):
+    """Reply to a released export.
+
+    ``export_entry`` is the custody entry the log was frozen at; the manifest
+    signs the log through it. ``handoff_location`` is where the ZIP was placed,
+    relative to the server's data folder. ``checkpoint`` signs the log at the
+    export entry; deliver it apart from the ZIP, using
+    ``codec.canonicalize(checkpoint)`` for the bytes.
+    """
+
+    transfer_id: str
+    case_id: str
+    recipient_id: str
+    export_actor: str
+    zip_sha256: str
+    zip_length: int
+    member_count: int
+    export_entry: int
+    handoff_location: str
+    checkpoint: Checkpoint
