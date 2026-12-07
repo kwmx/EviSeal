@@ -37,8 +37,8 @@ import time
 import unicodedata
 import zipfile
 import zlib
-from collections.abc import Buffer, Callable
-from dataclasses import dataclass
+from collections.abc import Buffer, Callable, Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Annotated, BinaryIO, Final
 
@@ -165,11 +165,14 @@ class Screened:
         result: The archive_screen row for the report.
         observed: One row per member, in central directory order. Empty
             unless the screen passed.
+        locations: Where each member's data starts, by name, for read_member.
+            Empty unless the screen passed.
     """
 
     frozen: Frozen
     result: CheckResult
     observed: tuple[ObservedFile, ...]
+    locations: Mapping[str, "_Location"] = field(default_factory=dict, repr=False)
 
 
 def screen_zip(
@@ -277,7 +280,7 @@ def screen(frozen: Frozen, limits: ZipLimits, *, clock: Clock = time.monotonic) 
     deadline = _Deadline(frozen.deadline, limits.max_screen_seconds, clock)
     try:
         with frozen.path.open("rb") as handle:
-            observed = _screen(handle, frozen.size, limits, deadline)
+            observed, locations = _screen(handle, frozen.size, limits, deadline)
     except _UnsafeZipError as found:
         return Screened(frozen, CheckResult.failed(SCREEN_CHECK, found.reason, found.message), ())
     except OSError as exc:
@@ -285,7 +288,44 @@ def screen(frozen: Frozen, limits: ZipLimits, *, clock: Clock = time.monotonic) 
             f"The frozen copy {frozen.path} cannot be read: {exc.strerror}."
         ) from exc
     message = f"All {len(observed)} members passed the archive screen."
-    return Screened(frozen, CheckResult.verified(SCREEN_CHECK, message), observed)
+    return Screened(frozen, CheckResult.verified(SCREEN_CHECK, message), observed, locations)
+
+
+def read_member(screened: Screened, path: str) -> bytes | None:
+    """Return the bytes of one record member of a screened ZIP, or None if it has none.
+
+    The member is read back through the screen's own reader, so it never
+    expands past its declared size, and the screen already held it to its
+    record cap. Exhibits are never read into memory: only paths with a record
+    cap (package.record_cap) are allowed. The time limit does not apply here,
+    because it ends with the screen's last ObservedFile row.
+
+    Raises:
+        ValueError: If ``path`` is not a record member path, which is a bug in
+            the caller.
+        StorageError: If the frozen copy cannot be read, or no longer reads as
+            it did during the screen.
+    """
+    cap = package.record_cap(path)
+    if cap is None:
+        raise ValueError(f"{path} is not a record member.")
+    location = screened.locations.get(path)
+    if location is None:
+        return None
+    deadline = _Deadline(float("inf"), 0, time.monotonic)
+    try:
+        with screened.frozen.path.open("rb") as handle:
+            reader = _MemberReader(handle, location.member, location.start, deadline)
+            data = io.BufferedReader(reader, CHUNK_BYTES).read(cap + 1)
+    except OSError as exc:
+        raise StorageError(
+            f"The frozen copy {screened.frozen.path} cannot be read: {exc.strerror}."
+        ) from exc
+    except _UnsafeZipError as exc:
+        raise StorageError("The frozen copy changed after the screen.") from exc
+    if len(data) > cap:
+        raise StorageError("The frozen copy changed after the screen.")
+    return data
 
 
 # ---------------------------------------------------------------------------
@@ -348,10 +388,18 @@ class _Member:
         return self.info.orig_filename
 
 
+@dataclass(frozen=True)
+class _Location:
+    """A screened member and where its data starts in the frozen copy."""
+
+    member: _Member
+    start: int
+
+
 def _screen(
     handle: BinaryIO, size: int, limits: ZipLimits, deadline: _Deadline
-) -> tuple[ObservedFile, ...]:
-    """Run every step on the open frozen copy and return the observed rows."""
+) -> tuple[tuple[ObservedFile, ...], dict[str, _Location]]:
+    """Run every step on the open frozen copy; return the observed rows and locations."""
     end = _read_end(handle, size)
     _check_end(end, limits)
     members = _read_directory(handle, end)
@@ -361,7 +409,8 @@ def _screen(
     for member in members:
         deadline.check()
         observed.append(_measure(handle, member, starts[member.position], deadline))
-    return tuple(observed)
+    locations = {member.name: _Location(member, starts[member.position]) for member in members}
+    return tuple(observed), locations
 
 
 def _read_end(handle: BinaryIO, size: int) -> _End:

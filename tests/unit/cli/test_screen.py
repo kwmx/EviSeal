@@ -81,6 +81,7 @@ def build_zip(
     comment: bytes = b"",
     after: bytes = b"",
     declared_count: int | None = None,
+    declared_comment: int | None = None,
 ) -> bytes:
     """Write a ZIP by hand, so a test can break any single field."""
     out = bytearray(before)
@@ -136,9 +137,10 @@ def build_zip(
         directory += entry.name + entry.extra
     count = len(entries) if declared_count is None else declared_count
     directory_offset = len(out)
+    comment_length = len(comment) if declared_comment is None else declared_comment
     out += directory + after_directory
     out += END.pack(
-        b"PK\x05\x06", 0, 0, count, count, len(directory), directory_offset, len(comment)
+        b"PK\x05\x06", 0, 0, count, count, len(directory), directory_offset, comment_length
     )
     return bytes(out + comment + after)
 
@@ -452,6 +454,11 @@ def test_an_unsafe_member_is_s1(tmp_path: Path, change: dict[str, Any], message:
         ),
         pytest.param({"after": b"junk"}, "4 bytes after its end record", id="after-end"),
         pytest.param({"comment": b"hello"}, "archive comment", id="comment"),
+        pytest.param(
+            {"declared_comment": 5},
+            "declares an archive comment that is not there",
+            id="declared-comment-missing",
+        ),
         pytest.param({"declared_count": 1}, "end record says 1", id="count-mismatch"),
     ],
 )
@@ -643,3 +650,35 @@ def test_default_limits_follow_docs_security() -> None:
 def test_a_limit_must_be_a_positive_integer(value: object) -> None:
     with pytest.raises(ValidationError):
         ZipLimits.model_validate(DEFAULT_ZIP_LIMITS.model_dump() | {"max_entries": value})
+
+
+# ---------------------------------------------------------------------------
+# Reading record members back
+# ---------------------------------------------------------------------------
+
+
+def test_read_member_returns_a_record_member_as_stored(tmp_path: Path) -> None:
+    n1 = build_n1(tmp_path)
+    screened = run(tmp_path, n1.zip_path.read_bytes())
+    with zipfile.ZipFile(n1.zip_path) as source:
+        for path in (package.MANIFEST_PATH, package.CUSTODY_LOG_PATH):
+            assert screen.read_member(screened, path) == source.read(path)
+
+
+def test_read_member_returns_none_for_a_record_the_zip_lacks(tmp_path: Path) -> None:
+    screened = run(tmp_path, build_n1(tmp_path).zip_path.read_bytes())
+    assert screen.read_member(screened, package.approval_path("approval-999")) is None
+
+
+def test_read_member_refuses_an_exhibit_path(tmp_path: Path) -> None:
+    n1 = build_n1(tmp_path)
+    screened = run(tmp_path, n1.zip_path.read_bytes())
+    exhibit = next(row.path for row in n1.package.manifest.members if row.item_id is not None)
+    with pytest.raises(ValueError, match="not a record member"):
+        screen.read_member(screened, exhibit)
+
+
+def test_read_member_finds_nothing_after_a_failed_screen(tmp_path: Path) -> None:
+    screened = run(tmp_path, build_n1(tmp_path).zip_path.read_bytes() + b"junk")
+    assert screened.result.status == CheckStatus.FAILED
+    assert screen.read_member(screened, package.MANIFEST_PATH) is None

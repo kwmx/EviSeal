@@ -23,12 +23,14 @@ from eviseal.cli.store import (
     ARCHIVES_FOLDER,
     DATABASE_NAME,
     INCOMING_FOLDER,
+    RECEIPT_FILE,
+    REPORT_FILE,
     Attempt,
     CommitRefusedError,
     ReceiverStore,
 )
 from eviseal.core import codec
-from eviseal.core.errors import StorageError
+from eviseal.core.errors import ConflictError, StorageError
 from eviseal.core.keys import KeyRole
 from eviseal.core.records import Checkpoint
 from eviseal.core.results import Decision
@@ -363,6 +365,16 @@ def test_a_commit_that_does_not_hold_together_is_a_bug(
     broken = dataclasses.replace(commit, **change)
     with pytest.raises(ValueError):
         store.commit(broken)
+
+
+def test_publish_writes_the_committed_report_and_receipt_once(store: ReceiverStore) -> None:
+    commit = commit_run(store)
+    folder = store.publish(commit)
+    assert folder == store.published_folder(commit.attempt.attempt_id)
+    assert (folder / REPORT_FILE).read_bytes() == codec.canonicalize(commit.report)
+    assert (folder / RECEIPT_FILE).read_bytes() == codec.canonicalize(commit.receipt)
+    with pytest.raises(ConflictError):
+        store.publish(commit)
 
 
 def test_an_attempt_path_is_inside_incoming(store: ReceiverStore) -> None:
