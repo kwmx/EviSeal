@@ -418,8 +418,15 @@ def action_badge_html(action: GrantAction) -> str:
 
 
 def request_status_html(status: str) -> str:
-    """Return the badge for a request's status."""
-    return _STATUS_HTML[status]
+    """Return the badge for a request's status.
+
+    A status this screen doesn't know yet shows as a plain badge with the
+    word itself, so a newer backend never puts a stack trace on screen.
+    """
+    known = _STATUS_HTML.get(status)
+    if known is not None:
+        return known
+    return f'<span class="es-badge es-badge--plain">{escape(status)}</span>'
 
 
 def request_item_label(item: ItemVersionView) -> str:

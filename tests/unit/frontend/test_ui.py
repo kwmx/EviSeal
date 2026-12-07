@@ -483,3 +483,9 @@ def test_request_text_is_escaped(markup: Callable[[ItemRequestView], str]) -> No
     assert "<script" not in html
     assert "<img" not in html
     assert "&lt;script&gt;" in html
+
+
+def test_an_unknown_request_status_shows_as_a_plain_escaped_badge() -> None:
+    html = ui.request_status_html("<b>expired</b>")
+
+    assert html == '<span class="es-badge es-badge--plain">&lt;b&gt;expired&lt;/b&gt;</span>'
