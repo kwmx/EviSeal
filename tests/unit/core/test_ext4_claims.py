@@ -58,6 +58,17 @@ def test_an_exhibit_that_is_not_the_claimed_file_fails(image: SignedImage) -> No
     assert outcome(result) == (CheckStatus.FAILED, "claim_mismatch")
 
 
+def test_a_mismatch_with_the_longest_path_still_gives_a_result(image: SignedImage) -> None:
+    # A manifest path may be 4,096 characters, far past a result message's limit.
+    long_path = "exhibits/" + "a" * (4096 - len("exhibits/"))
+    copy = ObservedFile(path=long_path, size=CLAIM.size, sha256="0f" * 32)
+
+    result = ext4.check_claim(CLAIM, image.inventory, copy, image.certificate)
+
+    assert outcome(result) == (CheckStatus.FAILED, "claim_mismatch")
+    assert long_path not in result.message
+
+
 def test_an_inventory_of_another_item_fails(image: SignedImage) -> None:
     claim = CLAIM.model_copy(update={"source_item_id": "item-other"})
 

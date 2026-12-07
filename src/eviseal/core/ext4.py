@@ -458,13 +458,15 @@ def check_claim(
         ok                  the path is listed with these bytes (N3; I4 for
                             one of several hard-link paths)
     """
+    source = f"item {claim.source_item_id} v{claim.source_version}"
     if copy.size != claim.size or copy.sha256 != claim.sha256:
+        # A manifest path can run to 4,096 characters, past the limit on a
+        # result message, so the exhibit is named by the item it came from.
         return CheckResult.failed(
             CLAIM_CHECK,
             "claim_mismatch",
-            f"Exhibit {copy.path} is not the file its extraction claim describes.",
+            f"The exhibit is not the file its extraction claim from {source} describes.",
         )
-    source = f"item {claim.source_item_id} v{claim.source_version}"
     if (inventory.item_id, inventory.version) != (claim.source_item_id, claim.source_version):
         return CheckResult.failed(
             CLAIM_CHECK,
@@ -540,7 +542,7 @@ def _match_path(
 ) -> CheckResult:
     """Compare the claimed path and bytes with the rows (I1a, I1b, I2, I3, N3, I4)."""
     listed = next((row for row in files if row.path == claim.path), None)
-    if listed is not None and listed.file_type is FileType.SYMLINK:
+    if listed is not None and listed.file_type == FileType.SYMLINK:
         return CheckResult.inconclusive(
             CLAIM_CHECK,
             "I1b",
@@ -559,7 +561,7 @@ def _match_path(
         return CheckResult.verified(
             CLAIM_CHECK, f"The claimed file matches its inventory row in {source}{shared}."
         )
-    if coverage is not Coverage.COMPLETE:
+    if coverage != Coverage.COMPLETE:
         known = "unknown" if coverage is None else str(coverage)
         return CheckResult.inconclusive(
             CLAIM_CHECK,
