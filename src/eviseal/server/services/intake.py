@@ -272,6 +272,14 @@ def register_item(
     return IntakeResult(item=view, certificate=certificate, inventory=inventory)
 
 
+@dataclass(frozen=True)
+class ItemVersionDetail:
+    """One stored item version and the intake certificate signed for it."""
+
+    item: ItemVersionView
+    certificate: IntakeCertificate
+
+
 def list_items(db: Database, ctx: RequestContext, case_id: str) -> list[ItemVersionView]:
     """Return every stored item version of the case, oldest intake first.
 
@@ -286,14 +294,7 @@ def list_items(db: Database, ctx: RequestContext, case_id: str) -> list[ItemVers
     """
     approvals.check_identifier(case_id, "Case")
     with db.scope() as session:
-        roles = roles_on_case(session, ctx.actor.username, case_id)
-        if not roles & LIST_ROLES:
-            logger.warning(
-                "Refused: %s tried to list the items of case %s.", ctx.actor.username, case_id
-            )
-            if not roles:
-                raise AuthorizationError(f"You are not assigned to case {case_id}.")
-            raise AuthorizationError("An administrator has no access to a case's evidence.")
+        _check_can_see_items(session, ctx, case_id, "list the items of")
         rows = session.scalars(
             select(EvidenceItemVersion)
             .where(EvidenceItemVersion.case_id == case_id)
@@ -304,6 +305,44 @@ def list_items(db: Database, ctx: RequestContext, case_id: str) -> list[ItemVers
             )
         ).all()
         return [_view(row) for row in rows]
+
+
+def get_item_version(
+    db: Database, ctx: RequestContext, case_id: str, item_id: str, version: int
+) -> ItemVersionDetail:
+    """Return one item version and its signed intake certificate.
+
+    The same people who may list the case's items may see this. The
+    certificate binds only what intake measured: size, hash, coverage and
+    the index's root. It gives no access to the content, and the inventory's
+    file list is not part of it.
+
+    Raises:
+        InvalidRequestError: If an ID or the version is malformed.
+        AuthorizationError: If the caller may not list the case's items.
+        NotFoundError: If the case has no such item version.
+    """
+    approvals.check_identifier(case_id, "Case")
+    approvals.check_identifier(item_id, "Item")
+    approvals.check_version(version)
+    with db.scope() as session:
+        _check_can_see_items(session, ctx, case_id, "open an item of")
+        row = session.get(EvidenceItemVersion, (case_id, item_id, version))
+        if row is None:
+            raise NotFoundError(f"Case {case_id} has no item {item_id} version {version}.")
+        certificate = codec.parse_record(row.certificate_json.encode("utf-8"), IntakeCertificate)
+        return ItemVersionDetail(item=_view(row), certificate=certificate)
+
+
+def _check_can_see_items(session: Session, ctx: RequestContext, case_id: str, attempt: str) -> None:
+    """Refuse, and log, a caller who holds no role on the case that sees its items."""
+    roles = roles_on_case(session, ctx.actor.username, case_id)
+    if roles & LIST_ROLES:
+        return
+    logger.warning("Refused: %s tried to %s case %s.", ctx.actor.username, attempt, case_id)
+    if not roles:
+        raise AuthorizationError(f"You are not assigned to case {case_id}.")
+    raise AuthorizationError("An administrator has no access to a case's evidence.")
 
 
 def new_item_id() -> str:

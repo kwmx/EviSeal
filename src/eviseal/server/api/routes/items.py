@@ -4,9 +4,12 @@
         Register the caller's finished upload as a new item (intake).
     GET  /api/v1/cases/<case_id>/items
         List the case's stored item versions.
+    GET  /api/v1/cases/<case_id>/items/<item_id>/versions/<version>
+        One item version and its signed intake certificate.
 
 Only a seizing officer on the case may register, and only their own upload.
-Seizing officers, investigators and team leads on the case may list. The rules
+Seizing officers, investigators and team leads on the case may list items and
+open one. The rules
 live in eviseal.server.services.intake.
 
 Owner: Adel Alrashdi (@adel14saad), task ADL-2
@@ -20,6 +23,7 @@ from eviseal.contracts.api import (
     IntakeResponse,
     ItemCreate,
     ItemListResponse,
+    ItemVersionDetail,
     ItemVersionView,
 )
 from eviseal.core.clock import format_timestamp
@@ -56,6 +60,15 @@ def list_items(case_id: str, ctx: ContextDep, db: DatabaseDep) -> ItemListRespon
     return ItemListResponse(
         items=[_to_contract(view) for view in intake.list_items(db, ctx, case_id)]
     )
+
+
+@router.get("/{case_id}/items/{item_id}/versions/{version}")
+def get_item_version(
+    case_id: str, item_id: str, version: int, ctx: ContextDep, db: DatabaseDep
+) -> ItemVersionDetail:
+    """Return one item version and its signed intake certificate, never its content."""
+    detail = intake.get_item_version(db, ctx, case_id, item_id, version)
+    return ItemVersionDetail(item=_to_contract(detail.item), certificate=detail.certificate)
 
 
 def _to_contract(view: intake.ItemVersionView) -> ItemVersionView:

@@ -585,6 +585,59 @@ def test_someone_off_the_case_cannot_list(
         intake.list_items(database, admin_ctx, CASE)
 
 
+@pytest.mark.parametrize("username", ["officer.one", "investigator.one", "leader.one"])
+def test_the_case_team_can_open_an_item_version(
+    database: Database,
+    settings: Settings,
+    officer: RequestContext,
+    fixed_clock: FixedClock,
+    username: str,
+) -> None:
+    registered = register(database, settings, officer, finished_upload(database, officer, settings))
+
+    detail = intake.get_item_version(
+        database, as_user(fixed_clock, username), CASE, registered.item.item_id, 1
+    )
+
+    assert detail.item == registered.item
+    assert detail.certificate == registered.certificate
+
+
+def test_opening_an_item_off_the_case_is_refused(
+    database: Database,
+    settings: Settings,
+    officer: RequestContext,
+    create_user: CreateUser,
+    fixed_clock: FixedClock,
+    admin_ctx: RequestContext,
+) -> None:
+    registered = register(database, settings, officer, finished_upload(database, officer, settings))
+    create_user("outsider.one")
+
+    for ctx in (as_user(fixed_clock, "outsider.one"), admin_ctx):
+        with pytest.raises(AuthorizationError):
+            intake.get_item_version(database, ctx, CASE, registered.item.item_id, 1)
+
+
+def test_an_unknown_item_version_is_not_found(
+    database: Database, settings: Settings, officer: RequestContext
+) -> None:
+    registered = register(database, settings, officer, finished_upload(database, officer, settings))
+
+    with pytest.raises(NotFoundError):
+        intake.get_item_version(database, officer, CASE, registered.item.item_id, 2)
+    with pytest.raises(NotFoundError):
+        intake.get_item_version(database, officer, CASE, "item-0000000000ff", 1)
+
+
+@pytest.mark.parametrize(("item_id", "version"), [("-not-an-id", 1), ("item-0000000000ff", 0)])
+def test_a_malformed_item_or_version_is_refused(
+    database: Database, officer: RequestContext, item_id: str, version: int
+) -> None:
+    with pytest.raises(InvalidRequestError):
+        intake.get_item_version(database, officer, CASE, item_id, version)
+
+
 # --- indexing after intake (ADL-3) -------------------------------------------
 
 SYNTHETIC_IMAGE = (

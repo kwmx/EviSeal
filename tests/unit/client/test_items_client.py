@@ -82,3 +82,22 @@ def test_items_lists_the_case() -> None:
         items = client.items("case-001")
 
     assert [item.item_id for item in items] == ["item-0123456789ab"]
+
+
+def test_item_version_asks_for_one_version_and_parses_the_certificate() -> None:
+    signed = certificate()
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        body = {"item": ITEM, "certificate": json.loads(codec.canonicalize(signed))}
+        return httpx.Response(200, json=body)
+
+    with EvisealClient("http://backend.test", transport=httpx.MockTransport(handler)) as client:
+        reply = client.item_version("case-001", "item-0000000000a1", 2)
+
+    assert (seen[0].method, seen[0].url.path) == (
+        "GET",
+        "/api/v1/cases/case-001/items/item-0000000000a1/versions/2",
+    )
+    assert reply.certificate == signed
