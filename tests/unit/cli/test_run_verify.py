@@ -13,7 +13,6 @@ Design: A4 views 05, 06 and 09, docs/records.md (checks in a report, CLI exit co
 import dataclasses
 import zipfile
 from pathlib import Path
-from typing import Final
 
 import pytest
 
@@ -23,28 +22,22 @@ from eviseal.cli.report import NOT_REACHED
 from eviseal.cli.screen import Screened
 from eviseal.cli.store import INCOMING_FOLDER, RECEIPT_FILE, REPORT_FILE, ReceiverStore
 from eviseal.cli.verifier import RECEIVER_KEY_PASSPHRASE_ENV
-from eviseal.core import codec, ext4, package
+from eviseal.core import codec, package
 from eviseal.core.errors import SigningError, StorageError, UnsafeInputError
-from eviseal.core.records import (
-    FileEntry,
-    FileType,
-    IntakeCertificate,
-    Manifest,
-    Receipt,
-)
+from eviseal.core.records import Receipt
 from eviseal.core.results import CheckStatus, Decision, ExitCode
 from eviseal.server.services.packaging import build_package
-from support.image_claims import DFR15_ROWS, SignedImage, claim_for, signed_image
+from support.image_claims import signed_image
 from support.policies import (
     RECEIVER_PASSPHRASE,
     ReceiverFiles,
     trust_server_keys,
     write_receiver_files,
 )
+from support.receiver_inputs import EXTRACTED, claim_zip, source_image, without_source_certificate
 from support.receiver_runs import only_run, published, rewrite_zip, row, verify
 from support.transfers import (
     CASE_ID,
-    EXHIBIT_BYTES,
     ITEM_ID,
     SENDER,
     TRANSFER_ID,
@@ -323,75 +316,6 @@ def test_x2_another_archive_under_a_held_transfer_is_rejected(
 # ---------------------------------------------------------------------------
 # Image claims (ADL-4, #64)
 # ---------------------------------------------------------------------------
-
-# A file in DFR-15's Lyra-dir-X4 folder holding N1's exhibit bytes, so N1's
-# exhibit can be claimed from it.
-EXTRACTED: Final = "Lyra-dir-X4/notes-X4.txt"
-
-
-def source_image(n1: N1Transfer) -> SignedImage:
-    """DFR-15's inventory and certificate with EXTRACTED added, signed with N1's system key."""
-    extracted = FileEntry(
-        path=EXTRACTED,
-        inode=40_000,
-        type=FileType.REGULAR,
-        size=len(EXHIBIT_BYTES),
-        sha256=codec.digest_bytes(EXHIBIT_BYTES),
-        link_target=None,
-    )
-    rows = tuple(ext4.order([*DFR15_ROWS, extracted], ext4.RAW_EXT4_PROFILE))
-    return signed_image(n1.system_key, rows=rows)
-
-
-def claim_zip(n1: N1Transfer, image: SignedImage, path: str, target: Path) -> Path:
-    """N1 with its exhibit claimed from ``path`` in the image, built by the package builder.
-
-    The builder packs the image's inventory and intake certificate under the
-    image's item (#64).
-    """
-    claim = claim_for(path, size=len(EXHIBIT_BYTES), sha256=codec.digest_bytes(EXHIBIT_BYTES))
-    exhibit = dataclasses.replace(n1.request.exhibits[0], claim=claim)
-    request = dataclasses.replace(
-        n1.request,
-        exhibits=[exhibit],
-        inventories=[image.inventory],
-        source_certificates=[image.certificate],
-    )
-    return build_package(request, n1.system_key, target).path
-
-
-def without_source_certificate(
-    n1: N1Transfer, source: Path, certificate: IntakeCertificate, target: Path
-) -> Path:
-    """A lab copy of ``source`` without the image's certificate, re-signed.
-
-    The builder always packs it with a claim (#64), so this stands in for a
-    sender that leaves it out. The manifest loses its row and gets a new count
-    and root, and N1's system key signs it again.
-    """
-    path = package.certificate_path(certificate.item_id, certificate.version)
-    with zipfile.ZipFile(source) as old:
-        manifest = codec.parse_record(old.read(package.MANIFEST_PATH), Manifest)
-        members = {info.filename: old.read(info) for info in old.infolist()}
-    ordered = package.order(row for row in manifest.members if row.path != path)
-    assert len(ordered) == len(manifest.members) - 1
-    signed = codec.sign(
-        Manifest.model_validate(
-            manifest.model_copy(
-                update={
-                    "members": ordered,
-                    "member_count": len(ordered),
-                    "package_root": package.root(ordered),
-                }
-            ).model_dump(by_alias=True)
-        ),
-        n1.system_key,
-    )
-    with zipfile.ZipFile(target, "w") as new:
-        for name in [row.path for row in ordered] + [package.MANIFEST_PATH]:
-            body = codec.canonicalize(signed) if name == package.MANIFEST_PATH else members[name]
-            new.writestr(zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0)), body)
-    return target
 
 
 def test_a_claim_on_a_listed_path_reaches_check_claim_and_is_accepted(
