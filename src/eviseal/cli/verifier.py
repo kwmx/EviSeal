@@ -30,9 +30,6 @@ How a run ends early (docs/records.md, checks in a report and freeze decisions):
   the saved result is returned, and nothing new is committed or published.
 - Another archive under a held pair (X2): transfer_context fails, and the
   Reject is committed without reserving the pair again.
-- An exhibit row with an image claim: ext4.check_claim raises NotBuiltError
-  until ADL-4, so the run ends with exit 1 and nothing is committed. A ZIP
-  with a claim can never end as Accept before then.
 
 Owner: Saeed Alzahrani (@salza93), tasks SAE-2 (load_inputs) and SAE-3
 Design: A4 views 05, 06 and 09
@@ -67,6 +64,7 @@ from eviseal.core.records import (
     Approval,
     CustodyAction,
     CustodyEntry,
+    ExtractionClaim,
     GrantAction,
     IntakeCertificate,
     Inventory,
@@ -194,13 +192,22 @@ def _signed_records(exhibit: "_Exhibit") -> Iterator[tuple[str, type[SignedRecor
     The manifest is verified first and custody entries in custody_chain. This
     verifies every signed record the exhibit brings, each row tied to its item:
     its intake certificate (which no other check reads), its grant and, with a
-    claim, its inventory.
+    claim, the records of the claim's source image. The builder stores those
+    under the source item, not under the exhibit: its inventory, and its
+    intake certificate when the ZIP carries one.
     """
     yield package.certificate_path(*exhibit.item), IntakeCertificate
     if exhibit.row.approval_id is not None:
         yield package.approval_path(exhibit.row.approval_id), Approval
     if exhibit.row.claim is not None:
-        yield package.inventory_path(*exhibit.item), Inventory
+        source = _claim_source(exhibit.row.claim)
+        yield package.inventory_path(*source), Inventory
+        yield package.certificate_path(*source), IntakeCertificate
+
+
+def _claim_source(claim: ExtractionClaim) -> ItemKey:
+    """The item and version of the image a claim says the exhibit came from."""
+    return claim.source_item_id, claim.source_version
 
 
 def _receipt_ids(attempt: Attempt, policy: ReceiverPolicy) -> tuple[str, str]:
@@ -434,8 +441,14 @@ def _verify_records(
 ) -> dict[str, SignedRecord]:
     """Add a signature row for each signed record an exhibit brings; return the verified ones."""
     verified: dict[str, SignedRecord] = {}
+    seen: set[str] = set()
     for exhibit in exhibits:
         for path, model in _signed_records(exhibit):
+            # A source image's records can serve several exhibits, and the
+            # image can be an exhibit too: verify each member once.
+            if path in seen:
+                continue
+            seen.add(path)
             record = records.get(path, model)
             if record is None:
                 continue
@@ -530,10 +543,13 @@ def _claim_rows(
     verified: Mapping[str, SignedRecord],
     observed: Sequence[ObservedFile],
 ) -> list[Row]:
-    """The image_claim rows: one per exhibit with a claim, from ext4.check_claim as it is.
+    """The image_claim rows: one per exhibit with a claim, from ext4.check_claim.
 
-    No claim at all makes the check inapplicable instead. ext4.check_claim
-    raises NotBuiltError until ADL-4, which ends the run with exit 1.
+    No claim at all makes the check inapplicable instead. The claim is checked
+    against the verified inventory of its source image, with that image's
+    verified intake certificate when the ZIP carries one. The certificate
+    gives the coverage, so without it a path the inventory does not list stays
+    I1b (Inconclusive).
     """
     sizes = {row.path: row for row in observed}
     rows: list[Row] = []
@@ -541,14 +557,18 @@ def _claim_rows(
         row, item = exhibit.row, exhibit.item
         if row.claim is None:
             continue
-        path = package.inventory_path(*item)
+        source = _claim_source(row.claim)
+        path = package.inventory_path(*source)
         inventory = verified.get(path)
         copy = sizes.get(row.path)
         if not isinstance(inventory, Inventory) or copy is None:
             step = "the inventory's signature" if records.intact(path) else package.MEMBERS_CHECK
             rows += _item_not_reached((ext4.CLAIM_CHECK,), step, item)
             continue
-        rows.append(Row(ext4.check_claim(row.claim, inventory, copy), item))
+        certificate = verified.get(package.certificate_path(*source))
+        if not isinstance(certificate, IntakeCertificate):
+            certificate = None
+        rows.append(Row(ext4.check_claim(row.claim, inventory, copy, certificate), item))
     return rows
 
 
