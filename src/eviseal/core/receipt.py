@@ -111,7 +111,7 @@ def verify_binding(
     presented for another archive (R3). Returns the first problem found.
     """
     signature = codec.verify_with_ring(receipt, keys)
-    if signature.status is not CheckStatus.VERIFIED:
+    if signature.status != CheckStatus.VERIFIED:
         why = SIGNATURE_PROBLEMS.get(signature.reason, "its signature does not verify")
         return CheckResult.failed(
             RECEIPT_CHECK,

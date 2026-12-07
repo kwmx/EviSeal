@@ -109,7 +109,7 @@ def record_denial(db: Database, settings: Settings, event: CustodyEvent) -> Cust
         ValueError: If the event's result is not DENIED.
         NotFoundError: If the case does not exist.
     """
-    if event.result is not CustodyResult.DENIED:
+    if event.result != CustodyResult.DENIED:
         raise ValueError("record_denial logs only events whose result is DENIED.")
     with db.scope() as session:
         return record(session, settings, event)

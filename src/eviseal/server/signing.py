@@ -35,9 +35,9 @@ def server_key(settings: Settings, role: KeyRole) -> SigningKey:
             passphrase file is not configured, the key cannot be loaded, or the
             file holds a key for another role.
     """
-    if role is KeyRole.SYSTEM:
+    if role == KeyRole.SYSTEM:
         key_file = settings.system_key_file
-    elif role is KeyRole.CHECKPOINT:
+    elif role == KeyRole.CHECKPOINT:
         key_file = settings.checkpoint_key_file
     else:
         raise KeyMaterialError(f"The central server never holds a {role} key.")

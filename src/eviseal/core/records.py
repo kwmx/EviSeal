@@ -449,7 +449,7 @@ class TreeLeaf(TypedRecord):
     @model_validator(mode="after")
     def _type_matches_row(self) -> Self:
         """Refuse a leaf whose type names one kind of row but wraps the other."""
-        expected = FileEntry if self.record_type is RecordType.FILE_ENTRY else PackageMember
+        expected = FileEntry if self.record_type == RecordType.FILE_ENTRY else PackageMember
         if not isinstance(self.row, expected):
             raise ValueError(f"A {self.record_type} leaf must wrap a {expected.__name__} row.")
         return self

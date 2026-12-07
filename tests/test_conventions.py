@@ -4,6 +4,7 @@ These tests turn rules from docs/conventions.md into failures you see before
 review:
     Every Python file starts with a docstring that explains it and names an owner.
     Every config, Docker and YAML file starts with a comment saying what it is.
+    Source code compares enum members with == and !=, never is or is not.
     The scenario catalogue still matches the counts published in A4.
 
 Owner: Faisal Alhisan (@kwmx)
@@ -87,6 +88,43 @@ def test_python_file_has_header_with_owner(path: Path) -> None:
 def test_config_file_starts_with_comment(path: Path) -> None:
     first_line = path.read_text(encoding="utf-8").splitlines()[0]
     assert first_line.startswith("#"), "Start the file with a comment that says what it is."
+
+
+def _is_enum_member(node: ast.expr) -> bool:
+    """Say whether ``node`` looks like an enum member: ``SomeClass.SOME_NAME``."""
+    return (
+        isinstance(node, ast.Attribute)
+        and isinstance(node.value, ast.Name)
+        and node.value.id[:1].isupper()
+        and node.attr.isupper()
+    )
+
+
+def _identity_checks_on_enum_members(path: Path) -> list[int]:
+    """Return the lines in ``path`` that compare with an enum member using is or is not."""
+    lines: list[int] = []
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if not isinstance(node, ast.Compare):
+            continue
+        operands = [node.left, *node.comparators]
+        for index, op in enumerate(node.ops):
+            pair = (operands[index], operands[index + 1])
+            if isinstance(op, ast.Is | ast.IsNot) and any(map(_is_enum_member, pair)):
+                lines.append(node.lineno)
+    return lines
+
+
+@pytest.mark.parametrize(
+    "path",
+    [path for path in _python_files() if path.is_relative_to(REPO_ROOT / "src")],
+    ids=lambda p: str(p.relative_to(REPO_ROOT)),
+)
+def test_enum_members_are_compared_by_value(path: Path) -> None:
+    # A value read from a policy file, a parsed record or a caller may be a
+    # plain string equal to the member, so "is" can be False where "==" is
+    # True (docs/conventions.md).
+    lines = _identity_checks_on_enum_members(path)
+    assert not lines, f"Compare enum members with == or != instead of is (lines {lines})."
 
 
 def test_scenario_catalogue_matches_a4_counts() -> None:

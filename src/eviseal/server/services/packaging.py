@@ -351,7 +351,7 @@ def _check_signed(
     """
     if record.case_id != case_id:
         raise InvalidRequestError(f"This {label} belongs to another case than case {case_id}.")
-    if codec.verify_with_ring(record, ring).status is not CheckStatus.VERIFIED:
+    if codec.verify_with_ring(record, ring).status != CheckStatus.VERIFIED:
         logger.error("Refused to package a %s whose signature does not verify.", label)
         raise InvalidRequestError(f"This {label} is unsigned or its signature does not verify.")
 
