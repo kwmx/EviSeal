@@ -166,10 +166,10 @@ Every check the receiver runs has a fixed name. The receiver policy's `required_
 | Check | Mandatory | Scenarios it reports |
 | --- | --- | --- |
 | `archive_screen` | Yes | S1, S2, S3 |
-| `package_members` | Yes | T1, T2, P6 (Inconclusive), P8, member count, package root |
+| `package_members` | Yes | T1, T2, P6 (Inconclusive), P8, member count, package root, `duplicate_row`, `unlisted_member` |
 | `signature` | Yes | T3, T4 (Inconclusive), T5, T6, C1, C3 |
-| `custody_chain` | Yes | C2, T7, P5 |
-| `transfer_context` | Yes | P4, P7, expected items and versions |
+| `custody_chain` | Yes | C2, T7, P5, `untrusted_signer`, `wrong_signer_role` |
+| `transfer_context` | Yes | P4, P7, X2, expected items and versions |
 | `history` | | F0 to F5, P1, P2a, P2b, P3, N2; Inconclusive in P8 |
 | `approval_leader` | | A4, A5, A6, `case_mismatch` |
 | `approval_request` | | A1, A7, `item_mismatch`, `request_mismatch`, `action_mismatch`, `not_a_request` |

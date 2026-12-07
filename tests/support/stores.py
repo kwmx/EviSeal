@@ -34,6 +34,7 @@ def prepare_run(
     transfer_id: str = TRANSFER_ID,
     trusted: Checkpoint | None = None,
     revision: int | None = None,
+    conflicts_with: str | None = None,
 ) -> Commit:
     """Freeze ``archive`` into a new attempt and return the commit for it."""
     attempt = store.new_attempt()
@@ -57,6 +58,7 @@ def prepare_run(
         sender=SENDER if authenticated else None,
         trusted_checkpoint=trusted,
         state_revision=revision,
+        conflicts_with=conflicts_with,
     )
 
 
