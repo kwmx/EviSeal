@@ -1,9 +1,10 @@
 """Ext4Inventory: file index of a raw ext4 image and checks of extraction claims.
 
 This is the Ext4Inventory interface from A4 view 07. At intake the server lists
-the files in a supported raw ext4 image and binds the profile, leaf count and
-Merkle root to the item. On receipt the companion CLI rebuilds the same index
-from the verified source image and checks a claimed extraction against it.
+the files in a supported raw ext4 image and binds the coverage, profile, leaf
+count and Merkle root to the item in its certificate. On receipt the CLI
+rebuilds the root from the signed inventory's rows and checks a claimed
+extraction against those rows (check_claim).
 
 Profile rules (A4 Appendix B.7): one raw ext4 partition; list every path to an
 allocated regular file or symbolic link; leave out deleted and carved files,
@@ -31,9 +32,17 @@ from pathlib import Path
 from typing import BinaryIO, Final, cast
 
 from eviseal.core import codec, merkle
-from eviseal.core.errors import EvisealError, NotBuiltError, RecordFormatError, UnsafeInputError
+from eviseal.core.errors import EvisealError, RecordFormatError, UnsafeInputError
 from eviseal.core.package import ObservedFile
-from eviseal.core.records import ExtractionClaim, FileEntry, FileType, Inventory, RecordType
+from eviseal.core.records import (
+    Coverage,
+    ExtractionClaim,
+    FileEntry,
+    FileType,
+    IntakeCertificate,
+    Inventory,
+    RecordType,
+)
 from eviseal.core.results import CheckResult
 
 # Name of the one supported profile (docs/records.md, freeze decisions). A later
@@ -416,11 +425,156 @@ def root(ordered_entries: Sequence[FileEntry]) -> str:
     return merkle.merkle_root([encode_entry(entry) for entry in ordered_entries])
 
 
-def check_claim(claim: ExtractionClaim, inventory: Inventory, copy: ObservedFile) -> CheckResult:
-    """Check a claimed extraction against a rebuilt, verified inventory.
+def check_claim(
+    claim: ExtractionClaim,
+    inventory: Inventory,
+    copy: ObservedFile,
+    certificate: IntakeCertificate | None = None,
+) -> CheckResult:
+    """Check a claimed extraction against a verified inventory (A4 Appendix B.7).
 
-    Failed when a complete inventory disproves the path, size or digest (I1a,
-    I2, I3). Inconclusive when the claim falls outside the profile or coverage
-    is unknown (I1b).
+    The caller has verified the inventory's signature and, if it passes one,
+    the certificate's. ``copy`` is the exhibit as the verifier measured it.
+    Coverage comes from the certificate, which binds the inventory's root; the
+    Inventory record has no coverage field. Without a certificate coverage is
+    unknown, so a path the inventory does not list stays Inconclusive.
+
+    Checks, in order, returning the first that does not pass:
+
+        claim_mismatch      the exhibit's size or SHA-256 is not the claimed one
+        inventory_mismatch  the inventory or certificate is for another item,
+                            version or image, or they disagree on the tree
+        I1b                 the profile is not supported, or the path is not
+                            one the profile lists (Inconclusive)
+        inventory_root_mismatch  the rows are not in tree order, or do not
+                            give the leaf count and root the inventory signs
+        I2                  the path is listed with another size or SHA-256
+        I1b                 the path is a symbolic link, which is never
+                            followed, or is not listed and coverage is not
+                            complete (Inconclusive)
+        I3                  not listed under complete coverage, but another
+                            path has these bytes
+        I1a                 not listed under complete coverage
+        ok                  the path is listed with these bytes (N3; I4 for
+                            one of several hard-link paths)
     """
-    raise NotBuiltError("ADL-4", "ext4.check_claim")
+    source = f"item {claim.source_item_id} v{claim.source_version}"
+    if copy.size != claim.size or copy.sha256 != claim.sha256:
+        # A manifest path can run to 4,096 characters, past the limit on a
+        # result message, so the exhibit is named by the item it came from.
+        return CheckResult.failed(
+            CLAIM_CHECK,
+            "claim_mismatch",
+            f"The exhibit is not the file its extraction claim from {source} describes.",
+        )
+    if (inventory.item_id, inventory.version) != (claim.source_item_id, claim.source_version):
+        return CheckResult.failed(
+            CLAIM_CHECK,
+            "inventory_mismatch",
+            f"The inventory is for item {inventory.item_id} v{inventory.version}, not {source}.",
+        )
+    if certificate is not None and not _binds(certificate, inventory):
+        return CheckResult.failed(
+            CLAIM_CHECK,
+            "inventory_mismatch",
+            f"The intake certificate of {source} does not bind this inventory.",
+        )
+    if inventory.profile not in SUPPORTED_PROFILES:
+        return CheckResult.inconclusive(
+            CLAIM_CHECK, "I1b", f"Profile {inventory.profile} is not supported."
+        )
+    if not _listable(claim.path):
+        return CheckResult.inconclusive(
+            CLAIM_CHECK, "I1b", f"The claimed path is outside the {inventory.profile} profile."
+        )
+    if not _tree_matches(inventory):
+        return CheckResult.failed(
+            CLAIM_CHECK,
+            "inventory_root_mismatch",
+            f"The rows of the inventory of {source} do not give its signed root.",
+        )
+    coverage = certificate.coverage if certificate is not None else None
+    return _match_path(claim, inventory.files, coverage, source)
+
+
+def _binds(certificate: IntakeCertificate, inventory: Inventory) -> bool:
+    """Say whether the certificate names the same item, image and tree as the inventory."""
+    return (
+        certificate.case_id,
+        certificate.item_id,
+        certificate.version,
+        certificate.sha256,
+        certificate.profile,
+        certificate.leaf_count,
+        certificate.merkle_root,
+    ) == (
+        inventory.case_id,
+        inventory.item_id,
+        inventory.version,
+        inventory.image_sha256,
+        inventory.profile,
+        inventory.leaf_count,
+        inventory.merkle_root,
+    )
+
+
+def _listable(path: str) -> bool:
+    """Say whether raw-ext4-1 could list ``path``: relative, plain names, not virtual."""
+    names = path.split("/")
+    return names[0] != _ORPHANS and all(name not in ("", ".", "..") for name in names)
+
+
+def _tree_matches(inventory: Inventory) -> bool:
+    """Rebuild the root from the rows and compare it, with the order and count."""
+    try:
+        ordered = order(inventory.files, inventory.profile)
+    except RecordFormatError:
+        return False
+    return (
+        ordered == inventory.files
+        and len(ordered) == inventory.leaf_count
+        and root(ordered) == inventory.merkle_root
+    )
+
+
+def _match_path(
+    claim: ExtractionClaim, files: Sequence[FileEntry], coverage: Coverage | None, source: str
+) -> CheckResult:
+    """Compare the claimed path and bytes with the rows (I1a, I1b, I2, I3, N3, I4)."""
+    listed = next((row for row in files if row.path == claim.path), None)
+    if listed is not None and listed.file_type == FileType.SYMLINK:
+        return CheckResult.inconclusive(
+            CLAIM_CHECK,
+            "I1b",
+            f"The claimed path in {source} is a symbolic link, which is never followed.",
+        )
+    if listed is not None:
+        if (listed.size, listed.sha256) != (claim.size, claim.sha256):
+            return CheckResult.failed(
+                CLAIM_CHECK,
+                "I2",
+                f"The claimed file differs from its inventory row in {source} "
+                f"(inode {listed.inode}).",
+            )
+        links = sum(1 for row in files if row.inode == listed.inode)
+        shared = f", one of {links} hard-link paths to inode {listed.inode}" if links > 1 else ""
+        return CheckResult.verified(
+            CLAIM_CHECK, f"The claimed file matches its inventory row in {source}{shared}."
+        )
+    if coverage != Coverage.COMPLETE:
+        known = "unknown" if coverage is None else str(coverage)
+        return CheckResult.inconclusive(
+            CLAIM_CHECK,
+            "I1b",
+            f"The inventory of {source} does not list the claimed path, and its coverage is "
+            f"{known}.",
+        )
+    if any((row.size, row.sha256) == (claim.size, claim.sha256) for row in files):
+        return CheckResult.failed(
+            CLAIM_CHECK,
+            "I3",
+            f"The claimed bytes are in {source}, but not at the claimed path.",
+        )
+    return CheckResult.failed(
+        CLAIM_CHECK, "I1a", f"The complete inventory of {source} does not list the claimed path."
+    )
