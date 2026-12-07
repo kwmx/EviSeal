@@ -479,3 +479,25 @@ def test_open_evidence_store_uses_the_evidence_dir(server_settings: Settings) ->
 
     assert isinstance(store, FileEvidenceStore)
     assert store.root == server_settings.evidence_dir
+
+
+def test_a_working_copy_is_removed_even_when_read_only(
+    store: FileEvidenceStore, staged: Path
+) -> None:
+    _store_one(store, staged)
+    copy = store.create_working_copy(CASE, ITEM, 1, "copy-1", size=len(CONTENT), sha256=DIGEST)
+    copy.chmod(stat.S_IRUSR)
+
+    store.remove_working_copy(CASE, "copy-1")
+
+    assert not copy.exists()
+    assert store.original_path(CASE, ITEM, 1).read_bytes() == CONTENT
+
+
+def test_removing_a_missing_working_copy_is_not_an_error(store: FileEvidenceStore) -> None:
+    store.remove_working_copy(CASE, "never-made")
+
+
+def test_removing_a_working_copy_checks_the_ids(store: FileEvidenceStore) -> None:
+    with pytest.raises(InvalidRequestError):
+        store.remove_working_copy(CASE, "../originals")

@@ -129,6 +129,10 @@ class EvidenceStore(Protocol):
         """Copy an original into the working area and confirm the copy."""
         ...
 
+    def remove_working_copy(self, case_id: str, copy_id: str) -> None:
+        """Delete a working copy once the service is done with it."""
+        ...
+
     def new_export_path(self, case_id: str, transfer_id: str) -> Path:
         """Return a path for a new export ZIP that does not exist yet."""
         ...
@@ -332,6 +336,19 @@ class FileEvidenceStore:
         )
         return destination
 
+    def remove_working_copy(self, case_id: str, copy_id: str) -> None:
+        """Delete ``working/<case_id>/<copy_id>``, even if it was made read-only.
+
+        A copy that is already gone is not an error. A copy that cannot be
+        deleted is logged by its IDs and left for an operator.
+
+        Raises:
+            InvalidRequestError: If an ID is malformed.
+        """
+        _check_id(case_id, "case ID")
+        _check_id(copy_id, "copy ID")
+        _remove(self.root / WORKING_DIR / case_id / copy_id)
+
     def new_export_path(self, case_id: str, transfer_id: str) -> Path:
         """Return ``exports/<case_id>/<transfer_id>.zip``, creating its folder.
 
@@ -455,7 +472,7 @@ def _remove(path: Path) -> None:
     except FileNotFoundError:
         return
     except OSError:
-        logger.warning("Could not delete an unconfirmed file from the evidence store.")
+        logger.warning("Could not delete a temporary file from the evidence store.")
 
 
 def _original_name(case_id: str, item_id: str, version: int) -> str:
