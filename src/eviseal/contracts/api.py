@@ -186,6 +186,19 @@ class IntakeResponse(ApiModel):
     certificate: IntakeCertificate
 
 
+class ItemVersionDetail(ApiModel):
+    """Reply from GET /api/v1/cases/<case_id>/items/<item_id>/versions/<version>.
+
+    The item version and the intake certificate signed for it. The server
+    checks the certificate's signature, and that it names this item version,
+    before sending it. The certificate holds what intake measured, never the
+    item's content.
+    """
+
+    item: ItemVersionView
+    certificate: IntakeCertificate
+
+
 class ItemListResponse(ApiModel):
     """Reply from GET /api/v1/cases/<case_id>/items, oldest intake first."""
 

@@ -57,6 +57,7 @@ from eviseal.contracts.api import (
     ItemListResponse,
     ItemRequestListResponse,
     ItemRequestView,
+    ItemVersionDetail,
     ItemVersionView,
     RecipientListResponse,
     RecipientSummary,
@@ -231,6 +232,11 @@ class EvisealClient:
             json={"upload_id": upload_id, "acquisition_details": acquisition_details},
             timeout=REGISTER_TIMEOUT_SECONDS,
         )
+
+    def item_version(self, case_id: str, item_id: str, version: int) -> ItemVersionDetail:
+        """Return one item version and its signed intake certificate."""
+        path = f"{self._case_path(case_id)}/items/{quote(item_id, safe='')}/versions/{int(version)}"
+        return self._request("GET", path, ItemVersionDetail)
 
     def items(self, case_id: str) -> list[ItemVersionView]:
         """List the case's stored item versions, oldest intake first."""

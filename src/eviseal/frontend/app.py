@@ -8,7 +8,8 @@ Evidence list of the open case with a form to ask for a copy or an export, the
 Requests screen where team leads approve, refuse and withdraw, and the Exports
 screen that builds a signed ZIP from the person's export approvals, the
 Custody log with its chain status, checkpoints and the signed log as a file,
-and Register evidence, where a seizing officer uploads a file and registers it.
+Register evidence, where a seizing officer uploads a file and registers it, and
+the Evidence item screen with one version's signed intake certificate.
 
 The session token lives in this browser tab's server-side Streamlit session
 and is sent only to the backend. It is never written into the page, a URL or a
@@ -26,7 +27,7 @@ colours.
 
 Owner: Adel Alrashdi (@adel14saad), task ADL-5
 Design: A4 view 13, docs/uploads.md, UI kit mockup-pilot sign-in.html, cases.html,
-    evidence.html, requests.html, export.html, custody-log.html and register.html
+    evidence.html, item.html, requests.html, export.html, custody-log.html and register.html
 """
 
 import os
@@ -84,6 +85,8 @@ UPLOAD_TOKEN: Final = "upload-token"  # noqa: S105  A session-state key, not a s
 UPLOAD_DONE: Final = "upload-done"
 # Starts a fresh form, component and upload after each registration.
 REGISTER_ROUND: Final = "register-round"
+# The item version open on the Evidence item screen, as (case ID, item ID, version).
+OPEN_ITEM: Final = "open-item"
 # The last registration, as (case ID, IntakeResponse).
 REGISTER_RESULT: Final = "register-result"
 # Bytes the browser sends in one PATCH, within the backend's default chunk limit.
@@ -251,6 +254,8 @@ def show_workspace(client: EvisealClient) -> None:
         show_exports(client, user, current)
     elif screen == Screen.REGISTER:
         show_register(client, user, current)
+    elif screen == Screen.ITEM:
+        show_item(client, user, current)
     else:
         show_custody_log(client, user, current)
 
@@ -415,6 +420,7 @@ def show_evidence(client: EvisealClient, user: UserInfo, current: CaseSummary) -
     shown = [item for item in items if ui.matches(item, query)]
     if shown:
         st.html(ui.evidence_table_html(shown))
+        item_opener(current.case_id, shown)
     else:
         st.html(ui.banner_html(Banner("plain", "No item matches your search.")))
     st.html(
@@ -1147,6 +1153,93 @@ def leave_register_result() -> None:
     """Button callback: forget the result and open the Evidence list."""
     clear_register_result()
     go_to(Screen.EVIDENCE)
+
+
+# ---------------------------------------------------------------------------
+# Evidence item
+# ---------------------------------------------------------------------------
+
+
+def item_opener(case_id: str, items: list[ItemVersionView]) -> None:
+    """Draw the picker that opens one item version on its own screen."""
+    with st.container(horizontal=True, vertical_alignment="bottom"):
+        chosen = st.selectbox(
+            "Open an item",
+            items,
+            format_func=ui.request_item_label,
+            key=f"open-item-choice-{case_id}",
+        )
+        st.button(
+            "Open",
+            key="open-item",
+            icon=ui.SCREEN_ICONS[Screen.ITEM],
+            on_click=open_item,
+            args=(case_id, chosen.item_id, chosen.version) if chosen else (case_id, "", 0),
+            disabled=chosen is None,
+        )
+
+
+def open_item(case_id: str, item_id: str, version: int) -> None:
+    """Button callback: show one item version."""
+    st.session_state[OPEN_ITEM] = (case_id, item_id, version)
+    st.session_state[SCREEN] = Screen.ITEM
+
+
+def show_item(client: EvisealClient, user: UserInfo, current: CaseSummary) -> None:
+    """Draw the Evidence item screen (mockup item.html): one version and its certificate."""
+    opened = st.session_state.get(OPEN_ITEM)
+    if not (isinstance(opened, tuple) and len(opened) == 3 and opened[0] == current.case_id):
+        go_to(Screen.EVIDENCE)
+        st.rerun()
+        return
+    _case_id, item_id, version = opened
+    st.html(
+        ui.top_bar_html(
+            ["Cases", current.title, "Evidence", item_id], user.display_name, current.roles
+        )
+    )
+    st.button("Back to evidence", key="item-back", on_click=go_to, args=(Screen.EVIDENCE,))
+    try:
+        detail = session.item_version(client, current.case_id, item_id, version)
+    except FrontendError as exc:
+        if exc.session_ended:
+            end_session(exc.message)
+            st.rerun()
+        st.html(ui.banner_html(Banner("plain", exc.message)))
+        return
+
+    st.html(ui.page_heading_html(detail.item.file_name, ui.item_subtitle(detail.item)))
+    # One column: the hashes are long and need the width more than a side panel.
+    st.html(ui.certificate_card_html(detail))
+    st.download_button(
+        "Download certificate (JSON)",
+        data=codec.canonicalize(detail.certificate),
+        file_name=ui.item_certificate_file_name(detail),
+        mime="application/json",
+        icon=":material/download:",
+    )
+    st.html(ui.small_note_html(ui.ITEM_CONTENT_NOTE))
+    item_history(client, current.case_id, item_id, version)
+
+
+def item_history(client: EvisealClient, case_id: str, item_id: str, version: int) -> None:
+    """Show this item version's custody entries, with a way to the whole log."""
+    try:
+        log = session.custody_log(client, case_id)
+    except FrontendError as exc:
+        if exc.session_ended:
+            end_session(exc.message)
+            st.rerun()
+        st.html(ui.banner_html(Banner("plain", exc.message)))
+        return
+    st.html(ui.item_history_html(log.entries, item_id, version))
+    st.button(
+        "Full case log",
+        key="item-full-log",
+        icon=ui.SCREEN_ICONS[Screen.CUSTODY_LOG],
+        on_click=go_to,
+        args=(Screen.CUSTODY_LOG,),
+    )
 
 
 if __name__ == "__main__":

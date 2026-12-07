@@ -182,3 +182,43 @@ def test_an_outsider_cannot_list(client: TestClient, create_user: CreateUser) ->
     response = client.get(ITEMS, headers=auth(client, "outsider.one"))
 
     assert response.status_code == 403
+
+
+def test_the_team_opens_one_item_version(
+    client: TestClient, database: Database, settings: Settings, fixed_clock: FixedClock
+) -> None:
+    upload_id = finished_upload(database, settings, fixed_clock)
+    registered = client.post(
+        ITEMS, headers=auth(client, "officer.one"), json={"upload_id": upload_id}
+    ).json()
+    item_id = registered["item"]["item_id"]
+
+    response = client.get(f"{ITEMS}/{item_id}/versions/1", headers=auth(client, "investigator.one"))
+
+    assert response.status_code == 200, response.text
+    assert response.json() == registered
+
+
+@pytest.mark.parametrize(
+    ("path", "status"),
+    [
+        ("item-0000000000ff/versions/1", 404),
+        ("item-0000000000ff/versions/0", 422),
+        ("-not-an-id/versions/1", 422),
+    ],
+)
+def test_a_missing_or_malformed_item_version(client: TestClient, path: str, status: int) -> None:
+    response = client.get(f"{ITEMS}/{path}", headers=auth(client, "investigator.one"))
+
+    assert response.status_code == status
+
+
+def test_an_outsider_cannot_open_an_item(client: TestClient, create_user: CreateUser) -> None:
+    create_user("outsider.one")
+
+    response = client.get(
+        f"{ITEMS}/item-0000000000ff/versions/1", headers=auth(client, "outsider.one")
+    )
+
+    # Refused before the item is looked up, so it says nothing about what exists.
+    assert response.status_code == 403

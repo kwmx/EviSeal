@@ -32,7 +32,7 @@ from eviseal.core.records import (
     IntakeCertificate,
 )
 from eviseal.frontend import app as app_module
-from eviseal.frontend import session
+from eviseal.frontend import session, ui
 
 APP = Path(api_client.__file__).parents[1] / "frontend" / "app.py"
 TOKEN = "test-token-never-shown"
@@ -85,6 +85,7 @@ class FakeBackend:
         self.checkpoint_status = 201
         self.upload_token_status = 201
         self.register_status = 201
+        self.item_status = 200
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.requests.append((request.method, request.url.path))
@@ -118,6 +119,10 @@ class FakeBackend:
             if self.register_status != 201:
                 return httpx.Response(self.register_status, json={"error": "x", "message": "No."})
             return httpx.Response(201, json=intake_reply())
+        if path.startswith("/api/v1/cases/TEST-0001/items/") and "/versions/" in path:
+            if self.item_status != 200:
+                return httpx.Response(self.item_status, json={"error": "x", "message": "No."})
+            return httpx.Response(200, json=intake_reply())
         if path == "/api/v1/cases/TEST-0001/items":
             if self.items_status != 200:
                 return httpx.Response(
@@ -611,14 +616,14 @@ def test_the_request_form_is_for_investigators_and_leads(backend: FakeBackend) -
     app = open_evidence(backend)
 
     assert "Request a copy or an export" in html(app)
-    assert app.selectbox[0].label == "Item version"
-    assert app.selectbox[0].options == ["phone.img (item-0000000000a1, v1)"]
+    [picker] = [box for box in app.selectbox if box.label == "Item version"]
+    assert picker.options == ["phone.img (item-0000000000a1, v1)"]
     assert app.radio[0].options == ["Download a copy", "Export to another team"]
 
     backend.roles["TEST-0001"] = ["seizing_officer"]
     app = open_evidence(backend)
     assert "Request a copy or an export" not in html(app)
-    assert len(app.selectbox) == 0
+    assert [box.label for box in app.selectbox] == ["Open an item"]
 
 
 def test_a_request_needs_a_reason(backend: FakeBackend) -> None:
@@ -1221,3 +1226,81 @@ def test_an_expired_token_is_replaced(backend: FakeBackend) -> None:
 def test_a_malformed_report_from_the_browser_is_ignored(reported: object) -> None:
     with patch.object(app_module.st, "session_state", {}):
         assert app_module.take_finished_upload("TEST-0001", 0, reported) is None
+
+
+# ---------------------------------------------------------------------------
+# Evidence item
+# ---------------------------------------------------------------------------
+
+
+def open_item_screen(
+    backend: FakeBackend, role: str = "investigator", item_id: str = "item-0000000000b2"
+) -> AppTest:
+    backend.roles["TEST-0001"] = [role]
+    backend.items = [item(item_id, "seized-disk.dd")]
+    app = open_evidence(backend)
+    app.button(key="open-item").click()
+    return app.run()
+
+
+def test_opening_an_item_shows_its_certificate(backend: FakeBackend) -> None:
+    backend.log = sample_log()
+
+    app = open_item_screen(backend)
+
+    assert not app.exception
+    assert ("GET", "/api/v1/cases/TEST-0001/items/item-0000000000b2/versions/1") in (
+        backend.requests
+    )
+    page = html(app)
+    assert "seized-disk.dd" in page
+    assert "4,096 bytes (4 KiB)" in page
+    assert DIGEST in page
+    assert INTAKE_KEY.key_id in page
+    assert 'es-badge--ok" title="Checked by the eviSeal server">Signature valid' in page
+    [download] = app.get("download_button")
+    assert download.proto.label == "Download certificate (JSON)"
+    assert "Custody history" in page
+
+
+@pytest.mark.parametrize(
+    ("item_id", "shown"), [("item-0000000000a1", True), ("item-0000000000b2", False)]
+)
+def test_the_item_history_lists_only_this_item(
+    backend: FakeBackend, item_id: str, shown: bool
+) -> None:
+    # Every entry in the sample log is for item-0000000000a1, version 1.
+    backend.log = sample_log()
+    app = open_item_screen(backend, item_id=item_id)
+
+    page = html(app)
+    history = page[page.index("Custody history") :]
+    for entry in backend.log:
+        assert (f'<span class="es-seq">{entry.entry_number}</span>' in history) == shown
+    assert (ui.NO_ITEM_HISTORY in history) != shown
+
+
+def test_a_seizing_officer_can_open_an_item_too(backend: FakeBackend) -> None:
+    app = open_item_screen(backend, "seizing_officer")
+
+    assert not app.exception
+    assert "Intake certificate" in html(app)
+
+
+def test_an_item_that_is_gone_says_so(backend: FakeBackend) -> None:
+    backend.item_status = 404
+
+    app = open_item_screen(backend)
+
+    assert not app.exception
+    assert session.ITEM_NOT_FOUND in visible_text(app)
+    assert "No." not in visible_text(app)
+
+
+def test_back_to_evidence(backend: FakeBackend) -> None:
+    app = open_item_screen(backend)
+
+    app.button(key="item-back").click()
+    app = app.run()
+
+    assert "Request a copy or an export" in html(app)

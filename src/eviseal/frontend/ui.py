@@ -29,6 +29,7 @@ from eviseal.contracts.api import (
     ExportResponse,
     IntakeResponse,
     ItemRequestView,
+    ItemVersionDetail,
     ItemVersionView,
 )
 from eviseal.core.records import (
@@ -65,8 +66,9 @@ class Screen(StrEnum):
     REQUESTS = "requests"
     EXPORTS = "exports"
     CUSTODY_LOG = "custody-log"
-    # Reached from Evidence, not from the sidebar (mockup register.html).
+    # Reached from Evidence, not from the sidebar (mockups register.html, item.html).
     REGISTER = "register"
+    ITEM = "item"
 
 
 SCREEN_TITLES: Final[dict[Screen, str]] = {
@@ -76,6 +78,7 @@ SCREEN_TITLES: Final[dict[Screen, str]] = {
     Screen.EXPORTS: "Exports",
     Screen.CUSTODY_LOG: "Custody log",
     Screen.REGISTER: "Register evidence",
+    Screen.ITEM: "Evidence item",
 }
 
 # Material icons for the sidebar buttons, matching the kit's drawings.
@@ -86,6 +89,7 @@ SCREEN_ICONS: Final[dict[Screen, str]] = {
     Screen.EXPORTS: ":material/upload:",
     Screen.CUSTODY_LOG: ":material/list:",
     Screen.REGISTER: ":material/add:",
+    Screen.ITEM: ":material/description:",
 }
 
 # The kit's stylesheet, fonts and logo, and this app's Streamlit fixes.
@@ -168,6 +172,8 @@ def can_register(roles: Collection[Role]) -> bool:
 def case_pages(roles: Collection[Role]) -> list[Screen]:
     """Return every screen inside a case that ``roles`` may open, sidebar or not."""
     pages = case_screens(roles)
+    if set(roles) & CASE_WORK_ROLES:
+        pages.append(Screen.ITEM)
     if can_register(roles):
         pages.append(Screen.REGISTER)
     return pages
@@ -931,4 +937,95 @@ def intake_result_html(result: IntakeResponse) -> str:
 def certificate_file_name(result: IntakeResponse) -> str:
     """Return the download name of an intake certificate."""
     item = result.item
+    return f"intake-certificate-{item.case_id}-{item.item_id}-v{item.version}.json"
+
+
+# ---------------------------------------------------------------------------
+# Evidence item (mockup item.html)
+# ---------------------------------------------------------------------------
+
+ITEM_CONTENT_NOTE: Final = (
+    "This page shows what intake measured and signed. It gives no access to the content: a "
+    "copy needs an approved request, and the original is never handed out."
+)
+NO_ITEM_HISTORY: Final = "The custody log has no entries for this item version yet."
+
+
+def item_subtitle(item: ItemVersionView) -> str:
+    """Return the line under the item's name: its ID and version."""
+    return f"{item.item_id} {_MIDDLE_DOT} version {item.version}"
+
+
+def certificate_card_html(detail: ItemVersionDetail) -> str:
+    """Return the Intake certificate card: every value the certificate binds.
+
+    The backend checks the system signature before it sends a certificate and
+    refuses one that fails, so a certificate that reached this screen carries
+    the kit's Signature valid badge.
+    """
+    item = detail.item
+    certificate = detail.certificate
+    size = f"{certificate.size:,} bytes ({format_size(certificate.size)})"
+    rows = [
+        f"<dt>File name as supplied</dt><dd>{escape(certificate.file_name)}</dd>",
+        f"<dt>Size</dt><dd>{escape(size)}</dd>",
+        f'<dt>SHA-256, whole file</dt><dd><span class="es-hash">'
+        f"{escape(certificate.sha256)}</span></dd>",
+        f"<dt>Registered</dt><dd>{escape(format_time(certificate.intake_time))}</dd>",
+        f"<dt>Seizing officer</dt><dd>{escape(certificate.officer)}</dd>",
+        f"<dt>Coverage</dt><dd>{coverage_html(certificate.coverage)}</dd>",
+    ]
+    if certificate.profile is not None:
+        rows.append(
+            f'<dt>Profile</dt><dd><span class="es-mono">{escape(certificate.profile)}</span></dd>'
+        )
+    if certificate.leaf_count is not None:
+        rows.append(f"<dt>Files listed</dt><dd>{certificate.leaf_count:,}</dd>")
+    if certificate.merkle_root is not None:
+        rows.append(
+            f'<dt>Merkle root of file list</dt><dd><span class="es-hash">'
+            f"{escape(certificate.merkle_root)}</span></dd>"
+        )
+    if item.acquisition_details:
+        rows.append(f"<dt>Acquisition details</dt><dd>{escape(item.acquisition_details)}</dd>")
+    rows.append(
+        f'<dt>Signed with</dt><dd>System key <span class="es-mono">'
+        f"{escape(certificate.signer_key_id or '')}</span></dd>"
+    )
+    return (
+        '<section class="es-card"><div class="es-card-h"><h2 class="es-h2">Intake certificate'
+        '</h2><span class="es-badge es-badge--ok" title="Checked by the eviSeal server">'
+        'Signature valid</span></div><div class="es-card-b">'
+        f'<dl class="es-dl">{"".join(rows)}</dl></div></section>'
+    )
+
+
+def item_history_html(rows: Iterable[CustodyLogEntry], item_id: str, version: int) -> str:
+    """Return the Custody history card: this item version's log entries, oldest first."""
+    items = [
+        row.entry for row in rows if row.entry.item_id == item_id and row.entry.version == version
+    ]
+    if not items:
+        body = f'<p class="es-small es-muted">{escape(NO_ITEM_HISTORY)}</p>'
+    else:
+        body = (
+            '<ol class="es-timeline">'
+            + "".join(
+                f'<li><span class="es-seq">{entry.entry_number}</span><div>'
+                f"<p><strong>{escape(custody_event_text(entry))}</strong></p>"
+                f'<p class="es-small es-muted">{escape(entry.actor)} {_MIDDLE_DOT} '
+                f"{escape(format_time(entry.time))}</p></div></li>"
+                for entry in items
+            )
+            + "</ol>"
+        )
+    return (
+        '<section class="es-card"><div class="es-card-h"><h2 class="es-h2">Custody history'
+        f'</h2></div><div class="es-card-b">{body}</div></section>'
+    )
+
+
+def item_certificate_file_name(detail: ItemVersionDetail) -> str:
+    """Return the download name of an item version's intake certificate."""
+    item = detail.item
     return f"intake-certificate-{item.case_id}-{item.item_id}-v{item.version}.json"

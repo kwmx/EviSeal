@@ -27,6 +27,7 @@ from eviseal.contracts.api import (
     ExportResponse,
     IntakeResponse,
     ItemRequestView,
+    ItemVersionDetail,
     ItemVersionView,
     RecipientSummary,
     SessionResponse,
@@ -64,6 +65,13 @@ ITEMS_FAILED: Final = (
     "tell your case administrator."
 )
 
+ITEM_NOT_FOUND: Final = (
+    "That item version is no longer in this case. Open Evidence to see the list."
+)
+ITEM_FAILED: Final = (
+    "eviSeal could not load this item. Try again, and if it keeps happening, tell your case "
+    "administrator."
+)
 REQUEST_NEEDS_REASON: Final = "Give a reason so the team lead knows why you need it."
 REFUSAL_NEEDS_REASON: Final = "Give a reason so the requester knows what to change."
 WITHDRAWAL_NEEDS_REASON: Final = "Give a reason so the requester knows why the approval ended."
@@ -282,6 +290,23 @@ def case_items(client: EvisealClient, case_id: str) -> list[ItemVersionView]:
         if exc.status_code == 403:
             raise FrontendError(ITEMS_REFUSED) from exc
         raise FrontendError(ITEMS_FAILED) from exc
+
+
+def item_version(
+    client: EvisealClient, case_id: str, item_id: str, version: int
+) -> ItemVersionDetail:
+    """Return one item version and its signed intake certificate.
+
+    Raises:
+        FrontendError: With ``session_ended`` set if the backend no longer
+            accepts the session, otherwise if the item could not be loaded.
+    """
+    try:
+        return client.item_version(case_id, item_id, version)
+    except EvisealError as exc:
+        raise _error_for(
+            exc, refused=ITEMS_REFUSED, missing=ITEM_NOT_FOUND, failed=ITEM_FAILED
+        ) from exc
 
 
 def request_item(
