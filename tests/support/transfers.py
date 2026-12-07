@@ -8,13 +8,17 @@ The ZIP comes from the real package builder (server/services/packaging.py).
 The records around it are signed directly with eviseal.core: intake, approvals
 and the export flow are other tasks, and the builder only needs their signed
 output. The keys come from fixed test seeds, so every run builds the same ZIP
-bytes on every machine. Never use these keys outside tests.
+bytes on every machine. Never use these keys outside tests. A caller that needs
+other keys, such as an evaluation run that starts each repetition with fresh
+keys (A4 section 5.3), passes them as ``keys``; the ZIP's bytes then differ.
 
 Usage:
     transfer = build_n1(tmp_path)
     transfer.zip_path         the export ZIP
     transfer.trusted_keys     the receiver's key ring: system and checkpoint keys
     transfer.checkpoint       a signed checkpoint at the export event
+
+    build_n1(tmp_path, keys=N1Keys(system=..., checkpoint=...))  other keys
 
 Approval scenarios (A1 to A7, A3r) pass ``approval_changes``, which edits the
 export grant before it is signed, for example {"approver": "investigator.one"}.
@@ -78,6 +82,14 @@ N1_ZIP_SHA256: Final = "c648571263dfca7bb6f4bb0aede9e58f05af5dd9b1312ef7890fd597
 
 
 @dataclass(frozen=True)
+class N1Keys:
+    """The two server keys N1 is signed with."""
+
+    system: SigningKey
+    checkpoint: SigningKey
+
+
+@dataclass(frozen=True)
 class N1Transfer:
     """A valid transfer and the inputs a receiver needs to check it."""
 
@@ -100,10 +112,15 @@ def build_n1(
     *,
     zip_name: str = "n1.zip",
     approval_changes: Mapping[str, object] | None = None,
+    keys: N1Keys | None = None,
 ) -> N1Transfer:
-    """Build the N1 transfer in ``folder`` and return it with its trusted inputs."""
-    system_key = seeded_key("system-test", KeyRole.SYSTEM)
-    checkpoint_key = seeded_key("checkpoint-test", KeyRole.CHECKPOINT)
+    """Build the N1 transfer in ``folder`` and return it with its trusted inputs.
+
+    ``keys`` defaults to the seeded test keys, which give N1_ZIP_SHA256.
+    """
+    keys = keys or seeded_n1_keys()
+    system_key = keys.system
+    checkpoint_key = keys.checkpoint
 
     exhibit = folder / "exhibit.bin"
     exhibit.write_bytes(EXHIBIT_BYTES)
@@ -190,6 +207,14 @@ def build_n1(
         approval=approval,
         custody_log=log,
         checkpoint=checkpoint,
+    )
+
+
+def seeded_n1_keys() -> N1Keys:
+    """Return N1's default keys: the seeded system and checkpoint test keys."""
+    return N1Keys(
+        system=seeded_key("system-test", KeyRole.SYSTEM),
+        checkpoint=seeded_key("checkpoint-test", KeyRole.CHECKPOINT),
     )
 
 

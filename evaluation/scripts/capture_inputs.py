@@ -19,9 +19,6 @@ run_pairs.py later runs the real eviseal verify CLI on the last call of each
 test, at the recorded clock time, under GNU time. The tests still run as
 usual, so a capture whose tests fail is not used.
 
-With EVISEAL_FRESH_KEYS=1 the plugin installs fresh_keys first, so each
-repetition's captures use new keys (A4 section 5.3).
-
 Owner: Saeed Alzahrani (@salza93), task SAE-8
 Design: A4 sections 5.2 and 5.3, issue #46
 """
@@ -41,12 +38,7 @@ TESTS = Path.cwd() / "tests"  # run from the repository root, or /opt/eviseal in
 if str(TESTS) not in sys.path:
     sys.path.insert(0, str(TESTS))
 
-if os.environ.get("EVISEAL_FRESH_KEYS") == "1":
-    import fresh_keys
-
-    fresh_keys.install()
-
-import support.receiver_runs  # noqa: E402 - after the key swap
+import support.receiver_runs  # noqa: E402 - after the path above
 
 FOLDER = Path(os.environ.get("EVISEAL_CAPTURE", "captured"))
 _current: dict[str, Any] = {}

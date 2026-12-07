@@ -6,8 +6,8 @@
 Needs the baseline image (baseline.py) and Docker. Each repetition:
 
 1. builds nothing new for ProofTrail: each case makes its own vault and keys;
-2. runs the eviSeal scenario tests once in the eviSeal image with fresh keys,
-   saving every scenario's inputs (capture_inputs.py);
+2. runs the eviSeal scenario tests once in the eviSeal image, saving every
+   scenario's inputs (capture_inputs.py);
 3. for each scenario in evaluation/expected/scenarios.csv, runs both tools,
    eviSeal first in odd repetitions and ProofTrail first in even ones
    (A4 section 5.2). A tool with no input for a scenario records why.
@@ -137,8 +137,6 @@ def _capture_run(captures: Path) -> None:
         f"{docker_path(captures)}:/captures",
         "-e",
         "EVISEAL_CAPTURE=/captures",
-        "-e",
-        "EVISEAL_FRESH_KEYS=1",
         "-e",
         "PYTHONPATH=/scripts",
         "-w",
