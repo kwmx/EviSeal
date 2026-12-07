@@ -108,7 +108,7 @@ Scenario tests read their expected outcome with `support.scenarios.expected_outc
 
 ## Controls
 
-A4 section 5.3 pairs each addition with a control run that switches off one check. Controls run only in isolated test runs and can never authorize a real release. Implement them as test parameters or flags inside test code, never as a setting a deployed server reads.
+A4 section 5.3 pairs each addition with a control run that switches off one part of an addition. Controls run only in isolated test runs and can never authorize a real release. Implement them as test parameters or flags inside test code, never as a setting a deployed server reads.
 
 ## Held-out cases H1 to H8
 

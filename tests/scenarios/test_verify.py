@@ -23,10 +23,9 @@ import dataclasses
 import json
 import shutil
 import zipfile
-from collections.abc import Mapping
 from datetime import timedelta
 from pathlib import Path
-from typing import Any, Final
+from typing import Final
 
 import pytest
 
@@ -34,17 +33,10 @@ from eviseal.cli.store import ReceiverStore
 from eviseal.cli.verifier import RECEIVER_KEY_PASSPHRASE_ENV
 from eviseal.core import codec, custody, package
 from eviseal.core.clock import parse_timestamp
-from eviseal.core.custody import CustodyEvent
-from eviseal.core.keys import KeyRole, SigningKey
+from eviseal.core.keys import KeyRole
 from eviseal.core.records import (
-    Checkpoint,
-    CustodyAction,
-    CustodyEntry,
-    CustodyResult,
     GrantAction,
-    Manifest,
     Role,
-    VerificationReport,
 )
 from eviseal.core.results import CheckStatus, Decision, ExitCode
 from eviseal.server.services.packaging import build_package
@@ -54,37 +46,29 @@ from support.policies import (
     trust_server_keys,
     write_receiver_files,
 )
-from support.receiver_runs import only_run, published, rewrite_zip, row, verify
+from support.receiver_inputs import (
+    APPROVAL,
+    EXHIBIT,
+    checkpoint_file,
+    checkpoint_over,
+    lab_zip,
+    later_log,
+    make_n1,
+    trust_earlier,
+)
+from support.receiver_runs import decided, published, rewrite_zip, row, verify
 from support.scenarios import expected_outcome
-from support.stores import commit_run
 from support.transfers import (
-    APPROVAL_ID,
     CASE_ID,
     INVESTIGATOR,
-    ITEM_ID,
     SENDER,
     TRANSFER_ID,
     VERSION,
     N1Transfer,
-    build_n1,
     seeded_key,
 )
 
-STATUS_FOR: Final = {
-    "Accept": CheckStatus.VERIFIED,
-    "Hold": CheckStatus.INCONCLUSIVE,
-    "Reject": CheckStatus.FAILED,
-}
-EXHIBIT: Final = package.exhibit_path(ITEM_ID, VERSION)
-APPROVAL: Final = package.approval_path(APPROVAL_ID)
 MAX_AGE: Final = 86_400
-EARLIER_TRANSFER_ID: Final = "transfer-000"
-
-
-def make_n1(tmp_path: Path, **options: Any) -> N1Transfer:
-    folder = tmp_path / "n1"
-    folder.mkdir()
-    return build_n1(folder, **options)
 
 
 @pytest.fixture
@@ -110,66 +94,6 @@ def checkpoint(tmp_path: Path, n1: N1Transfer) -> Path:
     return checkpoint_file(tmp_path, codec.canonicalize(n1.checkpoint))
 
 
-def checkpoint_file(tmp_path: Path, data: bytes) -> Path:
-    path = tmp_path / "checkpoint.json"
-    path.write_bytes(data)
-    return path
-
-
-def decided(
-    scenario: str, exit_code: ExitCode, store_dir: Path, check: str, reason: str
-) -> VerificationReport:
-    """Assert the scenario's expected decision and the owning check's row; return the report."""
-    expected = Decision(expected_outcome(scenario))
-    report, _ = only_run(store_dir)
-    assert (exit_code, report.decision) == (expected.exit_code, expected)
-    result = row(report, check)
-    assert (result.status, result.reason) == (STATUS_FOR[expected], reason), result.message
-    return report
-
-
-def lab_zip(
-    n1: N1Transfer,
-    target: Path,
-    changes: Mapping[str, bytes | None] | None = None,
-    *,
-    rows: Mapping[str, Mapping[str, object]] | None = None,
-    manifest: Mapping[str, object] | None = None,
-    key: SigningKey | None,
-) -> Path:
-    """A copy of N1's ZIP with some members changed and the manifest rows to match.
-
-    The rows, member count and package root are recomputed from the changed
-    members. ``key`` signs the new manifest (A4 Appendix B.7); None keeps
-    N1's old signature on it, as in C3.
-    """
-    changes = changes or {}
-    members = []
-    for member in n1.package.manifest.members:
-        data = changes.get(member.path, b"")
-        if member.path in changes and data is None:
-            continue
-        update: dict[str, object] = dict((rows or {}).get(member.path, {}))
-        if member.path in changes and data is not None:
-            update |= {"size": len(data), "sha256": codec.digest_bytes(data)}
-        members.append(member.model_copy(update=update))
-    ordered = package.order(members)
-    rewritten = Manifest.model_validate(
-        n1.package.manifest.model_copy(
-            update={
-                "members": ordered,
-                "member_count": len(ordered),
-                "package_root": package.root(ordered),
-                **(manifest or {}),
-            }
-        ).model_dump(by_alias=True)
-    )
-    signed = rewritten if key is None else codec.sign(rewritten, key)
-    return rewrite_zip(
-        n1.zip_path, target, {**changes, package.MANIFEST_PATH: codec.canonicalize(signed)}
-    )
-
-
 def changed_exhibit(n1: N1Transfer) -> bytes:
     with zipfile.ZipFile(n1.zip_path) as archive:
         data = bytearray(archive.read(EXHIBIT))
@@ -182,25 +106,6 @@ def changed_log(n1: N1Transfer, number: int, **update: object) -> bytes:
     entries = list(n1.custody_log)
     entries[number - 1] = entries[number - 1].model_copy(update=update)
     return package.encode_custody_log(entries)
-
-
-def later_log(n1: N1Transfer, *, replace_tip: bool = False) -> list[CustodyEntry]:
-    """N1's log with one more entry, or with its last entry replaced (a fork)."""
-    base = n1.custody_log[:-1] if replace_tip else n1.custody_log
-    event = CustodyEvent(
-        case_id=CASE_ID,
-        time="2026-12-08T09:35:00Z",
-        actor=INVESTIGATOR,
-        action=CustodyAction.EXPORT,
-        result=CustodyResult.SUCCESS,
-    )
-    return [*base, custody.append(base, event, n1.system_key)]
-
-
-def checkpoint_over(n1: N1Transfer, log: list[CustodyEntry]) -> Checkpoint:
-    return custody.checkpoint(
-        log, n1.checkpoint_key, issuer=SENDER, issue_time=n1.checkpoint.issue_time
-    )
 
 
 def change_policy(files: ReceiverFiles, **fields: object) -> None:
@@ -539,25 +444,6 @@ def test_p1_the_checkpoint_lies_beyond_the_log(
 # ---------------------------------------------------------------------------
 # Freshness after a restart: F4, F5, P2a, P3
 # ---------------------------------------------------------------------------
-
-
-def trust_earlier(
-    store_dir: Path, checkpoint: Checkpoint, decision: Decision = Decision.HOLD
-) -> None:
-    """Commit an earlier run of the same case and sender that trusted ``checkpoint``.
-
-    It carries another transfer ID, so N1's run is not its X2 conflict. Each
-    run_verify opens the store again, as after a restart.
-    """
-    with ReceiverStore.open(store_dir) as store:
-        commit_run(
-            store,
-            b"earlier archive",
-            decision,
-            sender=SENDER,
-            transfer_id=EARLIER_TRANSFER_ID,
-            trusted=checkpoint,
-        )
 
 
 @pytest.mark.scenario("F4")
