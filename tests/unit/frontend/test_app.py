@@ -8,7 +8,9 @@ Owner: Adel Alrashdi (@adel14saad), task ADL-5
 Design: A4 view 13, UI kit AGENTS.md sections 3 to 5
 """
 
+import hashlib
 import json
+import tempfile
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -19,6 +21,7 @@ import pytest
 from streamlit.testing.v1 import AppTest
 
 from eviseal.client import api_client
+from eviseal.contracts.api import CONTENT_SHA256_HEADER, RELEASE_ID_HEADER
 from eviseal.core import codec
 from eviseal.core.custody import CustodyEvent, append, entry_hash
 from eviseal.core.keys import KeyRole, generate_signing_key
@@ -39,6 +42,8 @@ TOKEN = "test-token-never-shown"
 PASSWORD = "test-password"
 HOSTILE_TITLE = '<b>Escaping check</b> & "quotes"'
 DIGEST = "ca7cfcff" + "0" * 48 + "c7152e37"
+COPY = b"working copy of phone.img"
+COPY_SHA256 = hashlib.sha256(COPY).hexdigest()
 
 
 def item(
@@ -86,6 +91,7 @@ class FakeBackend:
         self.upload_token_status = 201
         self.register_status = 201
         self.item_status = 200
+        self.download_status = 200
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.requests.append((request.method, request.url.path))
@@ -119,6 +125,12 @@ class FakeBackend:
             if self.register_status != 201:
                 return httpx.Response(self.register_status, json={"error": "x", "message": "No."})
             return httpx.Response(201, json=intake_reply())
+        if path.endswith("/download"):
+            self.bodies[path] = json.loads(request.content)
+            if self.download_status != 200:
+                return httpx.Response(self.download_status, json={"error": "x", "message": "No."})
+            headers = {RELEASE_ID_HEADER: "rel-0001", CONTENT_SHA256_HEADER: COPY_SHA256}
+            return httpx.Response(200, content=COPY, headers=headers)
         if path.startswith("/api/v1/cases/TEST-0001/items/") and "/versions/" in path:
             if self.item_status != 200:
                 return httpx.Response(self.item_status, json={"error": "x", "message": "No."})
@@ -779,6 +791,109 @@ def test_an_investigator_sees_only_their_own_requests(backend: FakeBackend) -> N
     assert "&lt;b&gt;Escaping check&lt;/b&gt;" in page
     assert ("GET", REQUESTS_PATH) in backend.requests
     assert not [b for b in app.main.button if b.label in ("Approve", "Refuse")]
+
+
+DOWNLOAD_PATH = "/api/v1/cases/TEST-0001/items/item-0000000000a1/versions/1/download"
+
+
+def approved_download(backend: FakeBackend, size: int = len(COPY)) -> None:
+    backend.request_lists["mine"] = [
+        item_request("approved", requester="test-user", approval_id="apr-0001")
+    ]
+    backend.items = [item("item-0000000000a1", "phone.img", size)]
+
+
+def open_requests_with(backend: FakeBackend) -> AppTest:
+    """Open Requests as an investigator without resetting the items."""
+    backend.roles["TEST-0001"] = ["investigator"]
+    app = open_evidence(backend)
+    app.button(key="nav-requests").click()
+    return app.run()
+
+
+def saved_copies(app: AppTest) -> list[Any]:
+    return list(app.get("download_button"))
+
+
+def test_an_approved_download_releases_only_on_click(
+    backend: FakeBackend, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    approved_download(backend)
+    app = open_requests_with(backend)
+
+    assert ("POST", DOWNLOAD_PATH) not in backend.requests
+    assert saved_copies(app) == []
+
+    app.button(key="download-req-0001").click()
+    app = app.run()
+
+    assert not app.exception
+    assert backend.bodies[DOWNLOAD_PATH] == {"approval_id": "apr-0001"}
+    [save] = saved_copies(app)
+    assert save.proto.label == "Save the copy"
+    assert ui.COPY_READY in html(app)
+    _, approval, copy = app.session_state[app_module.RELEASED_COPY]
+    assert (approval, copy.data, copy.sha256) == ("apr-0001", COPY, COPY_SHA256)
+    # The copy went from the temporary folder straight into memory.
+    assert list(tmp_path.iterdir()) == []
+    # Redrawing doesn't release it again.
+    app = app.run()
+    assert backend.requests.count(("POST", DOWNLOAD_PATH)) == 1
+
+
+def test_leaving_requests_drops_the_released_copy(backend: FakeBackend) -> None:
+    approved_download(backend)
+    app = open_requests_with(backend)
+    app.button(key="download-req-0001").click()
+    app = app.run()
+
+    app.button(key="nav-evidence").click()
+    app = app.run()
+
+    assert app_module.RELEASED_COPY not in app.session_state
+
+
+def test_a_copy_over_the_cap_is_never_released(backend: FakeBackend) -> None:
+    approved_download(backend, size=session.DOWNLOAD_MAX_BYTES + 1)
+
+    app = open_requests_with(backend)
+
+    assert app.button(key="download-req-0001").disabled
+    assert ui.COPY_TOO_LARGE in html(app)
+    assert ("POST", DOWNLOAD_PATH) not in backend.requests
+
+
+def test_a_refused_download_says_nothing_was_released(backend: FakeBackend) -> None:
+    approved_download(backend)
+    backend.download_status = 403
+    app = open_requests_with(backend)
+
+    app.button(key="download-req-0001").click()
+    app = app.run()
+
+    assert not app.exception
+    assert "nothing was released" in html(app)
+    assert saved_copies(app) == []
+    assert app.session_state["token"] == TOKEN
+
+
+def test_only_an_approved_download_gets_the_button(backend: FakeBackend) -> None:
+    backend.request_lists["mine"] = [
+        item_request("pending", requester="test-user"),
+        item_request(
+            "approved",
+            action="export",
+            request_id="req-0002",
+            requester="test-user",
+            approval_id="apr-0002",
+        ),
+    ]
+    backend.items = [item("item-0000000000a1", "phone.img")]
+
+    app = open_requests_with(backend)
+
+    assert not [button for button in app.button if button.label == "Download copy"]
 
 
 def test_an_investigator_with_no_requests_is_told_where_to_ask(backend: FakeBackend) -> None:

@@ -658,6 +658,19 @@ REQUESTS_SUBTITLE: Final = (
     "applies to exactly that and is signed into the custody log."
 )
 OWN_REQUEST: Final = "You can't decide your own request. Another team lead has to."
+COPY_READY: Final = (
+    "Released and written to the custody log. Save it now: the copy is kept here only until you do."
+)
+COPY_TOO_LARGE: Final = "Over 1 GiB, too large to download through the browser."
+COPY_SIZE_UNKNOWN: Final = "The item's size couldn't be read, so the copy can't be released now."
+
+
+def working_copy_file_name(request: ItemRequestView) -> str:
+    """Return the saved copy's name, as the backend names it: "<item ID>-v<version>".
+
+    The uploader's file name is a claim, so it doesn't name the file.
+    """
+    return f"{request.item_id}-v{request.version}"
 
 
 def format_time(timestamp: str) -> str:
