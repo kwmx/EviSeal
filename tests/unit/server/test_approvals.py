@@ -1005,3 +1005,34 @@ def test_two_identical_requests_at_once_make_one(
     assert sorted(type(outcome).__name__ for outcome in outcomes) == ["ConflictError", "NoneType"]
     with server_database.scope() as session:
         assert session.query(ItemRequest).count() == 1
+
+
+# ---------------------------------------------------------------------------
+# clean_text, shared with intake's acquisition details
+# ---------------------------------------------------------------------------
+
+# Two bytes in UTF-8 per letter, so a character cap and a byte cap differ.
+ARABIC_LETTER = chr(0x0645)
+
+
+def test_clean_text_trims_and_joins_line_breaks() -> None:
+    assert approvals.clean_text("  a\r\nb\rc\td  ", "note") == "a\nb\nc\td"
+    assert approvals.clean_text("   ", "note") is None
+    assert approvals.clean_text(None, "note") is None
+
+
+def test_clean_text_caps_characters_or_bytes() -> None:
+    text = ARABIC_LETTER * 6
+
+    assert approvals.clean_text(text, "note", max_chars=6) == text
+    with pytest.raises(InvalidRequestError, match="to 5 characters or fewer"):
+        approvals.clean_text(text, "note", max_chars=5)
+    assert approvals.clean_text(text, "statement", max_bytes=12) == text
+    with pytest.raises(InvalidRequestError, match="statement to 11 bytes or fewer"):
+        approvals.clean_text(text, "statement", max_bytes=11)
+
+
+@pytest.mark.parametrize("char", [chr(0), chr(0x7F), chr(0x85), chr(0x202E), chr(0x2066)])
+def test_clean_text_refuses_control_characters(char: str) -> None:
+    with pytest.raises(InvalidRequestError, match="Remove the control character from the note"):
+        approvals.clean_text(f"a{char}b", "note", max_chars=100)
