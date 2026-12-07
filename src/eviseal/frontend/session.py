@@ -1,4 +1,4 @@
-"""Sign-in, cases, evidence, requests, exports and the custody log, from the backend.
+"""Sign-in, cases, evidence, requests, downloads, exports and the custody log, from the backend.
 
 These functions call ``eviseal.client`` and turn its errors into the sentences
 the screens show. They never import Streamlit, so tests drive them with a mock
@@ -13,7 +13,10 @@ Design: A4 view 13, UI kit AGENTS.md section 5 (Wording), docs/security.md
 """
 
 import re
+import tempfile
 from contextlib import suppress
+from dataclasses import dataclass
+from pathlib import Path
 from typing import Final
 
 from eviseal.client.api_client import ApiError, BackendUnavailableError, EvisealClient
@@ -176,6 +179,25 @@ SHA256_MALFORMED: Final = (
 DETAILS_TOO_LONG: Final = (
     f"Keep the acquisition details to {ACQUISITION_DETAILS_MAX_LENGTH} bytes or fewer. "
     "Letters outside English take two bytes or more."
+)
+DOWNLOAD_MAX_BYTES: Final = 1024**3
+"""The largest working copy the browser download takes. Streamlit holds the
+whole copy in the frontend server's memory while it sends it (agreed on #19)."""
+DOWNLOAD_NOT_APPROVED: Final = "Only an approved download request gives you a copy."
+DOWNLOAD_TOO_LARGE: Final = (
+    "This copy is over 1 GiB, too large to download through the browser. Nothing was released."
+)
+DOWNLOAD_SIZE_UNKNOWN: Final = (
+    "The size of this item couldn't be read, so nothing was released. Try again in a moment."
+)
+DOWNLOAD_REFUSED: Final = (
+    "The download was refused, so nothing was released, and the attempt was logged. "
+    "The approval may have been withdrawn or have lapsed. Check Requests."
+)
+DOWNLOAD_GONE: Final = "That item version is no longer in this case. Nothing was released."
+DOWNLOAD_FAILED: Final = (
+    "The copy couldn't be downloaded, or it didn't match its intake certificate, so it was "
+    "deleted. Try again, and if this keeps happening, tell your case administrator."
 )
 REGISTER_NEEDS_UPLOAD: Final = "Upload the file first."
 REGISTER_REFUSED: Final = (
@@ -468,6 +490,61 @@ def export_items(
             invalid=EXPORT_INVALID,
             failed=EXPORT_FAILED,
         ) from exc
+
+
+@dataclass(frozen=True)
+class ReleasedCopy:
+    """A working copy the backend released, held in memory until the browser saves it."""
+
+    data: bytes
+    release_id: str
+    sha256: str
+
+
+def download_copy(
+    client: EvisealClient, request: ItemRequestView, size: int | None
+) -> ReleasedCopy:
+    """Release a working copy under an approved download request and return its bytes.
+
+    ``size`` is the item version's size from the evidence list. It is checked
+    before anything is asked of the backend, so a copy the browser can't take
+    is never released or logged. The client saves the copy in a temporary
+    folder, checks its SHA-256 against the certificate, and the folder is
+    deleted before this returns or raises, so no copy stays on disk.
+
+    Raises:
+        FrontendError: If the request is not an approved download, the copy
+            is too large or of unknown size, or the backend refused it or
+            the download failed.
+    """
+    approval_id = request.approval_id
+    if request.action != GrantAction.DOWNLOAD or request.status != "approved" or not approval_id:
+        raise FrontendError(DOWNLOAD_NOT_APPROVED)
+    if size is None:
+        raise FrontendError(DOWNLOAD_SIZE_UNKNOWN)
+    if size > DOWNLOAD_MAX_BYTES:
+        raise FrontendError(DOWNLOAD_TOO_LARGE)
+    with tempfile.TemporaryDirectory(prefix="eviseal-copy-") as folder:
+        # A fixed name: nothing from the request becomes part of the path.
+        target = Path(folder) / "working-copy"
+        try:
+            copy = client.download_working_copy(
+                request.case_id, request.item_id, request.version, approval_id, target
+            )
+        except EvisealError as exc:
+            raise _error_for(
+                exc,
+                refused=DOWNLOAD_REFUSED,
+                missing=DOWNLOAD_GONE,
+                conflict=DOWNLOAD_REFUSED,
+                invalid=DOWNLOAD_FAILED,
+                failed=DOWNLOAD_FAILED,
+            ) from exc
+        # The certificate's size was checked above, and the client checked
+        # the bytes against its SHA-256, so this read is bounded.
+        if copy.size > DOWNLOAD_MAX_BYTES:
+            raise FrontendError(DOWNLOAD_FAILED)
+        return ReleasedCopy(copy.path.read_bytes(), copy.release_id, copy.sha256)
 
 
 def custody_log(client: EvisealClient, case_id: str) -> CustodyLogResponse:

@@ -4,14 +4,19 @@ Owner: Adel Alrashdi (@adel14saad), task ADL-5
 Design: A4 view 13, UI kit AGENTS.md section 5 (Wording)
 """
 
+import hashlib
 import json
+import tempfile
+from pathlib import Path
 
 import httpx
 import pytest
 
 from eviseal.client.api_client import EvisealClient
 from eviseal.contracts.api import (
+    CONTENT_SHA256_HEADER,
     MAX_EXPORT_ITEMS,
+    RELEASE_ID_HEADER,
     REQUEST_NOTE_MAX_LENGTH,
     ItemRequestView,
     ItemVersionView,
@@ -518,6 +523,110 @@ def test_withdrawal_failures(status: int, message: str) -> None:
         session.withdraw_approval(client, APPROVED, "Reason.")
 
     assert caught.value.message == message
+
+
+# ---------------------------------------------------------------------------
+# Working-copy download
+# ---------------------------------------------------------------------------
+
+COPY = b"working copy bytes"
+COPY_SHA256 = hashlib.sha256(COPY).hexdigest()
+DOWNLOAD_PATH = "/api/v1/cases/TEST-0001/items/item-0000000000a1/versions/2/download"
+
+
+def download_request(status: str = "approved", action: str = "download") -> ItemRequestView:
+    approval = "apr-0001" if status in {"approved", "revoked"} else None
+    return ItemRequestView.model_validate({**request_body(status, approval), "action": action})
+
+
+def releasing(body: bytes = COPY, sha256: str = COPY_SHA256) -> httpx.MockTransport:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == DOWNLOAD_PATH
+        assert json.loads(request.content) == {"approval_id": "apr-0001"}
+        return httpx.Response(
+            200,
+            content=body,
+            headers={RELEASE_ID_HEADER: "rel-0001", CONTENT_SHA256_HEADER: sha256},
+        )
+
+    return httpx.MockTransport(handler)
+
+
+@pytest.fixture
+def temp_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Point the temporary folders download_copy makes at an empty folder."""
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    return tmp_path
+
+
+def test_a_download_returns_the_checked_copy_and_leaves_nothing_on_disk(temp_root: Path) -> None:
+    with client_for(releasing()) as client:
+        copy = session.download_copy(client, download_request(), len(COPY))
+
+    assert copy == session.ReleasedCopy(COPY, "rel-0001", COPY_SHA256)
+    assert list(temp_root.iterdir()) == []
+
+
+def test_a_copy_that_does_not_match_is_not_returned(temp_root: Path) -> None:
+    with client_for(releasing(sha256="0" * 64)) as client, pytest.raises(FrontendError) as caught:
+        session.download_copy(client, download_request(), len(COPY))
+
+    assert caught.value.message == session.DOWNLOAD_FAILED
+    assert list(temp_root.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    ("request_", "size", "message"),
+    [
+        (download_request("pending"), 10, session.DOWNLOAD_NOT_APPROVED),
+        (download_request("revoked"), 10, session.DOWNLOAD_NOT_APPROVED),
+        (download_request(action="export"), 10, session.DOWNLOAD_NOT_APPROVED),
+        (download_request(), None, session.DOWNLOAD_SIZE_UNKNOWN),
+        (download_request(), session.DOWNLOAD_MAX_BYTES + 1, session.DOWNLOAD_TOO_LARGE),
+    ],
+)
+def test_nothing_is_released_that_the_browser_cannot_take(
+    request_: ItemRequestView, size: int | None, message: str
+) -> None:
+    backend = Recorder(200, {})
+
+    with backend.client() as client, pytest.raises(FrontendError) as caught:
+        session.download_copy(client, request_, size)
+
+    assert caught.value.message == message
+    assert backend.seen == []
+
+
+@pytest.mark.parametrize(
+    ("status", "message"),
+    [
+        (403, session.DOWNLOAD_REFUSED),
+        (404, session.DOWNLOAD_GONE),
+        (409, session.DOWNLOAD_REFUSED),
+        (500, session.DOWNLOAD_FAILED),
+    ],
+)
+def test_download_failures(temp_root: Path, status: int, message: str) -> None:
+    with (
+        client_for(replying(status, error_body("refused"))) as client,
+        pytest.raises(FrontendError) as caught,
+    ):
+        session.download_copy(client, download_request(), len(COPY))
+
+    assert caught.value.message == message
+    assert not caught.value.session_ended
+    assert BACKEND not in caught.value.message
+    assert list(temp_root.iterdir()) == []
+
+
+def test_an_expired_session_ends_a_download(temp_root: Path) -> None:
+    with (
+        client_for(replying(401, error_body("unauthenticated"))) as client,
+        pytest.raises(FrontendError) as caught,
+    ):
+        session.download_copy(client, download_request(), len(COPY))
+
+    assert caught.value.session_ended
 
 
 # ---------------------------------------------------------------------------
