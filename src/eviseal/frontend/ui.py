@@ -24,7 +24,7 @@ from html import escape
 from pathlib import Path
 from typing import Final, Literal
 
-from eviseal.contracts.api import ItemRequestView, ItemVersionView
+from eviseal.contracts.api import ExportResponse, ItemRequestView, ItemVersionView
 from eviseal.core.records import Coverage, GrantAction, Role
 
 ROLE_LABELS: Final[dict[Role, str]] = {
@@ -269,6 +269,7 @@ def small_note_html(text: str) -> str:
 
 _SIZE_UNITS: Final = ("KiB", "MiB", "GiB", "TiB")
 _ELLIPSIS: Final = chr(0x2026)
+_MIDDLE_DOT: Final = chr(0xB7)
 # How each coverage value shows in the File index column.
 _COVERAGE_HTML: Final[dict[Coverage, str]] = {
     Coverage.COMPLETE: '<span class="es-badge es-badge--ok">Indexed</span>',
@@ -508,3 +509,134 @@ def decision_title(request: ItemRequestView, *, approve: bool) -> str:
     """Return the heading of a decision panel: "Approve this download?"."""
     verb = "Approve" if approve else "Refuse"
     return f"{verb} this {ACTION_NOUNS[request.action]}?"
+
+
+# ---------------------------------------------------------------------------
+# Exports (mockup export.html)
+# ---------------------------------------------------------------------------
+
+EXPORT_TITLE: Final = "Export to another team"
+EXPORT_SUBTITLE: Final = (
+    "A formal export builds one signed ZIP for a named recipient. The receiving team "
+    "checks it on their own computer with the eviSeal command-line tool and decides "
+    "whether to accept it."
+)
+EXPORT_STEPS: Final = ("Choose items", "Name the recipient", "Review checks", "Release")
+NO_EXPORT_APPROVALS: Final = (
+    "You have no export approvals in this case. Ask a team lead for one from Evidence, "
+    "and once it is approved the item appears here."
+)
+FULL_LOG_NOTE: Final = (
+    "The ZIP includes the full custody log for this case, which may describe items you are "
+    "not exporting. The recipient must be allowed to read all of it."
+)
+RECHECK_NOTE: Final = (
+    "The checks run again at the moment of release, so an approval that is withdrawn in "
+    "between still blocks the export."
+)
+CHECKPOINT_TITLE: Final = "Send the checkpoint separately"
+CHECKPOINT_TEXT: Final = (
+    "The signed case checkpoint must reach the recipient by a different route from the ZIP. "
+    "Without it their check ends in Hold."
+)
+
+# A release check's state: True passed, False failed, None checked at release.
+_CHECK_BADGES: Final[dict[bool | None, str]] = {
+    True: '<span class="es-badge es-badge--ok">Passed</span>',
+    False: '<span class="es-badge es-badge--no">Failed</span>',
+    None: '<span class="es-badge">At release</span>',
+}
+
+
+@dataclass(frozen=True)
+class ReleaseCheck:
+    """One line of the Release checks list."""
+
+    label: str
+    passed: bool | None
+    note: str = ""
+
+
+def steps_html(steps: Iterable[str], current: int) -> str:
+    """Return the kit's progress steps, with steps before ``current`` marked done."""
+    rows = []
+    for index, step in enumerate(steps):
+        if index < current:
+            rows.append(f'<li class="is-done">{escape(step)}</li>')
+        elif index == current:
+            rows.append(f'<li aria-current="step">{escape(step)}</li>')
+        else:
+            rows.append(f"<li>{escape(step)}</li>")
+    return f'<ol class="es-steps" aria-label="Progress">{"".join(rows)}</ol>'
+
+
+def export_approval_label(request: ItemRequestView, names: dict[str, str]) -> str:
+    """Return how an approved export reads in the item picker."""
+    name = names.get(request.item_id, request.item_id)
+    return f"{name} ({request.item_id}, v{request.version})"
+
+
+def export_items_html(approvals: Iterable[ItemRequestView], names: dict[str, str]) -> str:
+    """Return the Items in this export table: each item and who approved its export."""
+    rows = []
+    for request in approvals:
+        name = names.get(request.item_id, request.item_id)
+        approver = f"Approved by {request.decided_by}" if request.decided_by else "Approved"
+        rows.append(
+            "<tr>"
+            f'<td><span class="es-cell-title">{escape(name)}</span>'
+            f'<span class="es-mono es-muted">{escape(request.item_id)} '
+            f"{_MIDDLE_DOT} v{request.version}</span></td>"
+            f'<td><span class="es-badge es-badge--ok">{escape(approver)}</span></td>'
+            "</tr>"
+        )
+    return (
+        '<div class="es-table-wrap"><table class="es-table">'
+        '<thead><tr><th scope="col">Item</th><th scope="col">Export approval</th></tr></thead>'
+        f"<tbody>{''.join(rows)}</tbody></table></div>"
+    )
+
+
+def release_checks_html(checks: Iterable[ReleaseCheck]) -> str:
+    """Return the Release checks card, with a count of failed checks in its header."""
+    checks = list(checks)
+    failed = sum(1 for check in checks if check.passed is False)
+    summary = (
+        f'<span class="es-badge es-badge--no">{failed} of {len(checks)} failed</span>'
+        if failed
+        else ""
+    )
+    rows = "".join(
+        f"<li><span>{escape(check.label)}"
+        + (f'<br><span class="es-small es-muted">{escape(check.note)}</span>' if check.note else "")
+        + f"</span>{_CHECK_BADGES[check.passed]}</li>"
+        for check in checks
+    )
+    return (
+        '<section class="es-card"><div class="es-card-h"><h2 class="es-h2">Release checks</h2>'
+        f'{summary}</div><div class="es-card-b"><ul class="es-checklist">{rows}</ul></div>'
+        "</section>"
+    )
+
+
+def export_result_html(result: ExportResponse, recipient: str) -> str:
+    """Return the After release card: what was built, where it went and the log entry."""
+    return (
+        '<section class="es-card"><div class="es-card-h"><h2 class="es-h2">After release</h2>'
+        '<span class="es-badge es-badge--ok">Released</span></div>'
+        '<div class="es-card-b"><dl class="es-dl">'
+        f'<dt>Transfer ID</dt><dd><span class="es-mono">{escape(result.transfer_id)}</span></dd>'
+        f"<dt>Recipient</dt><dd>{escape(recipient)}</dd>"
+        f'<dt>ZIP SHA-256</dt><dd><span class="es-hash">{escape(result.zip_sha256)}</span></dd>'
+        f"<dt>ZIP size</dt><dd>{escape(format_size(result.zip_length))}, "
+        f"{result.member_count} files</dd>"
+        f"<dt>Custody log frozen at</dt><dd>Entry {result.export_entry}</dd>"
+        f'<dt>Handoff folder</dt><dd><span class="es-mono">'
+        f"{escape(result.handoff_location)}</span></dd>"
+        "</dl></div></section>"
+    )
+
+
+def checkpoint_file_name(result: ExportResponse) -> str:
+    """Return the download name of an export's checkpoint file."""
+    return f"checkpoint-{result.case_id}-{result.transfer_id}.json"

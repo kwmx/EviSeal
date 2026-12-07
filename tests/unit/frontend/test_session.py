@@ -10,8 +10,16 @@ import httpx
 import pytest
 
 from eviseal.client.api_client import EvisealClient
-from eviseal.contracts.api import REQUEST_NOTE_MAX_LENGTH, ItemRequestView, ItemVersionView
-from eviseal.core.records import GrantAction, Role
+from eviseal.contracts.api import (
+    MAX_EXPORT_ITEMS,
+    REQUEST_NOTE_MAX_LENGTH,
+    ItemRequestView,
+    ItemVersionView,
+    RecipientSummary,
+)
+from eviseal.core import codec
+from eviseal.core.keys import KeyRole, generate_signing_key
+from eviseal.core.records import Checkpoint, GrantAction, Role
 from eviseal.frontend import session
 from eviseal.frontend.session import FrontendError
 
@@ -510,3 +518,122 @@ def test_withdrawal_failures(status: int, message: str) -> None:
         session.withdraw_approval(client, APPROVED, "Reason.")
 
     assert caught.value.message == message
+
+
+# ---------------------------------------------------------------------------
+# Exports
+# ---------------------------------------------------------------------------
+
+
+def export_request(status: str, action: str, approval_id: str | None) -> dict[str, object]:
+    return {**request_body(status, approval_id), "action": action}
+
+
+def signed_checkpoint() -> Checkpoint:
+    key = generate_signing_key("checkpoint-test", KeyRole.CHECKPOINT)
+    record = Checkpoint(
+        case_id="TEST-0001",
+        issuer="test-investigator",
+        issue_time="2026-12-07T12:00:00Z",
+        entry_number=4,
+        entry_hash="ab" * 32,
+        signer_key_id=key.key_id,
+    )
+    return codec.sign(record, key)
+
+
+EXPORT_APPROVED = ItemRequestView.model_validate(export_request("approved", "export", "apr-0009"))
+LAB_B = RecipientSummary(recipient_id="lab-b", name="Lab B", full_log_allowed=True)
+
+
+def test_only_approved_exports_with_a_grant_are_offered() -> None:
+    mine = [
+        export_request("approved", "export", "apr-0009"),
+        export_request("approved", "download", "apr-0001"),
+        export_request("pending", "export", None),
+        export_request("revoked", "export", "apr-0002"),
+    ]
+    backend = Recorder(200, {"requests": mine})
+
+    with backend.client() as client:
+        offered = session.export_approvals(client, "TEST-0001")
+
+    assert [request.approval_id for request in offered] == ["apr-0009"]
+    assert backend.seen[0].url.params["view"] == "mine"
+
+
+def test_recipients_are_sorted_by_name() -> None:
+    teams = [
+        {"recipient_id": "lab-z", "name": "zeta lab", "full_log_allowed": True},
+        {"recipient_id": "lab-a", "name": "Alpha lab", "full_log_allowed": False},
+    ]
+    with client_for(replying(200, {"recipients": teams}), token="t") as client:
+        recipients = session.case_recipients(client, "TEST-0001")
+
+    assert [team.recipient_id for team in recipients] == ["lab-a", "lab-z"]
+
+
+def test_export_sends_each_item_with_its_grant() -> None:
+    reply = {
+        "transfer_id": "trf-0001",
+        "case_id": "TEST-0001",
+        "recipient_id": "lab-b",
+        "export_actor": "test-investigator",
+        "zip_sha256": "cd" * 32,
+        "zip_length": 1,
+        "member_count": 1,
+        "export_entry": 4,
+        "handoff_location": "handoff/lab-b/trf-0001.zip",
+        "checkpoint": json.loads(codec.canonicalize(signed_checkpoint())),
+    }
+    backend = Recorder(201, reply)
+
+    with backend.client() as client:
+        result = session.export_items(client, "TEST-0001", LAB_B, [EXPORT_APPROVED])
+
+    assert result.transfer_id == "trf-0001"
+    assert backend.sent() == {
+        "recipient_id": "lab-b",
+        "items": [{"item_id": "item-0000000000a1", "version": 2, "approval_id": "apr-0009"}],
+    }
+
+
+@pytest.mark.parametrize(
+    ("recipient", "approvals", "message"),
+    [
+        (LAB_B, [], session.EXPORT_NEEDS_ITEMS),
+        (None, [EXPORT_APPROVED], session.EXPORT_NEEDS_RECIPIENT),
+        (LAB_B, [EXPORT_APPROVED] * (MAX_EXPORT_ITEMS + 1), session.EXPORT_TOO_MANY),
+    ],
+)
+def test_export_checks_its_choices_before_sending(
+    recipient: RecipientSummary | None, approvals: list[ItemRequestView], message: str
+) -> None:
+    backend = Recorder(201, {})
+
+    with backend.client() as client, pytest.raises(FrontendError) as caught:
+        session.export_items(client, "TEST-0001", recipient, approvals)
+
+    assert caught.value.message == message
+    assert backend.seen == []
+
+
+@pytest.mark.parametrize(
+    ("status", "message"),
+    [
+        (403, session.EXPORT_REFUSED),
+        (404, session.EXPORT_GONE),
+        (409, session.EXPORT_CONFLICT),
+        (422, session.EXPORT_INVALID),
+        (507, session.EXPORT_FAILED),
+    ],
+)
+def test_export_failures(status: int, message: str) -> None:
+    with (
+        client_for(replying(status, error_body("problem")), token="t") as client,
+        pytest.raises(FrontendError) as caught,
+    ):
+        session.export_items(client, "TEST-0001", LAB_B, [EXPORT_APPROVED])
+
+    assert caught.value.message == message
+    assert BACKEND not in caught.value.message
