@@ -24,7 +24,7 @@ from typing import Annotated, Final
 
 from pydantic import Field, Strict, StringConstraints, ValidationError
 
-from eviseal.cli.context import CONTEXT_CHECK
+from eviseal.cli.context import CONTEXT_CHECK, ExpectedTransfer
 from eviseal.cli.history import HISTORY_CHECK
 from eviseal.cli.screen import SCREEN_CHECK, ZipLimits
 from eviseal.core import approval, codec, ext4
@@ -118,6 +118,17 @@ class ReceiverPolicy(Record):
     profiles: tuple[Identifier, ...]
     zip_limits: ZipLimits
     max_checkpoint_age_s: Annotated[int, Strict(), Field(ge=0, le=MAX_SAFE_INTEGER)]
+
+    @property
+    def expected_transfer(self) -> ExpectedTransfer:
+        """The transfer this policy expects, for the transfer_context check."""
+        return ExpectedTransfer(
+            case_id=self.case_id,
+            recipient=self.recipient,
+            sender=self.sender,
+            transfer_id=self.transfer_id,
+            items=frozenset((item.item_id, item.version) for item in self.items),
+        )
 
     @property
     def key_roles(self) -> Mapping[str, frozenset[KeyRole]]:

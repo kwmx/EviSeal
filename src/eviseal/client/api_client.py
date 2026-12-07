@@ -53,8 +53,11 @@ from eviseal.contracts.api import (
     ExportItemCreate,
     ExportResponse,
     HealthResponse,
+    IntakeResponse,
+    ItemListResponse,
     ItemRequestListResponse,
     ItemRequestView,
+    ItemVersionView,
     RecipientListResponse,
     RecipientSummary,
     SessionResponse,
@@ -209,6 +212,25 @@ class EvisealClient:
         ZIP; ``codec.canonicalize(checkpoint)`` gives the bytes to save.
         """
         return self._request("POST", f"{self._case_path(case_id)}/checkpoints", Checkpoint)
+
+    def register_item(
+        self, case_id: str, upload_id: str, acquisition_details: str | None = None
+    ) -> IntakeResponse:
+        """Register a finished upload as a new item and return its signed certificate.
+
+        Call it once ``upload_file`` has sent every byte. ``acquisition_details``
+        is recorded as the officer's statement; eviSeal does not check it.
+        """
+        return self._request(
+            "POST",
+            f"{self._case_path(case_id)}/items",
+            IntakeResponse,
+            json={"upload_id": upload_id, "acquisition_details": acquisition_details},
+        )
+
+    def items(self, case_id: str) -> list[ItemVersionView]:
+        """List the case's stored item versions, oldest intake first."""
+        return self._request("GET", f"{self._case_path(case_id)}/items", ItemListResponse).items
 
     def request_item(
         self, case_id: str, item_id: str, version: int, action: str, reason: str

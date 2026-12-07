@@ -78,6 +78,8 @@ Every endpoint except `/health` and sign-in needs `Authorization: Bearer <token>
 | `GET /api/v1/cases` | The cases the caller is assigned to, with the caller's roles | FAI-3 |
 | `GET /api/v1/cases/<case_id>/custody` | The case's signed custody log with entry hashes, the latest checkpoint and `chain_check`, the receiver's `check_chain` run over the whole log (the frontend's chain status); `?item_id=` keeps one item's entries. Any role on the case | FAI-2, FAI-10 |
 | `POST /api/v1/cases/<case_id>/checkpoints` | Sign a checkpoint for the case's current log tip. Team lead (`leader`) on the case only | FAI-2 |
+| `POST /api/v1/cases/<case_id>/items` | Register the caller's finished upload (`upload_id`, optional `acquisition_details` up to 4 KiB) as version 1 of a new item. Intake hashes every byte, refuses a declared SHA-256 that differs, stores the original read-only and returns the signed intake certificate. Seizing officer on the case only | ADL-2 |
+| `GET /api/v1/cases/<case_id>/items` | The case's stored item versions, oldest intake first. Seizing officer, investigator or team lead on the case; listing gives no access to content | ADL-2 |
 | `POST /api/v1/cases/<case_id>/requests` | Ask for one action (`access`, `download` or `export`) on one item version, with a reason. Investigator or team lead on the case | FAI-5 |
 | `GET /api/v1/cases/<case_id>/requests` | One request list: `?view=mine` (default) for your own requests, `waiting` or `decided` for a team lead. `waiting` includes the team lead's own pending requests, which the screen shows without buttons | FAI-5 |
 | `POST /api/v1/cases/<case_id>/requests/<request_id>/decision` | Approve, with an optional note, or refuse, with a reason. A team lead on the case who did not make the request; an approval returns the signed grant | FAI-5 |
@@ -136,7 +138,7 @@ The ZIP cannot change the receiver's rules. Keys, expected IDs, the roster and t
 
 A commit writes all of these in one transaction and rechecks the state the run read. If anything changed in between, or the commit fails, the store is left as it was and the run ends with exit 1.
 
-Any committed run whose sender and transfer ID are authenticated reserves that pair, whatever the decision. The same pair later with the same archive hash gives the saved result (X1); with another hash it is a conflict (X2). A transfer that was rejected or held must therefore be sent again under a new transfer ID. Unauthenticated IDs never reserve a transfer.
+Any committed run whose sender and transfer ID are authenticated reserves that pair, whatever the decision. The same pair later with the same archive hash gives the saved result (X1). With another hash it is a conflict (X2): a signed Reject with a Failed `transfer_context` row, committed without reserving the pair again, so the pair keeps its first result. A transfer that was rejected or held must therefore be sent again under a new transfer ID. Unauthenticated IDs never reserve a transfer.
 
 ## Trust boundaries
 

@@ -2,8 +2,8 @@
 
 Each test adds one unsafe member to the valid N1 ZIP and screens it. The
 archive_screen check must fail with the scenario's reason, and the catalogue
-must expect Reject for it. The full run to Reject with a signed receipt is
-tested once eviseal verify exists (SAE-3 part 2).
+must expect Reject for it. tests/scenarios/test_verify.py tests the full
+run to Reject with a signed receipt.
 
 Owner: Saeed Alzahrani (@salza93), task SAE-1
 Design: A4 Appendix B.7, docs/security.md (ZIP handling), evaluation/expected/scenarios.csv

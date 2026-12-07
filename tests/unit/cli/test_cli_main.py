@@ -12,7 +12,8 @@ from eviseal.cli import verifier
 from eviseal.cli.main import main
 from eviseal.core.errors import StorageError
 from eviseal.core.results import ExitCode
-from support.policies import RECEIVER_PASSPHRASE, write_receiver_files
+from support.policies import RECEIVER_PASSPHRASE, trust_server_keys, write_receiver_files
+from support.transfers import build_n1
 
 
 def test_help_exits_cleanly(capsys: pytest.CaptureFixture[str]) -> None:
@@ -42,15 +43,33 @@ def verify_args(tmp_path: Path) -> list[str]:
     ]
 
 
-def test_verify_with_valid_inputs_reaches_the_unbuilt_step(
+def test_verify_with_a_missing_zip_exits_2(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     files = write_receiver_files(tmp_path)
     monkeypatch.setenv(verifier.RECEIVER_KEY_PASSPHRASE_ENV, RECEIVER_PASSPHRASE)
     args = verify_args(tmp_path)
     args[args.index("--signing-key") + 1] = str(files.signing_key_path)
-    assert main(args) == ExitCode.SERVICE_ERROR
-    assert "SAE-3" in capsys.readouterr().err
+    assert main(args) == ExitCode.INPUT_ERROR
+    assert "cannot be opened" in capsys.readouterr().err
+
+
+def test_verify_decides_and_says_where_it_published(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    n1_folder, receiver = tmp_path / "n1", tmp_path / "receiver"
+    n1_folder.mkdir()
+    receiver.mkdir()
+    n1 = build_n1(n1_folder)
+    files = trust_server_keys(write_receiver_files(receiver), n1.system_key, n1.checkpoint_key)
+    monkeypatch.setenv(verifier.RECEIVER_KEY_PASSPHRASE_ENV, RECEIVER_PASSPHRASE)
+    args = verify_args(tmp_path)
+    args[1] = str(n1.zip_path)
+    args[args.index("--policy") + 1] = str(files.policy_path)
+    args[args.index("--signing-key") + 1] = str(files.signing_key_path)
+    # No checkpoint is supplied, so history is F0 and the decision is Hold.
+    assert main(args) == ExitCode.HOLD
+    assert "Hold: the report and receipt are in" in capsys.readouterr().out
 
 
 def test_verify_with_a_missing_policy_exits_2(
