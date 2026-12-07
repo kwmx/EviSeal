@@ -201,7 +201,12 @@ case "$RECIPE" in
     cp /replay/package.zip replay.zip
     measure verify replay.zip pt-verify replay.zip "${args[@]}" --json
     cd / && rm -rf "$WORK" ;;
-  n1|f0)
+  n1)
+    # As eviSeal's N1 gets N1's checkpoint (A4 section 5.2, #46).
+    n1_package; expect case-n1
+    verify N1.zip $PUB1 --ledger-checkpoint "$(cat n1.checkpoint)" ;;
+  f0)
+    # A3's N1 run: no checkpoint.
     n1_package; expect case-n1
     verify N1.zip $PUB1 ;;
   t1)

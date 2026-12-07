@@ -48,7 +48,7 @@ from common import (
     work_folder,
     write_json,
 )
-from readers import package_case
+from readers import package_case, unsigned_events
 
 SCRIPTS = EVALUATION / "scripts"
 BASELINE_CASES = SCRIPTS / "baseline_cases.csv"
@@ -259,8 +259,9 @@ def run_prooftrail(
         "status": "ran",
         "recipe": recipe,
         "expected_case": expected_case,
-        # B2 reads it; the package itself stays in the work folder.
+        # B2 reads these; the package itself stays in the work folder.
         "package_case": package_case(package) if package.exists() else None,
+        "unsigned_events": unsigned_events(package) if package.exists() else None,
     }
 
 
@@ -296,7 +297,7 @@ def main() -> None:
     eviseal = eviseal_image(work, options.source)
     source = shared_sources(work)
     expected = {row["id"]: row for row in rows(SCENARIOS_CSV)}
-    recipes = {row["id"]: row["recipe"] for row in rows(BASELINE_CASES)}
+    cases = {row["id"]: row for row in rows(BASELINE_CASES)}
     scenarios = [s for s in expected if not options.only or s in options.only]
     images = {"eviseal": eviseal, "prooftrail": baseline}
 
@@ -313,8 +314,10 @@ def main() -> None:
                 if tool == "eviseal":
                     outcome = run_eviseal(inputs, unsupported, scenario, out)
                 else:
-                    recipe = recipes.get(scenario, "none")
-                    outcome = run_prooftrail(work, recipe, source, vault, out, rep)
+                    case = cases.get(scenario, {"recipe": "none", "note": ""})
+                    outcome = run_prooftrail(work, case["recipe"], source, vault, out, rep)
+                    if outcome["status"] == "unsupported" and case["note"]:
+                        outcome["reason"] = case["note"]  # why, from baseline_cases.csv
                 record = {
                     "scenario": scenario,
                     "stage": row["stage"],

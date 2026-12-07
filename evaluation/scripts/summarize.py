@@ -16,7 +16,8 @@ setup failures are listed apart and never scored.
 
 A ProofTrail run with no JSON report (T4's refusal) is an early stop for B0,
 B1 and B2, as posted on #46. "B0, A3 count" gives A3's figure as well, with
-those runs counted as Reject.
+those runs counted as Reject. B2's rule 2 leaves ProofTrail's anchor events
+out of the unsigned events, and the summary says why (READERS_NOTE).
 
 Next to A4's rates each table gives A3's outcome categories (A3
 harness/summarize.py): correct, incorrect_acceptance, incorrect_rejection,
@@ -27,6 +28,9 @@ Timings: the median verify time of each tool over the scenarios both ran, and
 the ratio against the target of at most 2x the baseline. The performance runs
 (perf_pairs.py) add intake, indexing, export and verify by input size, peak
 verifier memory and ZIP overhead. Budget misses are reported as they are.
+Each ratio states its timing scope (SCOPE, as agreed on #46): verify is like
+for like, while intake and export compare eviSeal's function time with
+ProofTrail's CLI time.
 
 Owner: Saeed Alzahrani (@salza93), task SAE-8
 Design: A4 sections 5.2 to 5.4 and Appendix B.4, issue #46
@@ -51,6 +55,19 @@ TARGET_PEAK_KIB: Final = 256 * 1024
 TARGET_OVERHEAD_BYTES: Final = 64 * 1024
 VARIES: Final = "varies"
 B0_A3: Final = "B0, A3 count"
+READERS_NOTE: Final = (
+    "B2's rule 2 rejects a package whose custody/events.jsonl has an event with no "
+    "signature, other than an anchor event with actor system. Anchors are left out "
+    "because ProofTrail writes them unsigned itself and offers no way to sign them, as "
+    "A3's output shows: pt-verify counts them as unsigned and still marks Event "
+    "signatures VALID, and every second export of a case carries one (#46)."
+)
+# What each timed ratio compares (#46).
+SCOPE: Final = {
+    "verify": "like for like: both are CLI runs",
+    "intake": "eviSeal's function time against ProofTrail's CLI time",
+    "export": "eviSeal's function time against ProofTrail's CLI time",
+}
 A3_CATEGORIES: Final = (
     "correct",
     "incorrect_acceptance",
@@ -93,6 +110,7 @@ def prooftrail_decisions(
         measure.get("exit_code"),
         read_report(folder / "report.json"),
         run.get("package_case"),
+        run.get("unsigned_events"),
         str(run.get("expected_case")),
     )
     decisions: dict[str, tuple[str | None, str]] = {}
@@ -235,6 +253,7 @@ def timing_summary(collected: dict[str, Any]) -> dict[str, Any]:
         "paired_scenarios": sorted(paired),
         "verify_median_s": medians,
         "verify_ratio": ratio,
+        "verify_ratio_scope": SCOPE["verify"],
         "verify_ratio_target": TARGET_RATIO,
         "verify_ratio_met": ratio is not None and ratio <= TARGET_RATIO,
         "peak_verifier_kib": peak,
@@ -285,7 +304,8 @@ def perf_checks(perf: dict[str, Any]) -> list[str]:
                 met = "met" if ratio <= TARGET_RATIO else "MISSED"
                 lines.append(
                     f"- {label} {phase}: {ours[phase]:.3f} s against {base[baseline_phase]:.3f} s, "
-                    f"{ratio:.1f}x (target at most {TARGET_RATIO:g}x): {met}"
+                    f"{ratio:.1f}x (target at most {TARGET_RATIO:g}x): {met}. "
+                    f"Scope: {SCOPE[phase]}"
                 )
         if "indexing" in ours:
             met = "met" if ours["indexing"] <= TARGET_INDEX_S else "MISSED"
@@ -310,7 +330,7 @@ def perf_checks(perf: dict[str, Any]) -> list[str]:
 
 def markdown(host: str, table: dict[str, Any], timing: dict[str, Any], perf: dict[str, Any]) -> str:
     """The summary as Markdown for the report."""
-    out = [f"# SAE-8 paired runs: {host}", ""]
+    out = [f"# SAE-8 paired runs: {host}", "", READERS_NOTE, ""]
     for stage, tools in sorted(table.items()):
         out += [f"## Stage: {stage}", ""]
         out += [
@@ -358,7 +378,8 @@ def markdown(host: str, table: dict[str, Any], timing: dict[str, Any], perf: dic
         out.append(
             f"- Median verify time over {len(timing['paired_scenarios'])} paired scenarios: "
             f"eviSeal {medians['eviseal']:.3f} s, ProofTrail {medians['prooftrail']:.3f} s, "
-            f"{timing['verify_ratio']:.1f}x (target at most {TARGET_RATIO:g}x): {met}"
+            f"{timing['verify_ratio']:.1f}x (target at most {TARGET_RATIO:g}x): {met}. "
+            f"Scope: {SCOPE['verify']}"
         )
     for tool, peak in sorted(timing["peak_verifier_kib"].items()):
         out.append(f"- Peak verifier memory, {tool}: {peak / 1024:.1f} MiB")

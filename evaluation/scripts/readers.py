@@ -10,10 +10,17 @@ B1, first match wins: Reject if the result is "failed" or any check has
 status "fail"; Hold if any check has status "warn" or "skip"; otherwise
 Accept.
 
-B2, first match wins: Reject if B1 gives Reject; Reject if the
-event_signatures summary counts one or more unsigned events; Reject if the
-package manifest's case_id is not the case the run expects; Hold if the
-summary or the case_id can't be read; otherwise B1's result.
+B2, first match wins: Reject if B1 gives Reject; Reject if any event in the
+package's custody/events.jsonl, other than an anchor event with actor system,
+has no signature; Reject if the package manifest's case_id is not the case
+the run expects; Hold if the events or the case_id can't be read; otherwise
+B1's result.
+
+Rule 2 leaves the anchor events out because ProofTrail writes them unsigned
+itself and offers no way to sign them, as A3's output shows: pt-verify counts
+them among the unsigned events and still marks Event signatures VALID, and
+every second export of a case carries one (A3's N2 and T5). This is rule 2
+as accepted on #46 (issuecomment-7495379301).
 
 A run with no pt-verify JSON report (a refusal before verifying, or a blocked
 export) is an early stop: B1 and B2 return None, and the summary lists it with
@@ -25,7 +32,6 @@ Design: A4 sections 5.2 and 5.4 and Appendix B.4, issue #46
 """
 
 import json
-import re
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -35,8 +41,8 @@ ACCEPT: Final = "Accept"
 HOLD: Final = "Hold"
 REJECT: Final = "Reject"
 
-# pt-verify's event_signatures summary, for example "1/1 signed events valid, 1 unsigned".
-_UNSIGNED: Final = re.compile(r"(\d+) unsigned\b")
+# The custody log inside a ProofTrail package, one JSON event per line.
+CUSTODY_LOG: Final = "custody/events.jsonl"
 
 
 @dataclass(frozen=True)
@@ -46,6 +52,8 @@ class ProofTrailRun:
     exit_code: int | None
     report: dict[str, Any] | None
     package_case: str | None
+    # Events with no signature other than ProofTrail's own anchors; None if unreadable.
+    unsigned_events: int | None
     expected_case: str
 
 
@@ -80,29 +88,18 @@ def b1(run: ProofTrailRun) -> str | None:
     return ACCEPT
 
 
-def unsigned_events(report: dict[str, Any]) -> int | None:
-    """The unsigned event count from the event_signatures summary, or None if unreadable."""
-    for check in report.get("checks", []):
-        if check.get("id") == "event_signatures":
-            match = _UNSIGNED.search(str(check.get("summary", "")))
-            return int(match.group(1)) if match else None
-    return None
-
-
 def b2(run: ProofTrailRun) -> str | None:
-    """B1 plus the unsigned event count and the manifest's case; None for an early stop."""
+    """B1 plus unsigned custody events and the manifest's case; None for an early stop."""
     first = b1(run)
-    report = _report(run)
-    if first is None or report is None:
+    if first is None:
         return None
     if first == REJECT:
         return REJECT
-    unsigned = unsigned_events(report)
-    if unsigned is not None and unsigned > 0:
+    if run.unsigned_events is not None and run.unsigned_events > 0:
         return REJECT
     if run.package_case is not None and run.package_case != run.expected_case:
         return REJECT
-    if unsigned is None or run.package_case is None:
+    if run.unsigned_events is None or run.package_case is None:
         return HOLD
     return first
 
@@ -118,6 +115,28 @@ def package_case(package: Path) -> str | None:
     except (OSError, KeyError, ValueError, zipfile.BadZipFile):
         return None
     return case if isinstance(case, str) else None
+
+
+def unsigned_events(package: Path) -> int | None:
+    """Events in a package's custody log with no signature, other than system anchors.
+
+    None if the log can't be read: a missing member, a line that isn't a JSON
+    object, or a ZIP that won't open.
+    """
+    try:
+        with zipfile.ZipFile(package) as archive:
+            lines = archive.read(CUSTODY_LOG).decode("utf-8").splitlines()
+        events = [json.loads(line) for line in lines if line.strip()]
+    except (OSError, KeyError, ValueError, zipfile.BadZipFile):
+        return None
+    if not all(isinstance(event, dict) for event in events):
+        return None
+    return sum(1 for event in events if event.get("signature") is None and not _anchor(event))
+
+
+def _anchor(event: dict[str, Any]) -> bool:
+    """ProofTrail's own anchor event, which it writes unsigned with actor system."""
+    return event.get("event_type") == "anchor" and event.get("actor") == "system"
 
 
 def read_report(path: Path) -> dict[str, Any] | None:

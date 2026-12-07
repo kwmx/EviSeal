@@ -1,17 +1,21 @@
 """Tests for the B0, B1 and B2 readers of ProofTrail runs (SAE-8, issue #46).
 
-Each rule gets a small report. The last test reads A3's saved pt-verify JSON
-from the a3-submission checkout that evaluation/scripts/baseline.py makes, and
-checks the false accepts #46 states: B0 = 10, B1 = 6 and B2 = 4, under A3's
-labels. It is skipped where that checkout is absent, as in CI.
+Each rule gets a small report, and rule 2 of B2 small packages. The last two
+tests read A3's saved output from the a3-submission checkout that
+evaluation/scripts/baseline.py makes: a real package with ProofTrail's own
+unsigned anchor event, and the pt-verify JSON of every A3 run, which must give
+the false accepts #46 states: B0 = 10, B1 = 6 and B2 = 4, under A3's labels.
+They are skipped where that checkout is absent, as in CI.
 
 Owner: Saeed Alzahrani (@salza93), task SAE-8
 Design: A4 Appendix B.4, issue #46 (the rules comment)
 """
 
 import csv
+import io
 import json
 import os
+import re
 import sys
 import zipfile
 from pathlib import Path
@@ -34,15 +38,8 @@ from readers import (
 )
 
 
-def report(*statuses: str, result: str = "passed", unsigned: str = "0") -> dict[str, Any]:
+def report(*statuses: str, result: str = "passed") -> dict[str, Any]:
     checks = [{"id": f"check_{n}", "status": status} for n, status in enumerate(statuses)]
-    checks.append(
-        {
-            "id": "event_signatures",
-            "status": "pass",
-            "summary": f"2/2 signed events valid, {unsigned} unsigned",
-        }
-    )
     return {"result": result, "exit_code": 0, "checks": checks}
 
 
@@ -51,9 +48,25 @@ def a_run(
     *,
     exit_code: int | None = 0,
     package: str | None = "case-n1",
+    unsigned: int | None = 0,
     expected: str = "case-n1",
 ) -> ProofTrailRun:
-    return ProofTrailRun(exit_code, data, package, expected)
+    return ProofTrailRun(exit_code, data, package, unsigned, expected)
+
+
+def event(seq: int, event_type: str, actor: str, *, signed: bool) -> dict[str, Any]:
+    """One custody event as ProofTrail writes it; the signature is a placeholder."""
+    record: dict[str, Any] = {"seq": seq, "event_type": event_type, "actor": actor}
+    if signed:
+        record["signature"] = {"key_id": actor, "sig": "00"}
+    return record
+
+
+def custody_package(folder: Path, *lines: str) -> Path:
+    package = folder / "package.zip"
+    with zipfile.ZipFile(package, "w") as archive:
+        archive.writestr("custody/events.jsonl", "\n".join(lines) + "\n")
+    return package
 
 
 def test_b0_is_the_exit_code_rule() -> None:
@@ -82,19 +95,52 @@ def test_a_run_without_a_report_is_an_early_stop_for_b1_and_b2() -> None:
 
 
 def test_b2_rejects_unsigned_events() -> None:
-    assert b2(a_run(report("pass", unsigned="1"))) == REJECT
+    assert b2(a_run(report("pass"), unsigned=1)) == REJECT
 
 
 def test_b2_rejects_a_package_for_another_case() -> None:
     assert b2(a_run(report("pass"), package="case-p4")) == REJECT
 
 
-def test_b2_holds_when_the_case_or_the_count_cannot_be_read() -> None:
+def test_b2_holds_when_the_case_or_the_events_cannot_be_read() -> None:
     assert b2(a_run(report("pass"), package=None)) == HOLD
-    unreadable = report("pass")
-    unreadable["checks"][-1]["summary"] = "events checked"
-    assert unsigned_events(unreadable) is None
-    assert b2(a_run(unreadable)) == HOLD
+    assert b2(a_run(report("pass"), unsigned=None)) == HOLD
+
+
+def test_an_anchor_by_system_is_the_only_unsigned_event_left_out(tmp_path: Path) -> None:
+    events = [
+        event(1, "intake", "examiner-01", signed=True),
+        event(2, "export", "examiner-01", signed=True),
+        event(3, "anchor", "system", signed=False),
+        event(4, "export", "examiner-01", signed=True),
+    ]
+    package = custody_package(tmp_path, *(json.dumps(e) for e in events))
+    assert unsigned_events(package) == 0
+
+
+@pytest.mark.parametrize(
+    "unsigned",
+    [
+        pytest.param(event(1, "intake", "examiner-01", signed=False), id="intake"),
+        pytest.param(event(1, "anchor", "examiner-01", signed=False), id="anchor by a person"),
+        pytest.param(event(1, "export", "system", signed=False), id="other event by system"),
+    ],
+)
+def test_any_other_unsigned_event_is_counted(tmp_path: Path, unsigned: dict[str, Any]) -> None:
+    signed = event(2, "export", "examiner-01", signed=True)
+    package = custody_package(tmp_path, json.dumps(unsigned), json.dumps(signed))
+    assert unsigned_events(package) == 1
+
+
+def test_unreadable_custody_events_give_none(tmp_path: Path) -> None:
+    assert unsigned_events(custody_package(tmp_path, "{not json")) is None
+    assert unsigned_events(custody_package(tmp_path, "[1, 2]")) is None
+    no_log = tmp_path / "no-log.zip"
+    with zipfile.ZipFile(no_log, "w") as archive:
+        archive.writestr("manifest.json", "{}")
+    assert unsigned_events(no_log) is None
+    (tmp_path / "broken.zip").write_bytes(b"not a zip")
+    assert unsigned_events(tmp_path / "broken.zip") is None
 
 
 def test_b2_keeps_b1s_reject_and_hold() -> None:
@@ -113,6 +159,25 @@ def test_package_case_reads_the_manifest(tmp_path: Path) -> None:
 
 
 A3_CHECKOUT = Path(os.environ.get("EVISEAL_EVAL_WORK", Path.home() / "eviseal-eval")) / "eviSeal-A3"
+# pt-verify's event_signatures summary, for example "4/4 signed events valid, 1 unsigned".
+SUMMARY_UNSIGNED = re.compile(r"(\d+) unsigned\b")
+# A3 kept no Windows packages, only pt-verify's JSON. N2 and T5 are second
+# exports of a case, so each carries the anchor of the first export; the next
+# test shows that anchor in A3's frozen N2 package.
+A3_ANCHORS = {"N2": 1, "T5": 1}
+
+
+@pytest.mark.skipif(not A3_CHECKOUT.exists(), reason="no a3-submission checkout (baseline.py)")
+def test_a3s_n2_package_has_only_prooftrails_own_unsigned_event(tmp_path: Path) -> None:
+    with zipfile.ZipFile(A3_CHECKOUT / "evidence" / "fedora" / "five-checks.zip") as bundle:
+        data = bundle.read("five-checks/packages/N2.zip")
+    package = tmp_path / "N2.zip"
+    package.write_bytes(data)
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        events = [json.loads(line) for line in archive.read("custody/events.jsonl").splitlines()]
+    unsigned = [e for e in events if e.get("signature") is None]
+    assert [(e["event_type"], e["actor"]) for e in unsigned] == [("anchor", "system")]
+    assert unsigned_events(package) == 0
 
 
 @pytest.mark.skipif(not A3_CHECKOUT.exists(), reason="no a3-submission checkout (baseline.py)")
@@ -128,7 +193,12 @@ def test_the_saved_a3_runs_give_the_false_accepts_on_46() -> None:
         exit_code = data["exit_code"] if data else 2
         # The A3 harness made each package in its own case; P4's receiver expected case-n1.
         expected = "case-n1" if case == "P4" else f"case-{case.lower()}"
-        run = ProofTrailRun(exit_code, data, f"case-{case.lower()}", expected)
+        unsigned = None
+        for check in data["checks"] if data else []:
+            if check["id"] == "event_signatures":
+                count = int(SUMMARY_UNSIGNED.search(check["summary"]).group(1))
+                unsigned = count - A3_ANCHORS.get(case, 0)
+        run = ProofTrailRun(exit_code, data, f"case-{case.lower()}", unsigned, expected)
         for name, reader in (("B0", b0), ("B1", b1), ("B2", b2)):
             if label != ACCEPT and reader(run) == ACCEPT:
                 false_accepts[name].append(case)

@@ -40,7 +40,7 @@ from common import (
     work_folder,
     write_json,
 )
-from readers import package_case
+from readers import package_case, unsigned_events
 from run_pairs import SCRIPTS, docker_path, eviseal_image, keep
 
 FEDORA_SCENARIOS = ("N1", "T1", "T2", "P2a", "N2")
@@ -155,6 +155,7 @@ def replay(source: Path, host: str) -> None:
                 extra = {
                     "expected_case": expected_case.strip(),
                     "package_case": package_case(package),
+                    "unsigned_events": unsigned_events(package),
                 }
             record = {
                 "scenario": scenario,

@@ -2,10 +2,11 @@
 # recipe: the case prooftrail_case.sh builds and verifies, or "none" when
 # ProofTrail can't take the same change; those are listed as unsupported, not
 # scored (A4 section 5.2). a3_case: the A3 harness case with the same steps.
+# note: what the recipe changes, or for "none" the reason run_pairs.py records.
 # A4 Appendix B.3 splits A3's P2 into P2a and P2b and its I1 into I1a and I1b.
 # Image recipes need the NIST CFReDS DFR-15 ext4 partition (DFR15_IMAGE).
 id,recipe,a3_case,note
-N1,n1,N1,
+N1,n1,N1,checkpoint supplied
 N2,n2,N2,current export verified against a checkpoint after the newer event
 N3,n3,N3,genuine file from the DFR-15 partition recorded as extracted
 V1,v1,,leader-01 grants access and export on the item; the holder exports
@@ -24,10 +25,10 @@ S2,s2,,second member named cover.md added
 S3,s3,,member that expands past the receiver policy's ratio added
 P1,p1,P1,
 P2a,p2,P2,
-P2b,p2,P2,ProofTrail takes no supersession reference; same input as P2a
+P2b,none,P2,ProofTrail takes no supersession reference; listed as unsupported rather than rerunning P2a's input (#46)
 P3,p3,P3,
-F0,f0,,no checkpoint supplied
-F1,n2,,ProofTrail has no maximum checkpoint age; same input as N2
+F0,f0,,no checkpoint supplied; A3's N1 run
+F1,none,,ProofTrail has no maximum checkpoint age; listed as unsupported rather than rerunning N2's input (#46)
 F2,none,,ProofTrail checkpoints are unsigned ledger references
 F3,f3,,checkpoint taken from the package's own last ledger entry
 F4,none,,ProofTrail keeps no receiver state across a restart
