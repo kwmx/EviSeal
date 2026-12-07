@@ -9,13 +9,14 @@ Design: docs/testing.md (Fixtures), fixtures/README.md
 """
 
 import hashlib
+import io
 import json
 import os
 import shutil
 import subprocess
 from collections.abc import Iterable
 from pathlib import Path
-from typing import BinaryIO, Final
+from typing import Final
 
 FIXTURES_DIR: Final = Path(__file__).resolve().parent
 # Git ignores this folder; every script writes only below it.
@@ -44,7 +45,7 @@ def sha256_file(path: Path, limit: int | None = None) -> str:
         return sha256_chunks(read_chunks(stream, limit))
 
 
-def read_chunks(stream: BinaryIO, limit: int | None = None) -> Iterable[bytes]:
+def read_chunks(stream: io.BufferedIOBase, limit: int | None = None) -> Iterable[bytes]:
     """Yield a binary stream in chunks, stopping after ``limit`` bytes if given."""
     left = limit
     while left is None or left > 0:

@@ -9,6 +9,7 @@ Owner: Adel Alrashdi (@adel14saad), task ADL-6
 Design: fixtures/README.md, docs/testing.md (Fixtures)
 """
 
+import bz2
 import importlib
 import shutil
 import sys
@@ -283,3 +284,16 @@ def test_the_image_builds_and_debugfs_agrees(tmp_path: Path) -> None:
     if recorded is not None:
         assert first["sha256"] == recorded
     assert listing.main([str(tmp_path / "first" / ext4_image.IMAGE_NAME)]) == 0
+
+
+def test_extract_reads_a_bz2_download(tmp_path: Path) -> None:
+    partition = synthetic.synthetic_bytes("partition", 3000)
+    disk = tmp_path / "disk.dd.bz2"
+    disk.write_bytes(bz2.compress(b"\x00" * 1024 + partition + b"\xff" * 512))
+    output = tmp_path / "part.dd"
+
+    dfr15.extract(
+        disk, output, expected=common.sha256_chunks([partition]), length=3000, offset=1024
+    )
+
+    assert output.read_bytes() == partition

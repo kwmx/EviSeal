@@ -67,11 +67,12 @@ To check any ext4 image against a reference with the second parser, run `python 
 
 ### NIST CFReDS DFR-15
 
-1. Open the [CFReDS DFR test images page](https://cfreds-archive.nist.gov/dfr-test-images.html) and download the DFR-15 image from the EXT column.
-2. Decompress it, so you have the raw disk image.
-3. Run `python fixtures/dfr15.py PATH_TO_IMAGE`.
+1. Download [`dfr-15-ext.dd.bz2`](https://cfreds-archive.nist.gov/dfr-images/dfr-15-ext.dd.bz2) (2.2 MB) from the EXT column of the [CFReDS DFR test images page](https://cfreds-archive.nist.gov/dfr-test-images.html).
+2. Run `python fixtures/dfr15.py PATH_TO/dfr-15-ext.dd.bz2`.
 
-The script copies the partition from sector 1,302,472 for 651,236 sectors into `fixtures/generated/dfr-15-ext.dd`. It keeps the copy only if the SHA-256 is the one in the table above. A file that is already just the partition (333,432,832 bytes) is checked as it is.
+The script decompresses the download as it reads it, so the 1 GiB disk image is never written out. It copies the partition from sector 1,302,472 for 651,236 sectors into `fixtures/generated/dfr-15-ext.dd`, and keeps the copy only if the SHA-256 is the one in the table above. It also accepts the image already decompressed, or a file that is just the partition (333,432,832 bytes).
+
+On 7 December 2026 the download from NIST gave the recorded SHA-256.
 
 ## Rules
 
