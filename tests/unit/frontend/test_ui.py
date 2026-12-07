@@ -9,7 +9,8 @@ from collections.abc import Callable
 
 import pytest
 
-from eviseal.core.records import Role
+from eviseal.contracts.api import ItemVersionView
+from eviseal.core.records import Coverage, Role
 from eviseal.frontend import ui
 from eviseal.frontend.ui import Banner, Screen
 
@@ -201,3 +202,111 @@ def test_the_logo_is_shipped() -> None:
 def test_font_licences_are_shipped_with_the_fonts() -> None:
     assert (ui.STATIC_DIR / "fonts" / "OFL-Cairo.txt").is_file()
     assert (ui.STATIC_DIR / "fonts" / "OFL-Tajawal.txt").is_file()
+
+
+# ---------------------------------------------------------------------------
+# Evidence list
+# ---------------------------------------------------------------------------
+
+
+def version_view(file_name: str = "phone.img", **changes: object) -> ItemVersionView:
+    fields: dict[str, object] = {
+        "case_id": "case-001",
+        "item_id": "item-0123456789ab",
+        "version": 1,
+        "file_name": file_name,
+        "size": 4,
+        "sha256": "ab" * 32,
+        "officer": "officer.one",
+        "intake_time": "2026-12-07T09:30:00Z",
+        "coverage": Coverage.OPAQUE,
+        "acquisition_details": None,
+    }
+    fields.update(changes)
+    return ItemVersionView.model_validate(fields)
+
+
+@pytest.mark.parametrize(
+    ("size", "text"),
+    [
+        (0, "0 bytes"),
+        (1, "1 byte"),
+        (1023, "1023 bytes"),
+        (1024, "1 KiB"),
+        (1536, "1.5 KiB"),
+        (318 * 1024**2, "318 MiB"),
+        (8 * 1024**2, "8 MiB"),
+        (5 * 1024**3, "5 GiB"),
+        (3 * 1024**5, "3072 TiB"),
+    ],
+)
+def test_format_size(size: int, text: str) -> None:
+    assert ui.format_size(size) == text
+
+
+def test_short_hash_keeps_both_ends() -> None:
+    digest = "ca7cfcff" + "0" * 48 + "c7152e37"
+
+    assert ui.short_hash(digest) == "ca7cfcff" + chr(0x2026) + "c7152e37"
+    assert ui.short_hash("abc") == "abc"
+
+
+@pytest.mark.parametrize(
+    ("coverage", "marker"),
+    [
+        (Coverage.COMPLETE, 'es-badge--ok">Indexed'),
+        (Coverage.INCOMPLETE, 'es-badge--hold">Coverage incomplete'),
+        (Coverage.OPAQUE, 'es-muted">Not indexed'),
+    ],
+)
+def test_coverage_html(coverage: Coverage, marker: str) -> None:
+    assert marker in ui.coverage_html(coverage)
+
+
+@pytest.mark.parametrize(
+    ("query", "found"),
+    [
+        ("", True),
+        ("   ", True),
+        ("PHONE", True),
+        ("0123456789", True),
+        ("abab", True),
+        ("laptop", False),
+    ],
+)
+def test_matches(query: str, found: bool) -> None:
+    assert ui.matches(version_view(), query) == found
+
+
+@pytest.mark.parametrize(
+    ("count", "roles", "expected"),
+    [
+        (
+            1,
+            [Role.INVESTIGATOR],
+            "1 item in this case. Seeing an item here doesn't let you open it. "
+            "Ask for a copy and the team lead decides.",
+        ),
+        (0, [Role.LEADER], "0 items in this case."),
+        (
+            3,
+            [Role.SEIZING_OFFICER],
+            "3 items in this case. Seeing an item here doesn't let you open it.",
+        ),
+    ],
+)
+def test_evidence_subtitle(count: int, roles: list[Role], expected: str) -> None:
+    subtitle = ui.evidence_subtitle(count, roles)
+
+    assert subtitle.startswith(expected)
+    if roles == [Role.SEIZING_OFFICER]:
+        assert subtitle == expected
+
+
+def test_evidence_table_escapes_the_file_name() -> None:
+    html = ui.evidence_table_html([version_view(HOSTILE)])
+
+    assert "<script" not in html
+    assert "<img" not in html
+    assert '<th scope="col">SHA-256 at intake</th>' in html
+    assert "item-0123456789ab &middot; v1" in html

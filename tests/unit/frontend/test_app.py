@@ -23,6 +23,24 @@ APP = Path(api_client.__file__).parents[1] / "frontend" / "app.py"
 TOKEN = "test-token-never-shown"
 PASSWORD = "test-password"
 HOSTILE_TITLE = '<b>Escaping check</b> & "quotes"'
+DIGEST = "ca7cfcff" + "0" * 48 + "c7152e37"
+
+
+def item(
+    item_id: str, file_name: str, size: int = 4096, coverage: str = "opaque"
+) -> dict[str, object]:
+    return {
+        "case_id": "TEST-0001",
+        "item_id": item_id,
+        "version": 1,
+        "file_name": file_name,
+        "size": size,
+        "sha256": DIGEST,
+        "officer": "test-officer",
+        "intake_time": "2026-12-07T09:30:00Z",
+        "coverage": coverage,
+        "acquisition_details": None,
+    }
 
 
 class FakeBackend:
@@ -31,6 +49,8 @@ class FakeBackend:
     def __init__(self) -> None:
         self.roles: dict[str, list[str]] = {"TEST-0001": ["investigator"]}
         self.titles: dict[str, str] = {"TEST-0001": "Pilot test case"}
+        self.items: list[dict[str, object]] = []
+        self.items_status = 200
         self.session_valid = True
         self.down = False
         self.requests: list[tuple[str, str]] = []
@@ -62,6 +82,12 @@ class FakeBackend:
                 for case_id, roles in self.roles.items()
             ]
             return httpx.Response(200, json={"cases": cases})
+        if path == "/api/v1/cases/TEST-0001/items":
+            if self.items_status != 200:
+                return httpx.Response(
+                    self.items_status, json={"error": "forbidden", "message": "No."}
+                )
+            return httpx.Response(200, json={"items": self.items})
         return httpx.Response(404, json={"error": "not_found", "message": "Not found."})
 
 
@@ -211,7 +237,7 @@ def test_opening_a_case_adds_its_screens(backend: FakeBackend) -> None:
     page = html(app)
     assert '<div class="es-side-case"><span>Current case</span>' in page
     assert "Cases / Pilot test case / <strong>Evidence</strong>" in page
-    assert "The Evidence screen is not built yet." in page
+    assert '<h1 class="es-h1">Evidence</h1>' in page
 
 
 def test_the_open_case_is_marked_current(backend: FakeBackend) -> None:
@@ -307,3 +333,85 @@ def test_the_backend_going_down_keeps_the_session(backend: FakeBackend) -> None:
     assert app.session_state["token"] == TOKEN
     assert session.BACKEND_DOWN in html(app)
     assert "Try again" in [button.label for button in app.main.button]
+
+
+# ---------------------------------------------------------------------------
+# Evidence
+# ---------------------------------------------------------------------------
+
+
+def open_evidence(backend: FakeBackend) -> AppTest:
+    app = sign_in(start())
+    app.button(key="open-TEST-0001").click()
+    return app.run()
+
+
+def test_evidence_lists_the_case_items(backend: FakeBackend) -> None:
+    backend.items = [item("item-0000000000a1", "phone.img", 2 * 1024 * 1024)]
+
+    app = open_evidence(backend)
+
+    assert not app.exception
+    page = html(app)
+    assert "1 item in this case. Seeing an item here doesn&#x27;t let you open it." in page
+    assert "Ask for a copy and the team lead decides." in page
+    assert '<span class="es-cell-title">phone.img</span>' in page
+    assert "item-0000000000a1 &middot; v1" in page
+    assert "2 MiB" in page
+    assert f'title="{DIGEST}"' in page
+    assert "Not indexed" in page
+
+
+def test_evidence_file_names_are_escaped(backend: FakeBackend) -> None:
+    backend.items = [item("item-0000000000a1", HOSTILE_TITLE)]
+
+    page = html(open_evidence(backend))
+
+    assert "<b>Escaping check</b>" not in page
+    assert "&lt;b&gt;Escaping check&lt;/b&gt;" in page
+
+
+def test_an_officer_is_not_told_to_ask_for_copies(backend: FakeBackend) -> None:
+    backend.roles["TEST-0001"] = ["seizing_officer"]
+    backend.items = [item("item-0000000000a1", "phone.img")]
+
+    page = html(open_evidence(backend))
+
+    assert "Seeing an item here doesn&#x27;t let you open it." in page
+    assert "Ask for a copy" not in page
+
+
+def test_an_empty_case_says_so(backend: FakeBackend) -> None:
+    app = open_evidence(backend)
+
+    assert "No evidence has been registered in this case yet." in html(app)
+    assert [box.label for box in app.text_input] == []
+
+
+def test_search_filters_by_name_id_and_hash(backend: FakeBackend) -> None:
+    backend.items = [
+        item("item-0000000000a1", "phone.img"),
+        item("item-0000000000b2", "laptop.dd"),
+    ]
+    app = open_evidence(backend)
+
+    app.text_input(key="evidence-search-TEST-0001").input("LAPTOP").run()
+    assert "laptop.dd" in html(app)
+    assert "phone.img" not in html(app)
+
+    app.text_input(key="evidence-search-TEST-0001").input("a1").run()
+    assert "phone.img" in html(app)
+    assert "laptop.dd" not in html(app)
+
+    app.text_input(key="evidence-search-TEST-0001").input("nothing").run()
+    assert "No item matches your search." in html(app)
+
+
+def test_a_refused_list_explains_and_keeps_the_session(backend: FakeBackend) -> None:
+    backend.items_status = 403
+
+    app = open_evidence(backend)
+
+    assert not app.exception
+    assert session.ITEMS_REFUSED.replace("'", "&#x27;") in html(app)
+    assert app.session_state["token"] == TOKEN

@@ -16,7 +16,7 @@ from contextlib import suppress
 from typing import Final
 
 from eviseal.client.api_client import ApiError, BackendUnavailableError, EvisealClient
-from eviseal.contracts.api import CaseSummary, SessionResponse
+from eviseal.contracts.api import CaseSummary, ItemVersionView, SessionResponse
 from eviseal.core.errors import EvisealError
 
 # The sign-in request refuses longer values (contracts.api.LoginRequest), so the
@@ -37,6 +37,14 @@ BACKEND_DOWN: Final = (
 SESSION_ENDED: Final = "Your session has ended. Sign in again to carry on."
 CASES_FAILED: Final = (
     "eviSeal could not load your cases. Try again, and if it keeps happening, "
+    "tell your case administrator."
+)
+ITEMS_REFUSED: Final = (
+    "You no longer have access to this case's evidence list. Open Cases to see the "
+    "cases assigned to you."
+)
+ITEMS_FAILED: Final = (
+    "eviSeal could not load this case's evidence. Try again, and if it keeps happening, "
     "tell your case administrator."
 )
 
@@ -108,6 +116,26 @@ def assigned_cases(client: EvisealClient) -> list[CaseSummary]:
             raise FrontendError(SESSION_ENDED, session_ended=True) from exc
         raise FrontendError(CASES_FAILED) from exc
     return sorted(cases, key=lambda case: (case.title.casefold(), case.case_id))
+
+
+def case_items(client: EvisealClient, case_id: str) -> list[ItemVersionView]:
+    """Return the case's stored item versions, oldest intake first.
+
+    Raises:
+        FrontendError: With ``session_ended`` set if the backend no longer
+            accepts the session, otherwise if the list could not be loaded or
+            the person may no longer see it.
+    """
+    try:
+        return client.items(case_id)
+    except BackendUnavailableError as exc:
+        raise FrontendError(BACKEND_DOWN) from exc
+    except ApiError as exc:
+        if exc.status_code == 401:
+            raise FrontendError(SESSION_ENDED, session_ended=True) from exc
+        if exc.status_code == 403:
+            raise FrontendError(ITEMS_REFUSED) from exc
+        raise FrontendError(ITEMS_FAILED) from exc
 
 
 def backend_version(client: EvisealClient) -> str | None:
