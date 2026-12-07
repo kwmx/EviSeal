@@ -4,8 +4,9 @@ build_package takes everything a transfer carries, already gathered and
 already authorized, and writes the export ZIP once:
 
     1. One PackageMember row per ZIP path: each exhibit, its intake
-       certificate, any inventory an image claim needs, each approval and the
-       full case log from entry 1 (eviseal.core.package builds the paths).
+       certificate, the inventory and intake certificate of each image an
+       image claim names, each approval and the full case log from entry 1
+       (eviseal.core.package builds the paths).
     2. A Manifest that binds the ordered rows, member_count, package_root and
        the log tip, signed with the system key.
     3. The ZIP, written to a new file that is never edited afterwards. Exhibit
@@ -98,7 +99,12 @@ class PackageRequest:
     """Everything one export ZIP carries. Gathered and authorized by the caller.
 
     ``custody_log`` is the case's full log from entry 1, ending with the export
-    event. ``inventories`` holds only those an image claim needs.
+    event. For each image an image claim names, ``inventories`` holds its
+    inventory and ``source_certificates`` the intake certificate that binds
+    the inventory's coverage, which the verifier needs to reject a claim
+    (A4 Appendix B.7). Leave out a source image that is itself an exhibit of
+    the transfer: its certificate is already carried. Neither list holds
+    anything no claim names.
     """
 
     sender: str
@@ -111,6 +117,7 @@ class PackageRequest:
     approvals: Sequence[Approval]
     custody_log: Sequence[CustodyEntry]
     inventories: Sequence[Inventory] = field(default_factory=tuple)
+    source_certificates: Sequence[IntakeCertificate] = field(default_factory=tuple)
 
 
 @dataclass(frozen=True)
@@ -153,9 +160,11 @@ def build_package(
     Raises:
         InvalidRequestError: If the inputs do not describe one consistent
             transfer, such as a record from another case, a record whose
-            signature does not verify, a missing approval, two member paths
-            that are equal or differ only in case, or a record member larger
-            than a receiver accepts (eviseal.core.constants).
+            signature does not verify, a missing approval, an image claim
+            without its source inventory and certificate, a source record no
+            claim names, two member paths that are equal or differ only in
+            case, or a record member larger than a receiver accepts
+            (eviseal.core.constants).
         ConflictError: If ``out_path`` already exists. Nothing is written.
         StorageError: If an exhibit no longer matches its certificate, or the
             ZIP cannot be written. The partial file is deleted.
@@ -228,6 +237,7 @@ def _collect_members(request: PackageRequest, ring: KeyRing) -> list[_Member]:
     approvals = {approval.approval_id: approval for approval in request.approvals}
     if len(approvals) != len(request.approvals):
         raise InvalidRequestError("Each approval may appear only once in a transfer.")
+    _check_claim_sources(request)
 
     members: list[_Member] = []
     for exhibit in request.exhibits:
@@ -279,6 +289,16 @@ def _collect_members(request: PackageRequest, ring: KeyRing) -> list[_Member]:
                 label=f"inventory of {inventory.item_id} v{inventory.version}",
             )
         )
+    for source in request.source_certificates:
+        _check_signed(source, request.case_id, "intake certificate", ring)
+        members.append(
+            _record_member(
+                package.certificate_path(source.item_id, source.version),
+                codec.canonicalize(source),
+                cap=MAX_RECORD_MEMBER_BYTES,
+                label=f"intake certificate of {source.item_id} v{source.version}",
+            )
+        )
     for approval in request.approvals:
         _check_signed(approval, request.case_id, "approval", ring)
         members.append(
@@ -299,6 +319,49 @@ def _collect_members(request: PackageRequest, ring: KeyRing) -> list[_Member]:
     )
     _check_paths([member.row.path for member in members])
     return members
+
+
+def _check_claim_sources(request: PackageRequest) -> None:
+    """Refuse an image claim without its source records, and source records no claim names.
+
+    The verifier judges a claim against the source image's inventory, and
+    only that image's intake certificate says whether the inventory covers
+    the whole image. Without both, a path the image does not hold can never
+    be rejected, only held (A4 Appendix B.7, I1a and I3). A record no claim
+    names would only disclose more than the transfer needs.
+
+    Raises:
+        InvalidRequestError: If a claim's source image lacks its inventory or
+            certificate, or the request carries one for an image no claim names.
+    """
+    needed = {
+        (exhibit.claim.source_item_id, exhibit.claim.source_version)
+        for exhibit in request.exhibits
+        if exhibit.claim is not None
+    }
+    inventories = {(inventory.item_id, inventory.version) for inventory in request.inventories}
+    sources = {(source.item_id, source.version) for source in request.source_certificates}
+    exhibits = {
+        (exhibit.certificate.item_id, exhibit.certificate.version) for exhibit in request.exhibits
+    }
+    for item_id, version in sorted(needed):
+        if (item_id, version) not in inventories:
+            raise InvalidRequestError(
+                f"An image claim names item {item_id} v{version}, but the transfer does not "
+                "carry its inventory."
+            )
+        if (item_id, version) not in sources | exhibits:
+            raise InvalidRequestError(
+                f"An image claim names item {item_id} v{version}, but the transfer does not "
+                "carry its intake certificate."
+            )
+    unneeded = sorted((inventories | sources) - needed)
+    if unneeded:
+        item_id, version = unneeded[0]
+        raise InvalidRequestError(
+            f"The transfer carries a source record of item {item_id} v{version}, which no "
+            "image claim names."
+        )
 
 
 def _check_paths(paths: Sequence[str]) -> None:
