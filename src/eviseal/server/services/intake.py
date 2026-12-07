@@ -70,7 +70,7 @@ from eviseal.server.services import approvals, custody_log, indexing, uploads
 from eviseal.server.services.approvals import DENIAL_REASON_DETAIL
 from eviseal.server.services.cases import roles_on_case
 from eviseal.server.services.context import RequestContext
-from eviseal.server.services.release import FAILURE_DETAIL
+from eviseal.server.services.release import FAILURE_DETAIL, stored_certificate
 from eviseal.server.signing import server_key
 from eviseal.server.storage.evidence_store import StoredOriginal, open_evidence_store
 
@@ -308,7 +308,12 @@ def list_items(db: Database, ctx: RequestContext, case_id: str) -> list[ItemVers
 
 
 def get_item_version(
-    db: Database, ctx: RequestContext, case_id: str, item_id: str, version: int
+    db: Database,
+    settings: Settings,
+    ctx: RequestContext,
+    case_id: str,
+    item_id: str,
+    version: int,
 ) -> ItemVersionDetail:
     """Return one item version and its signed intake certificate.
 
@@ -317,10 +322,16 @@ def get_item_version(
     the index's root. It gives no access to the content, and the inventory's
     file list is not part of it.
 
+    The certificate is read through ``release.stored_certificate``, which
+    checks the system signature and that it names this case, item and
+    version, so a certificate edited in the database never goes out as
+    signed.
+
     Raises:
         InvalidRequestError: If an ID or the version is malformed.
         AuthorizationError: If the caller may not list the case's items.
         NotFoundError: If the case has no such item version.
+        StorageError: If the stored certificate is malformed or fails its checks.
     """
     approvals.check_identifier(case_id, "Case")
     approvals.check_identifier(item_id, "Item")
@@ -328,9 +339,11 @@ def get_item_version(
     with db.scope() as session:
         _check_can_see_items(session, ctx, case_id, "open an item of")
         row = session.get(EvidenceItemVersion, (case_id, item_id, version))
+        # Looked up first, so a missing version stays a 404 and only a
+        # damaged certificate becomes a StorageError.
         if row is None:
             raise NotFoundError(f"Case {case_id} has no item {item_id} version {version}.")
-        certificate = codec.parse_record(row.certificate_json.encode("utf-8"), IntakeCertificate)
+        certificate = stored_certificate(session, settings, case_id, item_id, version)
         return ItemVersionDetail(item=_view(row), certificate=certificate)
 
 

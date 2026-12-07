@@ -596,7 +596,7 @@ def test_the_case_team_can_open_an_item_version(
     registered = register(database, settings, officer, finished_upload(database, officer, settings))
 
     detail = intake.get_item_version(
-        database, as_user(fixed_clock, username), CASE, registered.item.item_id, 1
+        database, settings, as_user(fixed_clock, username), CASE, registered.item.item_id, 1
     )
 
     assert detail.item == registered.item
@@ -616,7 +616,7 @@ def test_opening_an_item_off_the_case_is_refused(
 
     for ctx in (as_user(fixed_clock, "outsider.one"), admin_ctx):
         with pytest.raises(AuthorizationError):
-            intake.get_item_version(database, ctx, CASE, registered.item.item_id, 1)
+            intake.get_item_version(database, settings, ctx, CASE, registered.item.item_id, 1)
 
 
 def test_an_unknown_item_version_is_not_found(
@@ -625,17 +625,40 @@ def test_an_unknown_item_version_is_not_found(
     registered = register(database, settings, officer, finished_upload(database, officer, settings))
 
     with pytest.raises(NotFoundError):
-        intake.get_item_version(database, officer, CASE, registered.item.item_id, 2)
+        intake.get_item_version(database, settings, officer, CASE, registered.item.item_id, 2)
     with pytest.raises(NotFoundError):
-        intake.get_item_version(database, officer, CASE, "item-0000000000ff", 1)
+        intake.get_item_version(database, settings, officer, CASE, "item-0000000000ff", 1)
+
+
+@pytest.mark.parametrize(
+    "tamper",
+    [
+        pytest.param(lambda text: text.replace('"size":', '"size":1'), id="edited-value"),
+        pytest.param(lambda text: text[:-1], id="malformed"),
+    ],
+)
+def test_a_certificate_edited_in_the_database_is_not_served(
+    database: Database, settings: Settings, officer: RequestContext, tamper: Any
+) -> None:
+    registered = register(database, settings, officer, finished_upload(database, officer, settings))
+    key = (CASE, registered.item.item_id, 1)
+    with database.scope() as session:
+        row = session.get(EvidenceItemVersion, key)
+        assert row is not None
+        tampered = tamper(row.certificate_json)
+        assert tampered != row.certificate_json
+        row.certificate_json = tampered
+
+    with pytest.raises(StorageError):
+        intake.get_item_version(database, settings, officer, CASE, registered.item.item_id, 1)
 
 
 @pytest.mark.parametrize(("item_id", "version"), [("-not-an-id", 1), ("item-0000000000ff", 0)])
 def test_a_malformed_item_or_version_is_refused(
-    database: Database, officer: RequestContext, item_id: str, version: int
+    database: Database, settings: Settings, officer: RequestContext, item_id: str, version: int
 ) -> None:
     with pytest.raises(InvalidRequestError):
-        intake.get_item_version(database, officer, CASE, item_id, version)
+        intake.get_item_version(database, settings, officer, CASE, item_id, version)
 
 
 # --- indexing after intake (ADL-3) -------------------------------------------
