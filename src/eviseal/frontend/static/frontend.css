@@ -38,3 +38,11 @@
 /* Request rows: a cell can hold several lines, and free text wraps. */
 .es-cell-stack { display: flex; flex-direction: column; align-items: flex-start; gap: var(--es-1); }
 .es-cell-text { overflow-wrap: anywhere; white-space: pre-line; }
+
+/* The Evidence screen in Arabic (mockup evidence-ar.html). Streamlit's own
+   inputs and buttons sit outside the kit's HTML, so the keyed container turns
+   them right-to-left too. Hashes and IDs stay left-to-right through es-mono
+   and es-hash. */
+.st-key-lang-ar { direction: rtl; font-family: var(--es-font-ar); }
+.st-key-lang-ar input, .st-key-lang-ar textarea { text-align: start; }
+.es-cell-title.es-mono { font-size: 14px; }

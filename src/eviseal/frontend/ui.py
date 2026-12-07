@@ -10,9 +10,13 @@ Which sidebar entries a person sees follows the kit's role table (AGENTS.md,
 "What each role sees in the sidebar"). The backend still checks every request;
 hiding an entry only keeps people away from screens they cannot use.
 
+The Evidence screen also comes in Arabic (mockup evidence-ar.html). Its words
+are in EVIDENCE_WORDS, one set per language, so another screen can follow the
+same pattern later. The other screens are English only for now.
+
 Owner: Adel Alrashdi (@adel14saad), task ADL-5
 Design: A4 view 13, UI kit AGENTS.md sections 3 to 5, mockup-pilot sign-in.html, cases.html,
-    evidence.html and requests.html
+    evidence.html, evidence-ar.html and requests.html
 """
 
 from collections.abc import Collection, Iterable
@@ -48,6 +52,22 @@ ROLE_LABELS: Final[dict[Role, str]] = {
     Role.INVESTIGATOR: "Investigator",
     Role.LEADER: "Team lead",
     Role.ADMIN: "Administrator",
+}
+
+
+class Language(StrEnum):
+    """The languages a translated screen comes in. English is the default."""
+
+    EN = "en"
+    AR = "ar"
+
+
+# Role names in Arabic, in the kit's words where it has them (evidence-ar.html).
+_ROLE_LABELS_AR: Final[dict[Role, str]] = {
+    Role.SEIZING_OFFICER: "ضابط الضبط",
+    Role.INVESTIGATOR: "محقق",
+    Role.LEADER: "قائد الفريق",
+    Role.ADMIN: "مدير النظام",
 }
 
 # Roles that work with a case's evidence. An administrator sets cases up but has
@@ -136,9 +156,9 @@ def page_styles() -> str:
     return f"<style>{kit}\n{local}</style>"
 
 
-def role_label(role: Role) -> str:
+def role_label(role: Role, lang: Language = Language.EN) -> str:
     """Return the name the kit uses for ``role``."""
-    return ROLE_LABELS[role]
+    return _ROLE_LABELS_AR[role] if lang == Language.AR else ROLE_LABELS[role]
 
 
 def ordered_roles(roles: Iterable[Role]) -> list[Role]:
@@ -221,7 +241,12 @@ def page_heading_html(title: str, subtitle: str = "") -> str:
     return f'<div><h1 class="es-h1">{escape(title)}</h1>{sub}</div>'
 
 
-def top_bar_html(crumbs: Iterable[str], display_name: str, roles: Iterable[Role] = ()) -> str:
+def top_bar_html(
+    crumbs: Iterable[str],
+    display_name: str,
+    roles: Iterable[Role] = (),
+    lang: Language = Language.EN,
+) -> str:
     """Return the header with breadcrumbs and the signed-in person.
 
     The last crumb is the current page. ``roles`` are the person's roles on
@@ -231,12 +256,14 @@ def top_bar_html(crumbs: Iterable[str], display_name: str, roles: Iterable[Role]
     if parts:
         parts[-1] = f"<strong>{parts[-1]}</strong>"
     who = escape(display_name)
-    labels = [role_label(role) for role in ordered_roles(roles)]
+    labels = [role_label(role, lang) for role in ordered_roles(roles)]
     if labels:
-        who += " &middot; " + escape(", ".join(labels))
+        comma = "، " if lang == Language.AR else ", "
+        who += " &middot; " + escape(comma.join(labels))
+    crumbs_label = "مسار التنقل" if lang == Language.AR else "Breadcrumb"
     return (
         '<header class="es-top">'
-        f'<nav class="es-crumbs" aria-label="Breadcrumb">{" / ".join(parts)}</nav>'
+        f'<nav class="es-crumbs" aria-label="{crumbs_label}">{" / ".join(parts)}</nav>'
         f'<div class="es-user"><span class="es-avatar" aria-hidden="true">'
         f"{escape(initials(display_name))}</span><span>{who}</span></div></header>"
     )
@@ -296,30 +323,188 @@ def field_error_html(text: str) -> str:
     return f'<span class="es-error" role="alert">{escape(text)}</span>'
 
 
+def section_heading_html(text: str) -> str:
+    """Return a section heading under the page's ``<h1>``."""
+    return f'<h2 class="es-h2">{escape(text)}</h2>'
+
+
 def small_note_html(text: str) -> str:
     """Return a line of small, muted text."""
     return f'<p class="es-small es-muted es-note">{escape(text)}</p>'
 
 
+def in_language(markup: str, lang: Language) -> str:
+    """Return ``markup`` marked as Arabic and right-to-left, or unchanged for English.
+
+    The kit mirrors a layout from ``dir="rtl"``, and its ``es-mono`` and
+    ``es-hash`` keep hashes, IDs and file names left-to-right inside it.
+    """
+    if lang == Language.EN:
+        return markup
+    return f'<div lang="ar" dir="rtl">{markup}</div>'
+
+
 # ---------------------------------------------------------------------------
-# Evidence list (mockup evidence.html)
+# Evidence list (mockups evidence.html and evidence-ar.html)
 # ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class EvidenceWords:
+    """Every fixed word on the Evidence screen, in one language.
+
+    Messages that come from session.py, such as a refused list, stay in
+    English for now.
+    """
+
+    switch: str
+    """The button that switches to the other language, written in that language."""
+    switch_lang: Language
+    cases: str
+    title: str
+    cannot_open: str
+    ask_for_copy: str
+    register: str
+    search: str
+    search_hint: str
+    no_items: str
+    no_match: str
+    try_again: str
+    column_item: str
+    column_size: str
+    column_sha256: str
+    column_index: str
+    coverage: dict[Coverage, str]
+    originals_note: str
+    open_item: str
+    open: str
+    request_heading: str
+    item_version: str
+    what_you_need: str
+    actions: dict[GrantAction, str]
+    reason: str
+    reason_hint: str
+    send: str
+    request_note: str
+    sent: str
+    sent_text: str
+    """Formatted with ``item``, the item version as the request form names it."""
+    one_byte: str
+    bytes: str
+    """Formatted with ``count``."""
+
+
+EVIDENCE_WORDS: Final[dict[Language, EvidenceWords]] = {
+    Language.EN: EvidenceWords(
+        switch="العربية",
+        switch_lang=Language.AR,
+        cases="Cases",
+        title="Evidence",
+        cannot_open="Seeing an item here doesn't let you open it.",
+        ask_for_copy="Ask for a copy and the team lead decides.",
+        register="Register evidence",
+        search="Search",
+        search_hint="Name, item ID or SHA-256",
+        no_items="No evidence has been registered in this case yet.",
+        no_match="No item matches your search.",
+        try_again="Try again",
+        column_item="Item",
+        column_size="Size",
+        column_sha256="SHA-256 at intake",
+        column_index="File index",
+        coverage={
+            Coverage.COMPLETE: "Indexed",
+            Coverage.INCOMPLETE: "Coverage incomplete",
+            Coverage.OPAQUE: "Not indexed",
+        },
+        originals_note=(
+            "Originals are never changed or handed out. A download gives you a separate "
+            "working copy, and the release is written to the custody log."
+        ),
+        open_item="Open an item",
+        open="Open",
+        request_heading="Request a copy or an export",
+        item_version="Item version",
+        what_you_need="What you need",
+        actions={
+            GrantAction.ACCESS: "Open the contents",
+            GrantAction.DOWNLOAD: "Download a copy",
+            GrantAction.EXPORT: "Export to another team",
+        },
+        reason="Reason",
+        reason_hint="What you will do with it, so the team lead can decide.",
+        send="Send request",
+        request_note=(
+            "A team lead on this case decides. Each request covers one version and one action."
+        ),
+        sent="Request sent.",
+        sent_text=("Your request for {item} is waiting for a team lead. Follow it under Requests."),
+        one_byte="1 byte",
+        bytes="{count} bytes",
+    ),
+    Language.AR: EvidenceWords(
+        switch="English",
+        switch_lang=Language.EN,
+        cases="القضايا",
+        title="الأدلة",
+        cannot_open="ظهور العنصر في القائمة لا يعني أن بإمكانك فتحه.",
+        ask_for_copy="اطلب نسخة وسيقرر قائد الفريق.",
+        register="تسجيل دليل",
+        search="بحث",
+        search_hint="الاسم أو رقم العنصر أو SHA-256",
+        no_items="لم يُسجَّل أي دليل في هذه القضية بعد.",
+        no_match="لا يوجد عنصر يطابق بحثك.",
+        try_again="إعادة المحاولة",
+        column_item="العنصر",
+        column_size="الحجم",
+        column_sha256="SHA-256 عند الاستلام",
+        column_index="فهرس الملفات",
+        coverage={
+            Coverage.COMPLETE: "مفهرسة",
+            Coverage.INCOMPLETE: "التغطية غير مكتملة",
+            Coverage.OPAQUE: "غير مفهرسة",
+        },
+        originals_note=(
+            "الأصول لا تُعدَّل ولا تُسلَّم لأحد. عند التنزيل تحصل على نسخة عمل مستقلة، "
+            "ويُقيَّد ذلك في سجل الحيازة."
+        ),
+        open_item="فتح عنصر",
+        open="فتح",
+        request_heading="طلب نسخة أو تصدير",
+        item_version="نسخة العنصر",
+        what_you_need="ما تحتاجه",
+        actions={
+            GrantAction.ACCESS: "فتح المحتوى",
+            GrantAction.DOWNLOAD: "تنزيل نسخة",
+            GrantAction.EXPORT: "تصدير إلى فريق آخر",
+        },
+        reason="السبب",
+        reason_hint="ماذا ستفعل بها، ليتمكن قائد الفريق من القرار.",
+        send="إرسال الطلب",
+        request_note="يقرر قائد فريق في هذه القضية. كل طلب يخص نسخة واحدة وإجراءً واحدًا.",
+        sent="أُرسل الطلب.",
+        sent_text="طلبك لـ {item} بانتظار قائد الفريق. تابعه في شاشة Requests.",
+        one_byte="بايت واحد",
+        bytes="{count} بايت",
+    ),
+}
 
 _SIZE_UNITS: Final = ("KiB", "MiB", "GiB", "TiB")
 _ELLIPSIS: Final = chr(0x2026)
 _MIDDLE_DOT: Final = chr(0xB7)
 # How each coverage value shows in the File index column.
-_COVERAGE_HTML: Final[dict[Coverage, str]] = {
-    Coverage.COMPLETE: '<span class="es-badge es-badge--ok">Indexed</span>',
-    Coverage.INCOMPLETE: '<span class="es-badge es-badge--hold">Coverage incomplete</span>',
-    Coverage.OPAQUE: '<span class="es-muted">Not indexed</span>',
+_COVERAGE_CLASS: Final[dict[Coverage, str]] = {
+    Coverage.COMPLETE: "es-badge es-badge--ok",
+    Coverage.INCOMPLETE: "es-badge es-badge--hold",
+    Coverage.OPAQUE: "es-muted",
 }
 
 
-def format_size(size: int) -> str:
+def format_size(size: int, lang: Language = Language.EN) -> str:
     """Return a byte count in binary units: "1 byte", "512 bytes", "1.5 KiB", "318 MiB"."""
     if size < 1024:
-        return "1 byte" if size == 1 else f"{size} bytes"
+        words = EVIDENCE_WORDS[lang]
+        return words.one_byte if size == 1 else words.bytes.format(count=size)
     value = float(size)
     for unit in _SIZE_UNITS:
         value /= 1024
@@ -336,9 +521,10 @@ def short_hash(sha256: str) -> str:
     return f"{sha256[:8]}{_ELLIPSIS}{sha256[-8:]}"
 
 
-def coverage_html(coverage: Coverage) -> str:
+def coverage_html(coverage: Coverage, lang: Language = Language.EN) -> str:
     """Return the File index cell for ``coverage``."""
-    return _COVERAGE_HTML[coverage]
+    word = EVIDENCE_WORDS[lang].coverage[coverage]
+    return f'<span class="{_COVERAGE_CLASS[coverage]}">{escape(word)}</span>'
 
 
 def matches(item: ItemVersionView, query: str) -> bool:
@@ -349,41 +535,79 @@ def matches(item: ItemVersionView, query: str) -> bool:
     return any(needle in field.casefold() for field in (item.file_name, item.item_id, item.sha256))
 
 
-def evidence_subtitle(count: int, roles: Collection[Role]) -> str:
+def item_count(count: int, lang: Language = Language.EN) -> str:
+    """Return how many items the case holds, as a sentence.
+
+    Arabic changes the noun with the number: one, two, three to ten, and
+    eleven to ninety-nine each take a different form, and so does the same
+    count past every hundred.
+    """
+    if lang == Language.EN:
+        return "1 item in this case." if count == 1 else f"{count} items in this case."
+    if count == 0:
+        return "لا توجد عناصر في هذه القضية."
+    if count == 1:
+        return "في هذه القضية عنصر واحد."
+    if count == 2:
+        return "في هذه القضية عنصران."
+    tail = count % 100
+    if 3 <= tail <= 10:
+        noun = "عناصر"
+    elif 11 <= tail <= 99:
+        noun = "عنصرًا"
+    else:
+        noun = "عنصر"
+    return f"في هذه القضية {count} {noun}."
+
+
+def evidence_subtitle(count: int, roles: Collection[Role], lang: Language = Language.EN) -> str:
     """Return the line under the Evidence heading.
 
     The kit keeps the sentence that seeing an item gives no access to it.
     Only people who can request copies are told how to get one.
     """
-    counted = "1 item in this case." if count == 1 else f"{count} items in this case."
-    sentence = f"{counted} Seeing an item here doesn't let you open it."
+    words = EVIDENCE_WORDS[lang]
+    sentence = f"{item_count(count, lang)} {words.cannot_open}"
     if set(roles) & REQUEST_ROLES:
-        sentence += " Ask for a copy and the team lead decides."
+        sentence += f" {words.ask_for_copy}"
     return sentence
 
 
-def evidence_table_html(items: Iterable[ItemVersionView]) -> str:
+def evidence_table_html(items: Iterable[ItemVersionView], lang: Language = Language.EN) -> str:
     """Return the evidence table: item, size, SHA-256 at intake and file index.
 
     The file name is the uploader's claim and is escaped like every other value.
+    The size takes the direction of its first letter, so "318 MiB" stays
+    left-to-right in Arabic and "512 بايت" doesn't.
     """
+    words = EVIDENCE_WORDS[lang]
+    # Arabic sets the file name in es-mono, as evidence-ar.html does, so it stays
+    # left-to-right; frontend.css keeps it at the title's size.
+    title = "es-cell-title es-mono" if lang == Language.AR else "es-cell-title"
     rows = "".join(
         "<tr>"
-        f'<td><span class="es-cell-title">{escape(item.file_name)}</span>'
+        f'<td><span class="{title}">{escape(item.file_name)}</span>'
         f'<span class="es-mono es-muted">{escape(item.item_id)} &middot; '
         f"v{item.version}</span></td>"
-        f'<td class="es-num">{escape(format_size(item.size))}</td>'
+        f'<td class="es-num"><span dir="auto">{escape(format_size(item.size, lang))}</span></td>'
         f'<td><span class="es-hash" title="{escape(item.sha256)}">'
         f"{escape(short_hash(item.sha256))}</span></td>"
-        f"<td>{coverage_html(item.coverage)}</td>"
+        f"<td>{coverage_html(item.coverage, lang)}</td>"
         "</tr>"
         for item in items
     )
+    head = "".join(
+        f'<th scope="col"{css}>{escape(label)}</th>'
+        for label, css in (
+            (words.column_item, ""),
+            (words.column_size, ' class="es-num"'),
+            (words.column_sha256, ""),
+            (words.column_index, ""),
+        )
+    )
     return (
         '<div class="es-card"><div class="es-table-wrap"><table class="es-table">'
-        '<thead><tr><th scope="col">Item</th><th scope="col" class="es-num">Size</th>'
-        '<th scope="col">SHA-256 at intake</th><th scope="col">File index</th></tr></thead>'
-        f"<tbody>{rows}</tbody></table></div></div>"
+        f"<thead><tr>{head}</tr></thead><tbody>{rows}</tbody></table></div></div>"
     )
 
 
@@ -394,11 +618,7 @@ def evidence_table_html(items: Iterable[ItemVersionView]) -> str:
 # What a request asks for, in the kit's words. The kit has no word for an access
 # request, and nothing in the pilot uses an access grant yet, so the screens
 # offer only download and export. An access request made elsewhere still shows.
-ACTION_LABELS: Final[dict[GrantAction, str]] = {
-    GrantAction.ACCESS: "Open the contents",
-    GrantAction.DOWNLOAD: "Download a copy",
-    GrantAction.EXPORT: "Export to another team",
-}
+ACTION_LABELS: Final[dict[GrantAction, str]] = EVIDENCE_WORDS[Language.EN].actions
 REQUESTABLE_ACTIONS: Final = (GrantAction.DOWNLOAD, GrantAction.EXPORT)
 
 # The noun in "Approve this download?" and "Refuse this export?".

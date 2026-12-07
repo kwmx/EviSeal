@@ -9,7 +9,8 @@ Requests screen where team leads approve, refuse and withdraw, and the Exports
 screen that builds a signed ZIP from the person's export approvals, the
 Custody log with its chain status, checkpoints and the signed log as a file,
 Register evidence, where a seizing officer uploads a file and registers it, and
-the Evidence item screen with one version's signed intake certificate.
+the Evidence item screen with one version's signed intake certificate. The
+Evidence screen can be switched to Arabic; the others are English only.
 
 The session token lives in this browser tab's server-side Streamlit session
 and is sent only to the backend. It is never written into the page, a URL or a
@@ -27,7 +28,8 @@ colours.
 
 Owner: Adel Alrashdi (@adel14saad), task ADL-5
 Design: A4 view 13, docs/uploads.md, UI kit mockup-pilot sign-in.html, cases.html,
-    evidence.html, item.html, requests.html, export.html, custody-log.html and register.html
+    evidence.html, evidence-ar.html, item.html, requests.html, export.html, custody-log.html
+    and register.html
 """
 
 import os
@@ -57,7 +59,7 @@ from eviseal.core import codec, package
 from eviseal.core.records import Role
 from eviseal.frontend import session, ui
 from eviseal.frontend.session import FrontendError
-from eviseal.frontend.ui import Banner, Screen
+from eviseal.frontend.ui import Banner, Language, Screen
 
 DEFAULT_API_URL = "http://127.0.0.1:8000"
 
@@ -69,6 +71,8 @@ SCREEN: Final = "screen"
 NOTICE: Final = "notice"
 # What the last action did, as a banner title and text, shown once on the next screen drawn.
 DONE: Final = "done"
+# The language the Evidence screen is shown in, as a Language value.
+LANGUAGE: Final = "language"
 # Bumped after a request is sent, so the request form starts empty again.
 FORM_ROUND: Final = "request-form-round"
 # The last released export: (case ID, reply, recipient name), shown until dismissed.
@@ -381,90 +385,126 @@ def case_action(case: CaseSummary, current: CaseSummary | None) -> None:
     )
 
 
+def evidence_language() -> Language:
+    """Return the language the person chose for the Evidence screen, English by default."""
+    chosen = st.session_state.get(LANGUAGE)
+    return chosen if isinstance(chosen, Language) else Language.EN
+
+
+def set_language(lang: Language) -> None:
+    """Button callback: show the Evidence screen in ``lang``."""
+    st.session_state[LANGUAGE] = lang
+
+
 def show_evidence(client: EvisealClient, user: UserInfo, current: CaseSummary) -> None:
-    """Draw the Evidence screen (mockup evidence.html): the case's stored items."""
-    st.html(ui.top_bar_html(["Cases", current.title, "Evidence"], user.display_name, current.roles))
+    """Draw the Evidence screen (mockups evidence.html and evidence-ar.html).
+
+    The keyed container gives Arabic its right-to-left layout in frontend.css,
+    and every piece of HTML is marked with the language too.
+    """
+    lang = evidence_language()
+    with st.container(key=f"lang-{lang}"):
+        evidence_page(client, user, current, lang)
+
+
+def evidence_page(
+    client: EvisealClient, user: UserInfo, current: CaseSummary, lang: Language
+) -> None:
+    """Draw the Evidence screen's contents in ``lang``."""
+    words = ui.EVIDENCE_WORDS[lang]
+
+    def put(markup: str) -> None:
+        st.html(ui.in_language(markup, lang))
+
+    put(
+        ui.top_bar_html(
+            [words.cases, current.title, words.title], user.display_name, current.roles, lang
+        )
+    )
+    with st.container(horizontal=True, horizontal_alignment="right"):
+        st.button(
+            words.switch,
+            key="switch-language",
+            icon=":material/translate:",
+            type="tertiary",
+            on_click=set_language,
+            args=(words.switch_lang,),
+        )
     try:
         items = session.case_items(client, current.case_id)
     except FrontendError as exc:
         if exc.session_ended:
             end_session(exc.message)
             st.rerun()
-        st.html(ui.page_heading_html("Evidence"))
+        put(ui.page_heading_html(words.title))
         st.html(ui.banner_html(Banner("plain", exc.message)))
-        st.button("Try again", icon=":material/refresh:")
+        st.button(words.try_again, icon=":material/refresh:")
         return
 
-    st.html(ui.page_heading_html("Evidence", ui.evidence_subtitle(len(items), current.roles)))
+    put(ui.page_heading_html(words.title, ui.evidence_subtitle(len(items), current.roles, lang)))
     if ui.can_register(current.roles):
         st.button(
-            ui.REGISTER_TITLE,
+            words.register,
             key="open-register",
             icon=ui.SCREEN_ICONS[Screen.REGISTER],
             type="primary",
             on_click=go_to,
             args=(Screen.REGISTER,),
         )
-    show_done()
+    show_done(lang)
     if not items:
-        st.html(
-            ui.banner_html(Banner("plain", "No evidence has been registered in this case yet."))
-        )
+        put(ui.banner_html(Banner("plain", words.no_items)))
         return
     query = st.text_input(
-        "Search",
-        placeholder="Name, item ID or SHA-256",
+        words.search,
+        placeholder=words.search_hint,
         max_chars=SEARCH_MAX_LENGTH,
         key=f"evidence-search-{current.case_id}",
     )
     shown = [item for item in items if ui.matches(item, query)]
     if shown:
-        st.html(ui.evidence_table_html(shown))
-        item_opener(current.case_id, shown)
+        put(ui.evidence_table_html(shown, lang))
+        item_opener(current.case_id, shown, words)
     else:
-        st.html(ui.banner_html(Banner("plain", "No item matches your search.")))
-    st.html(
-        ui.small_note_html(
-            "Originals are never changed or handed out. A download gives you a separate "
-            "working copy, and the release is written to the custody log."
-        )
-    )
+        put(ui.banner_html(Banner("plain", words.no_match)))
+    put(ui.small_note_html(words.originals_note))
     if set(current.roles) & ui.REQUEST_ROLES:
-        request_form(client, items)
+        request_form(client, items, lang)
 
 
-def show_done() -> None:
+def show_done(lang: Language = Language.EN) -> None:
     """Show, once, what the last action did."""
     done = st.session_state.pop(DONE, None)
     if isinstance(done, tuple):
         title, text = done
-        st.html(ui.banner_html(Banner("info", title, text)))
+        st.html(ui.in_language(ui.banner_html(Banner("info", title, text)), lang))
 
 
-def request_form(client: EvisealClient, items: list[ItemVersionView]) -> None:
+def request_form(
+    client: EvisealClient,
+    items: list[ItemVersionView],
+    lang: Language = Language.EN,
+) -> None:
     """Draw the form that asks a team lead for a copy or an export of one item version."""
+    words = ui.EVIDENCE_WORDS[lang]
     round_ = st.session_state.get(FORM_ROUND, 0)
-    st.html('<h2 class="es-h2">Request a copy or an export</h2>')
+    st.html(ui.in_language(ui.section_heading_html(words.request_heading), lang))
     with st.form(f"request-form-{round_}", border=True):
-        item = st.selectbox("Item version", items, format_func=ui.request_item_label)
+        item = st.selectbox(words.item_version, items, format_func=ui.request_item_label)
         action = st.radio(
-            "What you need",
+            words.what_you_need,
             ui.REQUESTABLE_ACTIONS,
-            format_func=ui.ACTION_LABELS.__getitem__,
+            format_func=words.actions.__getitem__,
             horizontal=True,
         )
         reason = st.text_area(
-            "Reason",
+            words.reason,
             max_chars=REQUEST_NOTE_MAX_LENGTH,
-            placeholder="What you will do with it, so the team lead can decide.",
+            placeholder=words.reason_hint,
         )
         error_slot = st.empty()
-        sent = st.form_submit_button("Send request", type="primary")
-    st.html(
-        ui.small_note_html(
-            "A team lead on this case decides. Each request covers one version and one action."
-        )
-    )
+        sent = st.form_submit_button(words.send, key="send-request", type="primary")
+    st.html(ui.in_language(ui.small_note_html(words.request_note), lang))
     if not sent or item is None or action is None:
         return
     try:
@@ -477,9 +517,8 @@ def request_form(client: EvisealClient, items: list[ItemVersionView]) -> None:
         return
     st.session_state[FORM_ROUND] = round_ + 1
     st.session_state[DONE] = (
-        "Request sent.",
-        f"Your request for {ui.request_item_label(item)} is waiting for a team lead. "
-        "Follow it under Requests.",
+        words.sent,
+        words.sent_text.format(item=ui.request_item_label(item)),
     )
     st.rerun()
 
@@ -1160,17 +1199,17 @@ def leave_register_result() -> None:
 # ---------------------------------------------------------------------------
 
 
-def item_opener(case_id: str, items: list[ItemVersionView]) -> None:
+def item_opener(case_id: str, items: list[ItemVersionView], words: ui.EvidenceWords) -> None:
     """Draw the picker that opens one item version on its own screen."""
     with st.container(horizontal=True, vertical_alignment="bottom"):
         chosen = st.selectbox(
-            "Open an item",
+            words.open_item,
             items,
             format_func=ui.request_item_label,
             key=f"open-item-choice-{case_id}",
         )
         st.button(
-            "Open",
+            words.open,
             key="open-item",
             icon=ui.SCREEN_ICONS[Screen.ITEM],
             on_click=open_item,

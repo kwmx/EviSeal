@@ -604,6 +604,83 @@ def test_a_refused_list_explains_and_keeps_the_session(backend: FakeBackend) -> 
 
 
 # ---------------------------------------------------------------------------
+# Evidence in Arabic (mockup evidence-ar.html)
+# ---------------------------------------------------------------------------
+
+
+def open_evidence_in_arabic(backend: FakeBackend) -> AppTest:
+    app = open_evidence(backend)
+    app.button(key="switch-language").click()
+    return app.run()
+
+
+def test_the_evidence_screen_switches_to_arabic_and_back(backend: FakeBackend) -> None:
+    backend.items = [item("item-0000000000a1", "phone.img", 2 * 1024 * 1024)]
+    app = open_evidence(backend)
+    assert app.button(key="switch-language").label == "العربية"
+
+    app = open_evidence_in_arabic(backend)
+
+    assert not app.exception
+    page = html(app)
+    assert '<div lang="ar" dir="rtl">' in page
+    assert '<h1 class="es-h1">الأدلة</h1>' in page
+    assert "في هذه القضية عنصر واحد." in page
+    assert '<span class="es-cell-title es-mono">phone.img</span>' in page
+    assert "2 MiB" in page
+    assert app.text_input(key="evidence-search-TEST-0001").label == "بحث"
+    assert app.button(key="switch-language").label == "English"
+    # The sidebar stays in English.
+    assert "Evidence" in sidebar_labels(app)
+
+    app.button(key="switch-language").click()
+    app = app.run()
+    assert '<h1 class="es-h1">Evidence</h1>' in html(app)
+    assert '<div lang="ar" dir="rtl">' not in html(app)
+
+
+def test_search_works_the_same_in_arabic(backend: FakeBackend) -> None:
+    backend.items = [
+        item("item-0000000000a1", "phone.img"),
+        item("item-0000000000b2", "laptop.dd"),
+    ]
+    app = open_evidence_in_arabic(backend)
+
+    app.text_input(key="evidence-search-TEST-0001").input("LAPTOP").run()
+    assert "laptop.dd" in html(app)
+    assert "phone.img" not in html(app)
+
+    app.text_input(key="evidence-search-TEST-0001").input("nothing").run()
+    assert "لا يوجد عنصر يطابق بحثك." in html(app)
+
+
+def test_an_empty_case_says_so_in_arabic(backend: FakeBackend) -> None:
+    app = open_evidence_in_arabic(backend)
+
+    assert "لم يُسجَّل أي دليل في هذه القضية بعد." in html(app)
+
+
+def test_a_request_sent_in_arabic_is_the_same_request(backend: FakeBackend) -> None:
+    backend.items = [item("item-0000000000a1", "phone.img")]
+    app = open_evidence_in_arabic(backend)
+
+    assert app.radio[0].options == ["تنزيل نسخة", "تصدير إلى فريق آخر"]
+    app.radio[0].set_value(GrantAction.EXPORT)
+    app.text_area[0].input("Formal handoff to the receiving team.")
+    app.button(key="send-request").click()
+    app = app.run()
+
+    assert not app.exception
+    assert backend.bodies[REQUESTS_PATH] == {
+        "item_id": "item-0000000000a1",
+        "version": 1,
+        "action": "export",
+        "reason": "Formal handoff to the receiving team.",
+    }
+    assert "أُرسل الطلب." in html(app)
+
+
+# ---------------------------------------------------------------------------
 # Asking for a copy or an export (Evidence)
 # ---------------------------------------------------------------------------
 
@@ -630,7 +707,7 @@ def test_a_request_needs_a_reason(backend: FakeBackend) -> None:
     backend.items = [item("item-0000000000a1", "phone.img")]
     app = open_evidence(backend)
 
-    app.button(key="FormSubmitter:request-form-0-Send request").click()
+    app.button(key="send-request").click()
     app = app.run()
 
     assert session.REQUEST_NEEDS_REASON in html(app)
@@ -643,7 +720,7 @@ def test_sending_a_request(backend: FakeBackend) -> None:
 
     app.radio[0].set_value(GrantAction.EXPORT)
     app.text_area[0].input("Formal handoff to the receiving team.")
-    app.button(key="FormSubmitter:request-form-0-Send request").click()
+    app.button(key="send-request").click()
     app = app.run()
 
     assert not app.exception
@@ -666,7 +743,7 @@ def test_a_second_request_for_the_same_thing_is_explained(backend: FakeBackend) 
     backend.request_status = 409
 
     app.text_area[0].input("Again.")
-    app.button(key="FormSubmitter:request-form-0-Send request").click()
+    app.button(key="send-request").click()
     app = app.run()
 
     assert "You already asked for this" in html(app)
