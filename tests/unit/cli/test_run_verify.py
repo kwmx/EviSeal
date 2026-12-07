@@ -20,10 +20,11 @@ import pytest
 from eviseal.cli import verifier
 from eviseal.cli.history import MAX_CHECKPOINT_BYTES
 from eviseal.cli.report import NOT_REACHED
-from eviseal.cli.store import INCOMING_FOLDER, ReceiverStore
+from eviseal.cli.screen import Screened
+from eviseal.cli.store import INCOMING_FOLDER, RECEIPT_FILE, REPORT_FILE, ReceiverStore
 from eviseal.cli.verifier import RECEIVER_KEY_PASSPHRASE_ENV
 from eviseal.core import codec, ext4, package
-from eviseal.core.errors import SigningError, UnsafeInputError
+from eviseal.core.errors import SigningError, StorageError, UnsafeInputError
 from eviseal.core.records import (
     FileEntry,
     FileType,
@@ -44,8 +45,10 @@ from support.receiver_runs import only_run, published, rewrite_zip, row, verify
 from support.transfers import (
     CASE_ID,
     EXHIBIT_BYTES,
+    ITEM_ID,
     SENDER,
     TRANSFER_ID,
+    VERSION,
     N1Transfer,
     build_n1,
 )
@@ -191,6 +194,35 @@ def test_a_failed_signing_commits_and_publishes_nothing(
     assert_nothing_kept(store_dir)
 
 
+@pytest.mark.parametrize(
+    "path",
+    [package.certificate_path(ITEM_ID, VERSION), package.CUSTODY_LOG_PATH],
+    ids=["certificate", "custody-log"],
+)
+def test_a_record_member_changed_after_the_screen_is_a_storage_error(
+    n1: N1Transfer,
+    files: ReceiverFiles,
+    store_dir: Path,
+    checkpoint: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    path: str,
+) -> None:
+    # The frozen copy sits in a writable incoming/ folder until the commit, so
+    # the bytes read back after the screen may not be the ones it measured (#66).
+    real_read_member = verifier.read_member
+
+    def changed(screened: Screened, member: str) -> bytes | None:
+        data = real_read_member(screened, member)
+        if member != path or data is None:
+            return data
+        return data[:-1] + bytes([data[-1] ^ 1])
+
+    monkeypatch.setattr(verifier, "read_member", changed)
+    with pytest.raises(StorageError, match="changed after the screen"):
+        verify(n1, files, store_dir, checkpoint)
+    assert_nothing_kept(store_dir)
+
+
 def test_a_changed_exhibit_is_t1_and_history_still_runs(
     n1: N1Transfer, files: ReceiverFiles, store_dir: Path, tmp_path: Path
 ) -> None:
@@ -225,6 +257,47 @@ def test_x1_the_same_archive_again_returns_the_saved_result(
     with ReceiverStore.open(store_dir) as store:
         assert len(store.attempt_ids()) == 1
     assert list((store_dir / INCOMING_FOLDER).iterdir()) == []
+
+
+def test_x1_after_a_failed_publish_writes_the_saved_report_and_receipt(
+    n1: N1Transfer,
+    files: ReceiverFiles,
+    store_dir: Path,
+    checkpoint: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fail(*_args: object) -> Path:
+        raise StorageError("The disk is full.")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(ReceiverStore, "publish", fail)
+        with pytest.raises(StorageError):
+            verify(n1, files, store_dir, checkpoint)
+    assert published(store_dir) == []  # committed, but nothing published
+
+    assert verify(n1, files, store_dir) == ExitCode.ACCEPT
+    with ReceiverStore.open(store_dir) as store:
+        assert len(store.attempt_ids()) == 1
+        record = store.find_transfer(SENDER, TRANSFER_ID)
+    assert record is not None
+    assert published(store_dir) == [(record.report, record.receipt)]
+
+
+def test_x1_writes_only_the_missing_file(
+    n1: N1Transfer, files: ReceiverFiles, store_dir: Path, checkpoint: Path
+) -> None:
+    assert verify(n1, files, store_dir, checkpoint) == ExitCode.ACCEPT
+    with ReceiverStore.open(store_dir) as store:
+        record = store.find_transfer(SENDER, TRANSFER_ID)
+        assert record is not None
+        folder = store.published_folder(record.attempt_id)
+    (folder / RECEIPT_FILE).unlink()
+    # A file that is there is never overwritten, even if it was changed.
+    (folder / REPORT_FILE).write_bytes(b"kept as it is")
+
+    assert verify(n1, files, store_dir) == ExitCode.ACCEPT
+    assert (folder / RECEIPT_FILE).read_bytes() == codec.canonicalize(record.receipt)
+    assert (folder / REPORT_FILE).read_bytes() == b"kept as it is"
 
 
 def test_x2_another_archive_under_a_held_transfer_is_rejected(
