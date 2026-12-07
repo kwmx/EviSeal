@@ -38,6 +38,10 @@ class RequestContext:
 
     actor: Actor
     clock: Clock = field(default_factory=SystemClock)
+    # Set only when the caller signed the request with an upload token: the
+    # one case it may upload to. Only the upload routes accept such a token,
+    # and eviseal.server.services.uploads keeps it to this case.
+    upload_case_id: str | None = None
     # Correlates log lines from one request. Not a secret and not a record ID.
     request_id: str = field(default_factory=lambda: uuid4().hex)
 

@@ -129,4 +129,5 @@ def create_app(
     app.include_router(downloads.router)
     app.include_router(exports.router)
     app.include_router(uploads.router)
+    app.include_router(uploads.tokens_router)
     return app

@@ -327,3 +327,19 @@ class ExportResponse(ApiModel):
     export_entry: int
     handoff_location: str
     checkpoint: Checkpoint
+
+
+class UploadTokenResponse(ApiModel):
+    """Reply from POST /api/v1/cases/<case_id>/upload-tokens.
+
+    Hand ``token`` to the browser's upload component as its bearer token, in
+    place of the session token, which never reaches the page. It works only on
+    the upload routes and only for ``case_id``. It expires at ``expires_at``
+    (a UTC record timestamp) unless used: each use extends it by
+    ``idle_seconds``, never past the session that asked for it.
+    """
+
+    token: str
+    case_id: str
+    expires_at: str
+    idle_seconds: int

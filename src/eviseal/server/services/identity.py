@@ -241,7 +241,7 @@ def authenticate(
             expires_at = now + timedelta(seconds=settings.session_ttl_seconds)
             session.add(
                 UserSession(
-                    token_hash=_token_hash(token),
+                    token_hash=token_hash(token),
                     username=user.username,
                     created_at=now,
                     expires_at=expires_at,
@@ -269,7 +269,7 @@ def resolve_session(db: Database, clock: Clock, token: str) -> Actor:
         raise AuthenticationError(SESSION_INVALID_MESSAGE)
     now = clock.now()
     with db.scope() as session:
-        row = session.get(UserSession, _token_hash(token))
+        row = session.get(UserSession, token_hash(token))
         if row is None or row.revoked_at is not None or now >= row.expires_at:
             raise AuthenticationError(SESSION_INVALID_MESSAGE)
         user = session.get(User, row.username)
@@ -283,7 +283,7 @@ def revoke_session(db: Database, clock: Clock, token: str) -> None:
     if not token or len(token) > MAX_TOKEN_LENGTH:
         return
     with db.scope() as session:
-        row = session.get(UserSession, _token_hash(token))
+        row = session.get(UserSession, token_hash(token))
         if row is not None and row.revoked_at is None:
             row.revoked_at = clock.now()
 
@@ -326,8 +326,12 @@ def _locked_or_disabled_since_read(session: Session, user: User, now: datetime) 
     return locked or not user.is_active
 
 
-def _token_hash(token: str) -> str:
-    """Return the SHA-256 hex digest stored in place of a session token."""
+def token_hash(token: str) -> str:
+    """Return the SHA-256 hex digest stored in place of a bearer token.
+
+    Session tokens and upload tokens are both stored only as this digest, so a
+    copy of the database cannot be used to sign in or to upload.
+    """
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 

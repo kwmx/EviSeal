@@ -49,3 +49,28 @@ class UserSession(Base):
     created_at: Mapped[datetime] = mapped_column(UtcDateTime)
     expires_at: Mapped[datetime] = mapped_column(UtcDateTime)
     revoked_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
+
+
+class UploadToken(Base):
+    """A short-lived bearer token for the upload routes only.
+
+    The frontend server asks for one for a seizing officer and one case, and
+    hands it to the browser's upload component, so the session token never
+    reaches the page (docs/security.md). It works only on /api/v1/uploads,
+    only for that case, and only while the session that issued it is live. It
+    expires after EVISEAL_UPLOAD_TOKEN_IDLE_SECONDS without use; each use
+    extends it. Only the SHA-256 of the token is stored.
+
+    ``session_hash`` names the issuing session by the hash of its token. It is
+    not a foreign key: signing in deletes dead sessions, and a token whose
+    session is gone simply stops working.
+    """
+
+    __tablename__ = "upload_tokens"
+
+    token_hash: Mapped[str] = mapped_column(id_string(64), primary_key=True)
+    session_hash: Mapped[str] = mapped_column(id_string(64), index=True)
+    username: Mapped[str] = mapped_column(ForeignKey("users.username"), index=True)
+    case_id: Mapped[str] = mapped_column(ForeignKey("cases.case_id"))
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime)
+    expires_at: Mapped[datetime] = mapped_column(UtcDateTime)

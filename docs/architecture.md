@@ -88,6 +88,7 @@ Every endpoint except `/health` and sign-in needs `Authorization: Bearer <token>
 | `GET /api/v1/cases/<case_id>/recipients` | The receiving teams the case's exports may go to, and whether each may receive the full log. Any role on the case | FAI-8 |
 | `POST /api/v1/cases/<case_id>/exports` | Export item versions to a named recipient as one signed ZIP, each under the caller's export grant. Investigator or team lead on the case; the reply names the transfer, the ZIP's SHA-256, the handoff location and the signed checkpoint | FAI-8 |
 | `OPTIONS /api/v1/uploads` | The tus version, extensions and size limit (no session needed) | FAI-4 |
+| `POST /api/v1/cases/<case_id>/upload-tokens` | Issue an upload token for the browser's upload component: upload routes only, one case, expires when idle and with the session. Seizing officer on the case, signed in with the session | FAI-4 |
 | `POST /api/v1/uploads` | Open a resumable upload for a case (tus creation) | FAI-4 |
 | `HEAD /api/v1/uploads/<id>` | How many bytes of an upload have arrived | FAI-4 |
 | `PATCH /api/v1/uploads/<id>` | Send the next chunk of an upload | FAI-4 |
