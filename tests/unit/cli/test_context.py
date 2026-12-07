@@ -149,6 +149,7 @@ def test_an_item_the_policy_does_not_list_is_unexpected(
 def test_a_listed_item_at_another_version_is_a_version_mismatch(
     manifest: Manifest, expected: ExpectedTransfer
 ) -> None:
+    # One version_mismatch for the item, never missing_item and unexpected_item.
     result = check_context(manifest, expecting(expected, (ITEM_ID, VERSION + 1)))
     message = assert_failed(result, "version_mismatch")
     assert f"version {VERSION}, but the policy expects version {VERSION + 1}" in message

@@ -184,16 +184,17 @@ def run_verify(
 
 
 # ---------------------------------------------------------------------------
-# Choices waiting for Faisal (#48). Each answer is a change here only.
+# Choices Faisal settled on #48.
 # ---------------------------------------------------------------------------
 
 
 def _signed_records(exhibit: "_Exhibit") -> Iterator[tuple[str, type[SignedRecord]]]:
     """The signed record members the signature check verifies for one exhibit.
 
-    The manifest is verified first and custody entries in custody_chain. Until
-    #48 is answered this verifies every signed record the exhibit brings: its
-    intake certificate, its grant and, with a claim, its inventory.
+    The manifest is verified first and custody entries in custody_chain. This
+    verifies every signed record the exhibit brings, each row tied to its item:
+    its intake certificate (which no other check reads), its grant and, with a
+    claim, its inventory.
     """
     yield package.certificate_path(*exhibit.item), IntakeCertificate
     if exhibit.row.approval_id is not None:

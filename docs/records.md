@@ -166,18 +166,18 @@ Every check the receiver runs has a fixed name. The receiver policy's `required_
 | Check | Mandatory | Scenarios it reports |
 | --- | --- | --- |
 | `archive_screen` | Yes | S1, S2, S3 |
-| `package_members` | Yes | T1, T2, P6 (Inconclusive), P8, member count, package root, `duplicate_row`, `unlisted_member` |
+| `package_members` | Yes | T1, T2, P6 (Not run in the pilot), P8, member count, package root, `duplicate_row`, `unlisted_member` |
 | `signature` | Yes | T3, T4 (Inconclusive), T5, T6, C1, C3 |
 | `custody_chain` | Yes | C2, T7, P5, `untrusted_signer`, `wrong_signer_role` |
-| `transfer_context` | Yes | P4, P7, X2, expected items and versions |
-| `history` | | F0 to F5, P1, P2a, P2b, P3, N2; Inconclusive in P8 |
+| `transfer_context` | Yes | P4, P7, X2, `sender_mismatch`, `transfer_mismatch`, `unexpected_item`, `version_mismatch`, `missing_item` |
+| `history` | | F0 to F5, P1, P2a, P2b (Not run in the pilot), P3, N2; Inconclusive in P8 |
 | `approval_leader` | | A4, A5, A6, `case_mismatch` |
 | `approval_request` | | A1, A7, `item_mismatch`, `request_mismatch`, `action_mismatch`, `not_a_request` |
 | `approval_item` | | A2, A3r, A7, `item_mismatch` |
 | `export_actor` | | `unauthorized_export_actor` |
 | `image_claim` | | N3, I1a, I1b, I2, I3, I4 |
 
-The example policy requires all eleven. A3r is the A3 result of `approval.match_item` as the receiver reports it, and A2 is the receiver's own result when an exhibit carries no grant. X1 and X2 belong to the receiver store, and R0 to R3 to the `receipt` check of `eviseal check-receipt`.
+The example policy requires all eleven. A3r is the A3 result of `approval.match_item` as the receiver reports it, and A2 is the receiver's own result when an exhibit carries no grant. X1 belongs to the receiver store, and X2 to `transfer_context`. R0 to R3 belong to the `receipt` check of `eviseal check-receipt`.
 
 The models check only the shape of `checks` and `inapplicable_checks`. The receiver's report builder (`eviseal.cli.report`) enforces these rules:
 

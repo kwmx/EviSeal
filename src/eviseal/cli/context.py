@@ -19,6 +19,9 @@ checks in a report):
     version_mismatch   an exhibit row names a listed item at another version.
     missing_item       a listed item and version has no exhibit row.
 
+An expected item ID at another version is one version_mismatch for that item,
+never a missing_item and an unexpected_item for the same change.
+
 Every reason is Failed: each is an authenticated value that contradicts the
 receiver's own policy or store, so the transfer is rejected.
 
