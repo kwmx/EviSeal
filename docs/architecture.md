@@ -76,7 +76,7 @@ Every endpoint except `/health` and sign-in needs `Authorization: Bearer <token>
 | `DELETE /api/v1/sessions/current` | Sign out, ending the caller's session | FAI-3 |
 | `GET /api/v1/me` | The caller's account details | FAI-3 |
 | `GET /api/v1/cases` | The cases the caller is assigned to, with the caller's roles | FAI-3 |
-| `GET /api/v1/cases/<case_id>/custody` | The case's signed custody log with entry hashes and the latest checkpoint; `?item_id=` keeps one item's entries. Any role on the case | FAI-2 |
+| `GET /api/v1/cases/<case_id>/custody` | The case's signed custody log with entry hashes, the latest checkpoint and `chain_check`, the receiver's `check_chain` run over the whole log (the frontend's chain status); `?item_id=` keeps one item's entries. Any role on the case | FAI-2, FAI-10 |
 | `POST /api/v1/cases/<case_id>/checkpoints` | Sign a checkpoint for the case's current log tip. Team lead (`leader`) on the case only | FAI-2 |
 | `POST /api/v1/cases/<case_id>/requests` | Ask for one action (`access`, `download` or `export`) on one item version, with a reason. Investigator or team lead on the case | FAI-5 |
 | `GET /api/v1/cases/<case_id>/requests` | One request list: `?view=mine` (default) for your own requests, `waiting` or `decided` for a team lead. `waiting` includes the team lead's own pending requests, which the screen shows without buttons | FAI-5 |

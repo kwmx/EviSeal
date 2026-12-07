@@ -70,6 +70,12 @@ POLICY_VERSION: Final = "policy-1"
 EXHIBIT_BYTES: Final = bytes(index % 251 for index in range(1024))
 FILE_NAME: Final = "seized-laptop-notes.txt"
 
+# The N1 ZIP's SHA-256. CI builds it on Linux and Windows with Python 3.12 and
+# 3.14, so a platform or version that writes different bytes fails the tests
+# that compare against it (the packaging tests and the N1 round trip). If a
+# deliberate format change moves it, update it here in the same pull request.
+N1_ZIP_SHA256: Final = "c648571263dfca7bb6f4bb0aede9e58f05af5dd9b1312ef7890fd59709b15063"
+
 
 @dataclass(frozen=True)
 class N1Transfer:

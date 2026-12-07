@@ -25,10 +25,11 @@ def read_custody_log(
     case_id: str,
     ctx: ContextDep,
     db: DatabaseDep,
+    settings: SettingsDep,
     item_id: str | None = Query(default=None, description="Show only this item's entries."),
 ) -> CustodyLogResponse:
     """Return the case's signed custody log and its latest checkpoint."""
-    view = custody_view.read_case_log(db, ctx, case_id, item_id=item_id)
+    view = custody_view.read_case_log(db, settings, ctx, case_id, item_id=item_id)
     return CustodyLogResponse(
         case_id=view.case_id,
         entries=[
@@ -36,6 +37,7 @@ def read_custody_log(
             for logged in view.entries
         ],
         latest_checkpoint=view.latest_checkpoint,
+        chain_check=view.chain_check,
     )
 
 

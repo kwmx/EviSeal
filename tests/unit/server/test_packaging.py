@@ -40,6 +40,7 @@ from support.transfers import (
     EXHIBIT_BYTES,
     INVESTIGATOR,
     ITEM_ID,
+    N1_ZIP_SHA256,
     REQUEST_ID,
     N1Transfer,
     build_n1,
@@ -48,10 +49,6 @@ from support.transfers import (
 
 # A4: ZIP bytes minus payload must stay within 64 KiB for the performance runs.
 OVERHEAD_BUDGET = 64 * 1024
-# The N1 ZIP's SHA-256. CI builds it on Linux and Windows with Python 3.12 and
-# 3.14, so a platform or version that writes different bytes fails here. If a
-# deliberate format change moves it, update this value in the same pull request.
-N1_ZIP_SHA256 = "c648571263dfca7bb6f4bb0aede9e58f05af5dd9b1312ef7890fd59709b15063"
 
 
 @pytest.fixture

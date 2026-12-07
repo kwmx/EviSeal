@@ -66,6 +66,9 @@ def test_case_member_reads_the_signed_log(client: TestClient) -> None:
     # The client's own model reads the reply, and the entries are the signed records.
     reply = CustodyLogResponse.model_validate_json(response.content)
     assert [item.entry.entry_number for item in reply.entries] == [1, 2, 3]
+    # The chain status is the receiver's check_chain over the whole log.
+    assert reply.chain_check is not None
+    assert (reply.chain_check.check, reply.chain_check.status) == ("custody_chain", "Verified")
     for item in reply.entries:
         assert item.entry_hash == codec.record_digest(item.entry)
     assert reply.latest_checkpoint is None
