@@ -29,7 +29,8 @@ authentic:
     N2   Verified      the verified log reaches the checkpoint and matches it
 
 A checkpoint problem never ends the run (exit 2 is for the ZIP, policy and
-keys only). P2b is Not run for the pilot (#41): a checkpoint holds only an
+keys only), so a checkpoint file that cannot be read or is over
+MAX_CHECKPOINT_BYTES is F2 as well. P2b is Not run for the pilot (#41): a checkpoint holds only an
 entry number and hash, and nothing in the pilot format proves that a later
 export superseded this one. Such an export gets P2a or P1, so it is held.
 
@@ -51,18 +52,23 @@ import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from pathlib import Path
 from typing import Final
 
 from eviseal.cli.store import ReceiverState
 from eviseal.core import codec, custody
 from eviseal.core.clock import parse_timestamp
-from eviseal.core.errors import RecordFormatError
+from eviseal.core.constants import MAX_RECORD_MEMBER_BYTES
+from eviseal.core.errors import RecordFormatError, TooLargeError, UnsafeInputError
+from eviseal.core.files import read_limited
 from eviseal.core.keys import KeyRing
 from eviseal.core.records import Checkpoint, CustodyEntry
 from eviseal.core.results import CheckResult, CheckStatus
 
 # Check name in a VerificationReport (docs/records.md, checks in a report).
 HISTORY_CHECK: Final = "history"
+# The largest checkpoint file read: the same cap as a record member.
+MAX_CHECKPOINT_BYTES: Final = MAX_RECORD_MEMBER_BYTES
 
 
 @dataclass(frozen=True)
@@ -98,7 +104,7 @@ class HistoryResult:
 
 
 def check_history(
-    supplied: bytes | None,
+    supplied: bytes | Path | None,
     *,
     case_id: str,
     log: Sequence[CustodyEntry],
@@ -110,8 +116,8 @@ def check_history(
     """Check the checkpoint against the saved state and the verified log.
 
     Args:
-        supplied: The checkpoint file's bytes, or None when none was supplied.
-            The caller limits its size.
+        supplied: The checkpoint file, as its path or its bytes, or None when
+            none was supplied. A path is read here, up to MAX_CHECKPOINT_BYTES.
         case_id: The case the manifest authenticates.
         log: The ZIP's custody log, which custody_chain verified. When that
             check does not verify, the verifier reports history as
@@ -181,7 +187,17 @@ def _use_saved(
     return HistoryResult(_freshness(saved, tip, state), None, codec.record_digest(saved))
 
 
-def _read(supplied: bytes) -> Checkpoint | CheckResult:
+def _read(supplied: bytes | Path) -> Checkpoint | CheckResult:
+    if isinstance(supplied, Path):
+        try:
+            supplied = read_limited(supplied, MAX_CHECKPOINT_BYTES)
+        except TooLargeError:
+            return _inconclusive(
+                "F2",
+                f"The checkpoint file is larger than the {MAX_CHECKPOINT_BYTES:,}-byte limit.",
+            )
+        except UnsafeInputError:
+            return _inconclusive("F2", "The checkpoint file cannot be read.")
     try:
         return codec.parse_record(supplied, Checkpoint)
     except RecordFormatError as exc:

@@ -138,7 +138,7 @@ The ZIP cannot change the receiver's rules. Keys, expected IDs, the roster and t
 
 A commit writes all of these in one transaction and rechecks the state the run read. If anything changed in between, or the commit fails, the store is left as it was and the run ends with exit 1.
 
-Any committed run whose sender and transfer ID are authenticated reserves that pair, whatever the decision. The same pair later with the same archive hash gives the saved result (X1); with another hash it is a conflict (X2). A transfer that was rejected or held must therefore be sent again under a new transfer ID. Unauthenticated IDs never reserve a transfer.
+Any committed run whose sender and transfer ID are authenticated reserves that pair, whatever the decision. The same pair later with the same archive hash gives the saved result (X1). With another hash it is a conflict (X2): a signed Reject with a Failed `transfer_context` row, committed without reserving the pair again, so the pair keeps its first result. A transfer that was rejected or held must therefore be sent again under a new transfer ID. Unauthenticated IDs never reserve a transfer.
 
 ## Trust boundaries
 
