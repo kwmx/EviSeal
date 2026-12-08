@@ -3,9 +3,9 @@
     python /scripts/eviseal_case.py INPUTS OUT
 
 Runs inside the eviSeal evaluation image. INPUTS is a scenario folder from
-eviseal_inputs.py; its inputs.json names the files and the command, eviseal
-verify or eviseal check-receipt, or export for A3 (eviseal_export.py). OUT
-receives:
+eviseal_inputs.py or heldout_inputs.py; its inputs.json names the files and
+the command, eviseal verify or eviseal check-receipt, or export for A3
+(eviseal_export.py). OUT receives:
 
     measure.json  exit code, wall seconds, peak memory in KiB, the clock time
     stdout.txt, stderr.txt  the CLI's output
@@ -122,6 +122,10 @@ def run_case(run: Path, inputs: dict[str, Any], out: Path) -> dict[str, Any]:
             "--receiver-key",
             str(run / inputs["receiver_key"]),
         ]
+        # Only H5 names the case and transfer it expects (heldout_inputs.py).
+        for field, option in (("case_id", "--case-id"), ("transfer_id", "--transfer-id")):
+            if inputs.get(field):
+                command += [option, inputs[field]]
         return timed_cli(command, out) | {"step": "check-receipt"}
     # The receiver key must be owner-only, and a ZIP round trip (the Fedora
     # bundle) does not keep file modes.

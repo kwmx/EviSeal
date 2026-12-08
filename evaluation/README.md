@@ -67,6 +67,16 @@ The image scenarios (N3, I1a, I1b, I2 to I4) and the DFR-15 PF input need the DF
 
    `replay` compares each result with the Windows run: the decision, and the ZIP's SHA-256.
 
+6. Run the H1 to H8 blinded batch, once, on the run day:
+
+   ```bash
+   python evaluation/scripts/heldout_runs.py --source <tag> --specs <folder> --reps 3 --host windows
+   ```
+
+   `<folder>` holds the specs extracted from the sealed ZIP, outside the repository. Before it reads any spec, the script checks that `SEAL.json` has the SHA-256 published on #23 and that each spec matches `SEAL.json`, and stops otherwise. Each repetition builds every variant with fresh keys and runs the real CLI. Each expected outcome comes from its spec as written. Results go to `runs/heldout/<host>/<H>/rep<n>/` and the summary to `runs/summary-heldout-<host>.md`, apart from the 51 scenarios. `--build-only` builds one repetition and checks that each variant's change is there, without running eviSeal or writing to `runs/`.
+
+   After the blinded batch, `SEAL.json` and `H1.json` to `H8.json` go into the results pull request, so anyone can check `SEAL.json` against the digest on #23 and each spec against `SEAL.json`. Nothing from the sealed set goes into the repository before the batch.
+
 Every `run.json` records `scripts_commit`, the commit of the checkout that made the run, and `scripts_dirty`, whether that checkout had uncommitted changes outside `runs/`. `scripts_changes` lists them. `run_pairs.py`, `perf_pairs.py` and `fedora_bundle.py replay` stop before running if there are any, and name them. `--allow-dirty` lets a practice run go on, recorded with `scripts_dirty: true`. Never use it for results in the report.
 
 ## Freeze day and run day
@@ -82,13 +92,14 @@ On the freeze day, after the tag:
 
 On the run day:
 
-1. Before the blinded batch, check the H1 to H8 digest against the one published in #23. H1 to H8 never run through these scripts, and their results are reported separately.
-2. Run steps 2 to 4 above with `--source <tag>` and three repetitions. Run PF last, on a quiet machine.
-3. If a scenario's outcome varies between repetitions, keep all three and add two diagnostic runs: `run_pairs.py --source <tag> --first-rep 4 --reps 2 --only <scenario>`.
-4. Make the Fedora bundle and give Faisal `fedora-bundle.zip` and its SHA-256 for the replay on Fedora.
-5. Commit `runs/` with the summaries in a pull request. ZIPs, keys and the DFR-15 partition stay in the work folder and are never committed.
-6. In that pull request, record the tag, its commit and the dates of the runs. The summaries do not record them.
-7. Stop when every run is saved or at the 12 December cutoff, whichever comes first (A4 section 5.4). Report budget misses as they are.
+1. Check out `main` at the commit that merged the H1 to H8 runner, in a clean checkout: `git switch --detach <commit>`. The scripts come from this checkout and every `run.json` records its commit, while `--source <tag>` builds eviSeal, its tests and fixtures from the tag.
+2. Before the blinded batch, check the H1 to H8 digest against the one published in #23. `heldout_runs.py` checks it again before it reads any spec. Their results are reported separately, and nothing is changed because of them.
+3. Run steps 2 to 4 and 6 above with `--source <tag>` and three repetitions. Run PF last, on a quiet machine.
+4. If a scenario's outcome varies between repetitions, keep all three and add two diagnostic runs: `run_pairs.py --source <tag> --first-rep 4 --reps 2 --only <scenario>`.
+5. Make the Fedora bundle and give Faisal `fedora-bundle.zip` and its SHA-256 for the replay on Fedora.
+6. Commit `runs/` with the summaries in a pull request. ZIPs, keys and the DFR-15 partition stay in the work folder and are never committed.
+7. In that pull request, record the tag, its commit and the dates of the runs. The summaries do not record them.
+8. Stop when every run is saved or at the 12 December cutoff, whichever comes first (A4 section 5.4). Report budget misses as they are.
 
 ## Rules from A4
 
