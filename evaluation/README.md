@@ -14,6 +14,80 @@ This folder holds the pilot evaluation from A4 section 5: expected outcomes, pai
 
 The ProofTrail 0.2.0 and pt-verify 0.2.0 baseline, its Dockerfile and the A3 harness stay in the A3 repository, `kwmx/eviSeal-A3` at tag `a3-submission`. Reuse that image (`rust:1.100-bookworm`, crates installed with `cargo install --locked --version 0.2.0`) and record its resolved digest for every run (A4 section 5.2).
 
+## Running the evaluation
+
+Run these from the repository root, with the virtual environment active (README.md, Quick start) and Docker running. The scripts drive two images on the same Docker engine: the ProofTrail baseline and eviSeal at `--source`.
+
+Work files (the A3 checkout, vaults, keys and ZIPs) go to the folder named by `EVISEAL_EVAL_WORK`, or to `~/eviseal-eval` when it is not set. It must be outside the repository. Small results go to `runs/<stage>/<scenario>/rep<n>/<tool>/<host>/`, and PF results to `runs/pf/<input>/rep<n>/<tool>/<host>/`.
+
+The image scenarios (N3, I1a, I1b, I2 to I4) and the DFR-15 PF input need the DFR-15 partition at `<work folder>/src/dfr15.dd`. Make it with `fixtures/dfr15.py` (fixtures/README.md) and copy `fixtures/generated/dfr-15-ext.dd` there. The scripts refuse a file with any other SHA-256. Without it, `unsupported.json` lists those scenarios and PF runs only the synthetic inputs.
+
+1. Build the baseline image and its record, once per host:
+
+   ```bash
+   python evaluation/scripts/baseline.py
+   ```
+
+   It clones `kwmx/eviSeal-A3` at `a3-submission` into the work folder, stops if the tag has moved, builds `eviseal-baseline:0.2.0` and writes `baseline.json`. Every run copies that record.
+
+2. Run the paired scenarios:
+
+   ```bash
+   python evaluation/scripts/run_pairs.py --source <tag> --reps 3 --host windows
+   ```
+
+   It builds `eviseal-eval:latest` from a clean `git archive` of `<tag>`, then runs every scenario in `expected/scenarios.csv` with both tools. `--only N1 T1` runs only those scenarios, and `--first-rep 4 --reps 2` adds repetitions 4 and 5 without touching 1 to 3.
+
+3. Run the PF pairs with nothing else running on the machine: no tests, builds or other containers.
+
+   ```bash
+   python evaluation/scripts/perf_pairs.py --source <tag> --reps 3 --host windows
+   ```
+
+   `--only 1K 8M` runs only those inputs. PF always starts at repetition 1, so a second call writes over the first.
+
+4. Write the summary, `runs/summary-windows.md` and `runs/summary-windows.json`:
+
+   ```bash
+   python evaluation/scripts/summarize.py --host windows
+   ```
+
+5. Pack the Fedora repeat (N1, T1, T2, P2a and N2) from one Windows repetition:
+
+   ```bash
+   python evaluation/scripts/fedora_bundle.py make --rep 1 --host windows
+   ```
+
+   It writes `fedora-bundle.zip` to the work folder with `SHA256SUMS` and the eviSeal commit. On Fedora, in a checkout that has that commit, run `baseline.py` and then:
+
+   ```bash
+   python evaluation/scripts/fedora_bundle.py replay fedora-bundle.zip --host fedora
+   python evaluation/scripts/summarize.py --host fedora
+   ```
+
+   `replay` compares each result with the Windows run: the decision, and the ZIP's SHA-256.
+
+## Freeze day and run day
+
+A4 section 8 and docs/plan.md planned the build freeze for 10 December and the runs for 11 December. The freeze may come earlier, so these steps follow the tag rather than a date: the freeze day is the day Faisal tags `main`, and the run day comes after it. Faisal records the image digests and tool versions when he tags. The dates come from the tag, and every eviSeal `run.json` records the tag and commit it tested. After the tag, only fixes for failing mandatory scenarios go in.
+
+On the freeze day, after the tag:
+
+1. Check out the tag in a clean checkout: `git fetch --tags`, then `git switch --detach <tag>`. `git status` must show no changes.
+2. Reinstall: `pip install -c requirements/constraints.txt -e ".[server,frontend,dev]"`.
+3. Run `baseline.py` and check that `baseline.json` lists prooftrail 0.2.0, pt-verify 0.2.0 and the `rust:1.100-bookworm` digest. A rebuilt image can get a new ID even when nothing in it changed, so compare image IDs only with records from the same build.
+4. Check that `<work folder>/src/dfr15.dd` is in place.
+
+On the run day:
+
+1. Before the blinded batch, check the H1 to H8 digest against the one published in #23. H1 to H8 never run through these scripts, and their results are reported separately.
+2. Run steps 2 to 4 above with `--source <tag>` and three repetitions. Run PF last, on a quiet machine.
+3. If a scenario's outcome varies between repetitions, keep all three and add two diagnostic runs: `run_pairs.py --source <tag> --first-rep 4 --reps 2 --only <scenario>`.
+4. Make the Fedora bundle and give Faisal `fedora-bundle.zip` and its SHA-256 for the replay on Fedora.
+5. Commit `runs/` with the summaries in a pull request. ZIPs, keys and the DFR-15 partition stay in the work folder and are never committed.
+6. In that pull request, record the tag, its commit and the dates of the runs. The summaries do not record them.
+7. Stop when every run is saved or at the 12 December cutoff, whichever comes first (A4 section 5.4). Report budget misses as they are.
+
 ## Rules from A4
 
 - Run each supported scenario three times, with fresh keys and stores each time.
