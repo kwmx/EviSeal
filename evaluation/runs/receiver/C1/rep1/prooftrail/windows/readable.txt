@@ -1,0 +1,24 @@
+$ pt-verify c1.zip --pubkey vault/keys/examiner-01.pub.pem --ledger-checkpoint 1:1c6f9b189b94a5a9d58218a705243d9bd8a534d22e30612e51091ac734beda8b
+ProofTrail Independent Verification  (protocol prooftrail/1)
+
+Package ..... c1.zip
+Fingerprint . 25b024a84e340e2908192d68a80b6bdb56479aa3811c25076eda186760eb6f90
+
+Package structure ................. VALID   (13 files, 15415 bytes)
+Package manifest signature ........ FAILED  (claimed signer examiner-01)
+    - signature does not verify with the supplied out-of-band public key(s)
+Manifest file digests ............. VALID   (11/11 files)
+Integrity certificate signature ... VALID   (ed25519, key examiner-01)
+Exhibit digests (SHA-256) ......... VALID   (1/1)
+Exhibit digests (SHA3-256) ........ VALID   (1/1)
+Exhibit digests (MD5/SHA-1, info) . VALID   (reported, never relied on)
+Custody chain ..................... VALID   (seq 1–2, head b9f309c706d9ead5…)
+Event signatures .................. VALID   (2/2 signed events valid, 0 unsigned)
+Authorization scope ............... VALID   (no authorizations recorded (not enforced))
+Merkle batch roots ................ VALID   (1/1 batches)
+Inclusion proofs .................. VALID   (2/2)
+Ledger chain ...................... VALID   (1 entries, 1/1 batches anchored, checkpoint 1 matched)
+Timestamp coherence ............... VALID   (2 events)
+
+RESULT: VERIFICATION FAILED
+exit code: 1

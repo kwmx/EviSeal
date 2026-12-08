@@ -1,0 +1,1 @@
+Accept: the same archive was verified before, as attempt b7c23abdf67642408ce0e8f703a7ec1c. Its report and receipt are in /tmp/tmpvjkcbzoo/run/store/published/b7c23abdf67642408ce0e8f703a7ec1c.

@@ -1,0 +1,8 @@
+ Volume in drive : is EVISEAL    
+ Volume Serial Number is 3E0C-E758
+Directory for ::/
+
+IN-FAT   BIN      1024 2026-12-08  23:33 
+        1 file                1 024 bytes
+                          8 355 840 bytes free
+

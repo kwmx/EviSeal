@@ -1,0 +1,112 @@
+{
+  "tool": "pt-verify",
+  "protocol": "prooftrail/1",
+  "package": "N1.zip",
+  "fingerprint": "25b024a84e340e2908192d68a80b6bdb56479aa3811c25076eda186760eb6f90",
+  "result": "failed",
+  "exit_code": 1,
+  "checks": [
+    {
+      "id": "package_structure",
+      "label": "Package structure",
+      "status": "pass",
+      "summary": "13 files, 15415 bytes",
+      "messages": []
+    },
+    {
+      "id": "manifest_signature",
+      "label": "Package manifest signature",
+      "status": "fail",
+      "summary": "claimed signer examiner-01",
+      "messages": [
+        "signature does not verify with the supplied out-of-band public key(s)"
+      ]
+    },
+    {
+      "id": "manifest_files",
+      "label": "Manifest file digests",
+      "status": "pass",
+      "summary": "11/11 files",
+      "messages": []
+    },
+    {
+      "id": "certificate_signature",
+      "label": "Integrity certificate signature",
+      "status": "fail",
+      "summary": "",
+      "messages": [
+        "certificate signature does not verify with the supplied public key(s)"
+      ]
+    },
+    {
+      "id": "exhibits_sha256",
+      "label": "Exhibit digests (SHA-256)",
+      "status": "pass",
+      "summary": "1/1",
+      "messages": []
+    },
+    {
+      "id": "exhibits_sha3_256",
+      "label": "Exhibit digests (SHA3-256)",
+      "status": "pass",
+      "summary": "1/1",
+      "messages": []
+    },
+    {
+      "id": "exhibits_legacy",
+      "label": "Exhibit digests (MD5/SHA-1, info)",
+      "status": "pass",
+      "summary": "reported, never relied on",
+      "messages": []
+    },
+    {
+      "id": "custody_chain",
+      "label": "Custody chain",
+      "status": "pass",
+      "summary": "seq 1–2, head b9f309c706d9ead5…",
+      "messages": []
+    },
+    {
+      "id": "event_signatures",
+      "label": "Event signatures",
+      "status": "pass",
+      "summary": "2/2 signed events valid, 0 unsigned",
+      "messages": []
+    },
+    {
+      "id": "authorizations",
+      "label": "Authorization scope",
+      "status": "pass",
+      "summary": "no authorizations recorded (not enforced)",
+      "messages": []
+    },
+    {
+      "id": "merkle_roots",
+      "label": "Merkle batch roots",
+      "status": "pass",
+      "summary": "1/1 batches",
+      "messages": []
+    },
+    {
+      "id": "inclusion_proofs",
+      "label": "Inclusion proofs",
+      "status": "pass",
+      "summary": "2/2",
+      "messages": []
+    },
+    {
+      "id": "ledger_chain",
+      "label": "Ledger chain",
+      "status": "pass",
+      "summary": "1 entries, 1/1 batches anchored, checkpoint 1 matched",
+      "messages": []
+    },
+    {
+      "id": "timestamps",
+      "label": "Timestamp coherence",
+      "status": "pass",
+      "summary": "2 events",
+      "messages": []
+    }
+  ]
+}

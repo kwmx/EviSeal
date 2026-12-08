@@ -1,0 +1,13 @@
+{
+  "id": "H2",
+  "stage": "receiver",
+  "group": "integrity",
+  "condition": "One byte changed in the middle of a large exhibit after export",
+  "base": "build_n1 with a 64 MiB synthetic exhibit generated from the seed",
+  "mutation": "After export, XOR the byte at offset size // 2 of the exhibit member with 0x01. Keep the manifest and its signature.",
+  "seed": "8226a710dd6b3c22e644e29e42405665db2329987e9ee296db357bad1f15736b",
+  "sibling": "T1",
+  "expected": "Reject",
+  "requirements": "RQ2",
+  "reason": "T1"
+}

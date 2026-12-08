@@ -1,0 +1,1 @@
+Accept: the same archive was verified before, as attempt b9e6b4ca78bc41229762b25e673486c3. Its report and receipt are in /tmp/tmphbseenox/run/store/published/b9e6b4ca78bc41229762b25e673486c3.

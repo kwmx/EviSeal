@@ -1,0 +1,14 @@
+debugfs 1.47.0 (5-Feb-2023)
+Inode: 32642   Type: regular    Mode:  0600   Flags: 0x80000
+Generation: 3164187029    Version: 0x00000001
+User:     0   Group:     0   Size: 4096
+File ACL: 4386
+Links: 1   Blockcount: 10
+Fragment:  Address: 0    Number: 0    Size: 0
+ctime: 0x4f2f2a75 -- Mon Feb  6 01:18:45 2012
+atime: 0x4f2f2a75 -- Mon Feb  6 01:18:45 2012
+mtime: 0x4f2f2a75 -- Mon Feb  6 01:18:45 2012
+Extended attributes:
+  security.selinux (32) = "unconfined_u:object_r:file_t:s0\000"
+EXTENTS:
+(0-3):147457-147460

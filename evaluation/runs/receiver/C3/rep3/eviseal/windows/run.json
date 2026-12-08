@@ -1,0 +1,23 @@
+{
+  "command": "verify",
+  "expected": "Reject",
+  "host": "windows",
+  "image": {
+    "commit": "8b27f7a71f898bee321c9663f15657d7b1d2d581",
+    "image": "eviseal-eval:latest",
+    "image_id": "sha256:584759e777ac2bf6d7c5a98fd0d42287ea00dabb75b264824cb5ba3b02e4f59e",
+    "source": "a4-build-freeze"
+  },
+  "order": [
+    "eviseal",
+    "prooftrail"
+  ],
+  "rep": 3,
+  "scenario": "C3",
+  "scripts_changes": [],
+  "scripts_commit": "f41d03414c862317a1ac3c25232820c60057dfce",
+  "scripts_dirty": false,
+  "stage": "receiver",
+  "status": "ran",
+  "tool": "eviseal"
+}

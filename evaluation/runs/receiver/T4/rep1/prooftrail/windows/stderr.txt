@@ -1,0 +1,6 @@
+error: the following required arguments were not provided:
+  --pubkey <PUBKEYS>
+
+Usage: pt-verify --pubkey <PUBKEYS> --json <PACKAGE>
+
+For more information, try '--help'.

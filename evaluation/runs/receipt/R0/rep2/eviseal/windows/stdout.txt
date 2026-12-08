@@ -1,0 +1,1 @@
+Valid receipt: Receipt receipt-001 is signed by receiver key receiver-test and binds this archive, this report and its Accept decision.

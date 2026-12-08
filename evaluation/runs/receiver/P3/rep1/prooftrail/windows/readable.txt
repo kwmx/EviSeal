@@ -1,0 +1,24 @@
+$ pt-verify P3.zip --pubkey vault/keys/examiner-01.pub.pem
+ProofTrail Independent Verification  (protocol prooftrail/1)
+
+Package ..... P3.zip
+Fingerprint . 47eaa7edadfb5f04611f6bfae3c83f3ef6d6a2cdea39dbca2e74ae84b0651145
+
+Package structure ................. VALID   (13 files, 14937 bytes)
+Package manifest signature ........ VALID   (ed25519, key examiner-01, fingerprint 832b19d54eda49fa…)
+Manifest file digests ............. VALID   (11/11 files)
+Integrity certificate signature ... VALID   (ed25519, key examiner-01)
+Exhibit digests (SHA-256) ......... VALID   (1/1)
+Exhibit digests (SHA3-256) ........ VALID   (1/1)
+Exhibit digests (MD5/SHA-1, info) . VALID   (reported, never relied on)
+Custody chain ..................... VALID   (seq 1–2, head 0da06c8eeefce737…)
+Event signatures .................. VALID   (2/2 signed events valid, 0 unsigned)
+Authorization scope ............... VALID   (no authorizations recorded (not enforced))
+Merkle batch roots ................ VALID   (1/1 batches)
+Inclusion proofs .................. VALID   (2/2)
+Ledger chain ...................... WARNING (0 entries, 0/1 batches anchored)
+    - batch 9 is not anchored yet (offline queue)
+Timestamp coherence ............... VALID   (2 events)
+
+RESULT: VERIFICATION PASSED (with warnings)
+exit code: 0

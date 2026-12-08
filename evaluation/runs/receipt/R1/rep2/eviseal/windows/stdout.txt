@@ -1,0 +1,1 @@
+Invalid receipt (T3): The receipt cannot be trusted: its signature does not match its contents under the pinned receiver key.

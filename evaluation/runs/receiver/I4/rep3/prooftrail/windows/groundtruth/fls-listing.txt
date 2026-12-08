@@ -1,0 +1,10 @@
+d/d 11:	lost+found
+r/r 12:	Canopus-X4.txt
+r/r 12:	Canopus-hard-link-X4.txt
+r/r 13:	.hidden-X4.txt
+r/r 14:	Mintaka-X4.txt
+l/l 15:	Mintaka-symbolic-link-X4.txt
+d/d 32641:	Lyra-dir-X4
+r/r 32642:	Lyra-dir-X4/Vega-FileInDir-X4
+l/l 16:	Lyra-sym-linkToDir-X4
+V/V 81601:	$OrphanFiles

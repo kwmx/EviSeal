@@ -1,0 +1,13 @@
+{
+  "id": "H8",
+  "stage": "receiver",
+  "group": "integrity",
+  "condition": "A custody event removed from the middle of the log",
+  "base": "build_n1 with at least five custody events",
+  "mutation": "Remove one event that is neither the first nor the last. Keep every remaining event and signature unchanged.",
+  "seed": "24527ca8599337ecb69a5b8e9066b7b61ed4a7bac6e25b1460a526ca4eaa0951",
+  "sibling": "C2",
+  "expected": "Reject",
+  "requirements": "RQ4 RQ11",
+  "reason": "C2"
+}

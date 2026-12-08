@@ -15,3 +15,7 @@
 *.jpg  binary
 *.pdf  binary
 *.sqlite binary
+
+# The sealed H1 to H8 set, stored byte for byte so SEAL.json keeps its published
+# digest (#23) and each spec keeps the hash SEAL.json gives it.
+evaluation/heldout/** -text

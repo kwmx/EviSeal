@@ -1,0 +1,24 @@
+$ pt-verify P1.zip --pubkey vault/keys/examiner-01.pub.pem --ledger-checkpoint 8:84c9cb9a8cd812f0a5fd29ceb72e411972c99899a343eba3f2469817628b7eb8
+ProofTrail Independent Verification  (protocol prooftrail/1)
+
+Package ..... P1.zip
+Fingerprint . 1820ae2d6276b1dbb0160b42a373231168ba508656c3675d0271bed85a2b6b6c
+
+Package structure ................. VALID   (13 files, 18014 bytes)
+Package manifest signature ........ VALID   (ed25519, key examiner-01, fingerprint 832b19d54eda49fa…)
+Manifest file digests ............. VALID   (11/11 files)
+Integrity certificate signature ... VALID   (ed25519, key examiner-01)
+Exhibit digests (SHA-256) ......... VALID   (1/1)
+Exhibit digests (SHA3-256) ........ VALID   (1/1)
+Exhibit digests (MD5/SHA-1, info) . VALID   (reported, never relied on)
+Custody chain ..................... VALID   (seq 1–2, head 66af96cee8cb57a3…)
+Event signatures .................. VALID   (2/2 signed events valid, 0 unsigned)
+Authorization scope ............... VALID   (no authorizations recorded (not enforced))
+Merkle batch roots ................ VALID   (1/1 batches)
+Inclusion proofs .................. VALID   (2/2)
+Ledger chain ...................... WARNING (7 entries, 1/1 batches anchored)
+    - checkpoint entry 8 is beyond the package's ledger excerpt (7 entries); cannot confirm
+Timestamp coherence ............... VALID   (2 events)
+
+RESULT: VERIFICATION PASSED (with warnings)
+exit code: 0

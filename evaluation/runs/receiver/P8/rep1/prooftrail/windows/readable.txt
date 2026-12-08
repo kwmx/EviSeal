@@ -1,0 +1,31 @@
+$ pt-verify P8.zip --pubkey vault/keys/examiner-01.pub.pem
+ProofTrail Independent Verification  (protocol prooftrail/1)
+
+Package ..... P8.zip
+Fingerprint . 25b024a84e340e2908192d68a80b6bdb56479aa3811c25076eda186760eb6f90
+
+Package structure ................. VALID   (13 files, 15415 bytes)
+Package manifest signature ........ VALID   (ed25519, key examiner-01, fingerprint 832b19d54eda49fa…)
+Manifest file digests ............. FAILED  (10/11 files)
+    - exhibits/PT-000001_exhibit.bin: SHA-256 mismatch (manifest 2bce1ba628720664…, computed e16b3137c86a94d0…)
+    - exhibits/PT-000001_exhibit.bin: SHA3-256 mismatch (manifest ba7f1834cddbba9f…, computed 999bd59a6e6932c3…)
+Integrity certificate signature ... VALID   (ed25519, key examiner-01)
+Exhibit digests (SHA-256) ......... FAILED  (0/1)
+    - PT-000001 (ev-2bce1ba628720664): SHA-256 mismatch (certificate 2bce1ba628720664…, computed e16b3137c86a94d0…)
+    - PT-000001 (ev-2bce1ba628720664): evidence id does not match content SHA-256
+    - PT-000001 (ev-2bce1ba628720664): SHA-256 differs from the intake/derive custody event
+Exhibit digests (SHA3-256) ........ FAILED  (0/1)
+    - PT-000001 (ev-2bce1ba628720664): SHA3-256 mismatch (certificate ba7f1834cddbba9f…, computed 999bd59a6e6932c3…)
+Exhibit digests (MD5/SHA-1, info) . WARNING (reported, never relied on)
+    - PT-000001 (ev-2bce1ba628720664): MD5 mismatch (legacy digest, not relied on)
+    - PT-000001 (ev-2bce1ba628720664): SHA-1 mismatch (legacy digest, not relied on)
+Custody chain ..................... VALID   (seq 1–2, head b9f309c706d9ead5…)
+Event signatures .................. VALID   (2/2 signed events valid, 0 unsigned)
+Authorization scope ............... VALID   (no authorizations recorded (not enforced))
+Merkle batch roots ................ VALID   (1/1 batches)
+Inclusion proofs .................. VALID   (2/2)
+Ledger chain ...................... VALID   (1 entries, 1/1 batches anchored)
+Timestamp coherence ............... VALID   (2 events)
+
+RESULT: VERIFICATION FAILED
+exit code: 1

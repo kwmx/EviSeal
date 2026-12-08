@@ -1,0 +1,32 @@
+{
+  "build": {
+    "exhibit_bytes": 67108864,
+    "offset": 33554432,
+    "seed_use": "Seed use is our choice, fixed before the run: the specs give each variant a seed but not how to turn it into bytes or choices. H1 and H2 take their exhibit bytes from fixtures/synthetic.py with the seed as the file name. H3 picks its file and directory, and H8 the entry it removes, by the seed read as a hexadecimal number. H4 to H7 do not use their seed."
+  },
+  "command": "verify",
+  "decision": "Reject",
+  "expected": "Reject",
+  "host": "windows",
+  "image": {
+    "commit": "8b27f7a71f898bee321c9663f15657d7b1d2d581",
+    "image": "eviseal-eval:latest",
+    "image_id": "sha256:8ec71e3d504e79320282c30cbd5a3ac456a0bd34d4a2034a459bc884129e34e0",
+    "source": "a4-build-freeze"
+  },
+  "reasons": [
+    "T1"
+  ],
+  "rep": 3,
+  "scenario": "H2",
+  "scripts_changes": [],
+  "scripts_commit": "f41d03414c862317a1ac3c25232820c60057dfce",
+  "scripts_dirty": false,
+  "seal_sha256": "a044117a684a5130a0c358b95b79ebd8d7512dcb5609f981380196baacdf9168",
+  "sibling": "T1",
+  "spec_reason": "T1",
+  "spec_stage": "receiver",
+  "stage": "heldout",
+  "status": "ran",
+  "tool": "eviseal"
+}

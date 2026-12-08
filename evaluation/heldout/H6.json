@@ -1,0 +1,13 @@
+{
+  "id": "H6",
+  "stage": "receiver",
+  "group": "freshness",
+  "condition": "Only checkpoint is one second older than the local maximum age",
+  "base": "build_n1 with one valid external checkpoint and a fixed verification clock",
+  "mutation": "Set the verification time to checkpoint time + max_checkpoint_age + 1 second. No other checkpoint is supplied.",
+  "seed": "c9ce3ecbd9bdf3d195babef9761764a47442c16823bf97d05e68ebcdc2e205b3",
+  "sibling": "F1",
+  "expected": "Hold",
+  "requirements": "RQ6",
+  "reason": "F1"
+}

@@ -1,0 +1,23 @@
+{
+  "input_bytes": 1024,
+  "zip_bytes": 10021,
+  "zip_overhead_bytes": 8997,
+  "items": 1,
+  "phases": {
+    "acquire": {
+      "exit_code": 0,
+      "wall_s": 0.579504663,
+      "max_rss_kb": 137264
+    },
+    "export": {
+      "exit_code": 0,
+      "wall_s": 0.58738682,
+      "max_rss_kb": 137084
+    },
+    "verify": {
+      "exit_code": 0,
+      "wall_s": 0.007263748,
+      "max_rss_kb": 4608
+    }
+  }
+}
