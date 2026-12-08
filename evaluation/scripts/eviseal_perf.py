@@ -20,11 +20,18 @@ The phases, as A4 section 5.4 lists them, each timed apart, setup excluded:
 The intake phases time the functions register_item runs, not its database
 writes or upload staging. ZIP overhead is the ZIP's bytes minus the input's.
 
+The work files (N1, the exported ZIP, the receiver files and the store) are in
+a temporary folder inside the container, as prooftrail_perf.sh keeps
+ProofTrail's, so both tools read and write under the same conditions (A4
+section 5.2, #75). Export and verify are measured that way. Only
+measure.json and the CLI's output go to OUT.
+
 Owner: Saeed Alzahrani (@salza93), task SAE-8
 Design: A4 sections 5.3 and 5.4, Appendix B.5 (PF), issue #46
 """
 
 import sys
+import tempfile
 import time
 import zipfile
 from collections.abc import Callable
@@ -112,8 +119,14 @@ def main() -> None:
     """Time every phase for one input and write measure.json."""
     source, out = Path(sys.argv[1]), Path(sys.argv[2])
     out.mkdir(parents=True, exist_ok=True)
-    work = out / "work"
-    work.mkdir()
+    # The work files stay inside the container, as prooftrail_perf.sh's do, not
+    # on the /out bind mount (A4 section 5.2, #75).
+    with tempfile.TemporaryDirectory(prefix="eviseal-perf-") as temporary:
+        measure(source, out, Path(temporary))
+
+
+def measure(source: Path, out: Path, work: Path) -> None:
+    """Time every phase with the work files in ``work``; write measure.json to ``out``."""
     data = source.read_bytes()
     phases: dict[str, Any] = {}
 
