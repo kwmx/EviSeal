@@ -4,7 +4,7 @@ This guide starts the eviSeal pilot on your own computer and walks you through a
 
 ## What you need
 
-- Docker Desktop (Windows, macOS) or Docker Engine (Linux), running.
+- Docker Desktop (Windows, macOS) or Docker Engine (Linux), running. Without Docker, see [Without Docker](#without-docker) for a smaller demo.
 - Python 3.12 or later, and Git.
 - The project set up as in [docs/setup.md](setup.md), steps 1 to 3 of "First-time setup", with the virtual environment active.
 - An internet connection the first time, to download a 2.2 MB test image from NIST.
@@ -58,7 +58,7 @@ Each step names who to sign in as. Everything you do is signed into the case's c
 
 ## 4. See the files inside an image
 
-The **Evidence** screen only says whether an image was indexed. To see the files eviSeal listed inside each one, run:
+The **Evidence** screen shows whether an image was indexed, and an image's item page adds its profile, the number of files listed and the Merkle root of the file list. The files themselves aren't shown to users in the pilot (`docs/decisions.md`, D12). To see the files eviSeal listed inside each image, run:
 
 ```bash
 python scripts/show_inventory.py
@@ -95,6 +95,46 @@ docker compose down -v
 ```
 
 Then run `python scripts/demo_setup.py` again. It makes new accounts with new passwords.
+
+## Without Docker
+
+Without Docker you can still run a smaller demo: the same accounts and case, on a local SQLite database. It differs from the full demo in three ways:
+
+- No test images are registered for you. You register files by hand.
+- An ext4 image is indexed only if The Sleuth Kit (`fls`, `icat`, `istat`) and e2fsprogs (`debugfs`) are installed and on your PATH, for example on Linux or in WSL. Without them, eviSeal still stores and certifies the image but marks it **Not indexed**.
+- `scripts/show_inventory.py` reads through the Docker stack, so it doesn't work here.
+
+To run it:
+
+1. Create the server's signing keys and set the three key settings, as "Creating the server's signing keys" in [setup.md](setup.md) describes. In PowerShell, set the settings as that page shows.
+2. Create the accounts and the case:
+
+   ```bash
+   python scripts/demo_setup.py --local
+   ```
+
+   The passwords go to `var/demo/accounts-local.md`.
+3. In the same terminal, so the backend has the key settings, start it:
+
+   ```bash
+   eviseal-server serve
+   ```
+
+4. In a second terminal, with the virtual environment active, start the web app:
+
+   ```bash
+   streamlit run src/eviseal/frontend/app.py
+   ```
+
+5. Open http://localhost:8501 and follow step 3 above, using the passwords from `var/demo/accounts-local.md`. The evidence list starts empty, so register a file first.
+
+To get a test image without Docker, download DFR-15 and extract its partition with `fixtures/dfr15.py`, as [fixtures/README.md](../fixtures/README.md) explains. This works on any system. Building `synthetic-8mib.ext4` or `try-me.ext4` needs `mkfs.ext4`, so it only works on Linux or in WSL:
+
+```bash
+python scripts/try_me_image.py var/demo/images
+```
+
+To start over, stop both programs, delete `var/eviseal.db`, `var/demo/accounts-local.md` and the `evidence`, `uploads`, `indexing`, `handoff` and `checkpoints` folders under `var`, then run step 2 again. Keep `var/keys`.
 
 ## If something goes wrong
 

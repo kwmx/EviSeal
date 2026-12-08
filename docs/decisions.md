@@ -87,3 +87,11 @@ Date: 6 December 2026. Decided by: Faisal, in FAI-0.
 The backend supports SQLite, PostgreSQL 17 and MySQL 8.4 through `EVISEAL_DATABASE_URL`. CI applies the migrations and runs every database test on each. Compose stays on PostgreSQL, with no MySQL profile. Shared column types in `server/db/base.py` hide MySQL's differences: the `utf8mb4_0900_bin` collation for IDs, `DATETIME(6)` for timestamps and `LONGTEXT` for large JSON. Server connections use `READ COMMITTED`, and MySQL connections set a strict `sql_mode` and refuse a database that is not utf8mb4.
 
 Why: SQLite-only CI passed a `VARCHAR(255)` column that PostgreSQL would reject for longer IDs (found reviewing #16), and the team may host on MySQL. On MySQL the code also misbehaved without raising any error: IDs matched regardless of case, timestamps lost their microseconds, the sign-in lock check read stale data, and accounts locked one wrong password early. SQLite cannot show differences like these, so each database gets its own CI job.
+
+## D12. Users see an image's file count and root, not its file list
+
+Date: 8 December 2026. Decided by: Faisal, with Adel (#81).
+
+In the pilot, the evidence list shows each image's coverage, and its item page shows the profile, the number of files listed and the Merkle root, all from the signed intake certificate. The file list itself is the signed inventory, with every path, size and hash. Neither the web app nor the API shows it. An operator with Docker access can print it with `scripts/show_inventory.py`. Showing the list to users is Semester 2 work. It would go only to someone with an approved access grant on that item version, checked with `approvals.verify_grant`, and each view would be logged in the custody log.
+
+Why: file names inside an image are evidence content. Everyone on a case's team can list its items, and seeing an item in a list never grants access to its content (`docs/security.md`). The certificate's count and root describe what intake measured without revealing a single name. An operator who can run commands in the backend container already controls the server, as with the admin commands, so the script grants no new access.
