@@ -17,7 +17,6 @@ import pytest
 from sqlalchemy import make_url
 
 from eviseal.core.clock import FixedClock
-from eviseal.core.keys import KeyRole, create_key_files
 from eviseal.core.records import Role
 from eviseal.server.config import Settings
 from eviseal.server.db.base import Base
@@ -25,9 +24,7 @@ from eviseal.server.db.session import Database
 from eviseal.server.services import cases, identity
 from eviseal.server.services.context import Actor, RequestContext
 from support.accounts import TEST_PASSWORD, CreateUser
-
-# Test-only passphrase for the session's server keys.
-SERVER_KEY_PASSPHRASE = b"server test key passphrase"
+from support.server import server_settings_for, write_server_keys
 
 
 @pytest.fixture(scope="session")
@@ -36,33 +33,13 @@ def server_key_files(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
     Created once per test run; key generation is the slow part.
     """
-    folder = tmp_path_factory.mktemp("keys")
-    (folder / "passphrase").write_bytes(SERVER_KEY_PASSPHRASE + b"\n")
-    for role in (KeyRole.SYSTEM, KeyRole.CHECKPOINT):
-        create_key_files(
-            f"{role}-test",
-            role,
-            folder / f"{role}.key",
-            folder / f"{role}.pub.json",
-            SERVER_KEY_PASSPHRASE,
-        )
-    return folder
+    return write_server_keys(tmp_path_factory.mktemp("keys"))
 
 
 @pytest.fixture
 def server_settings(tmp_path: Path, database_url: str, server_key_files: Path) -> Settings:
     """Settings with an empty test database, test keys, a low scrypt cost and short limits."""
-    return Settings(
-        database_url=database_url,
-        data_dir=tmp_path / "data",
-        system_key_file=server_key_files / "system.key",
-        checkpoint_key_file=server_key_files / "checkpoint.key",
-        key_passphrase_file=server_key_files / "passphrase",
-        password_hash_cost=10,
-        session_ttl_seconds=3600,
-        login_max_failures=3,
-        login_lockout_seconds=600,
-    )
+    return server_settings_for(tmp_path / "data", database_url, server_key_files)
 
 
 @pytest.fixture

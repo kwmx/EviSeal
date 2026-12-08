@@ -21,6 +21,9 @@ CLI call reads:
                          it, and the clock time of the run
     eviseal check-receipt  the receipt, the ZIP, the report and the receiver's
                          public key (R0 to R3)
+    export               A3, the sender case: only the grant's action, access.
+                         eviseal_export.py sets up the server and tries the
+                         export through the real export service at run time.
 
 X1 and X2 need a first run in the store. It runs here through run_verify, as
 in the tests, and only the second run is measured. The image scenarios claim
@@ -95,7 +98,6 @@ MAX_AGE: Final = 86_400
 ROWS: Final = {row.path: row for row in DFR15_ROWS}
 # Scenarios with no eviSeal input, and why (A4 section 5.2: listed, not scored).
 UNSUPPORTED: Final = {
-    "A3": "sender stage: no scenario test; the release check runs in the server's export flow",
     "P2b": "Not run for the pilot (#41): no format proves supersession",
     "P6": "Not run for the pilot (#30): every listed member is inside the ZIP",
 }
@@ -606,6 +608,13 @@ def write_receipt(folder: Path, scenario: str, case: ReceiptCase) -> None:
     (folder / "inputs.json").write_text(json.dumps(record, indent=2), encoding="utf-8")
 
 
+def write_export(folder: Path, scenario: str) -> None:
+    """Write inputs.json for A3: an export tried with an access-only grant."""
+    folder.mkdir(parents=True)
+    record = {"scenario": scenario, "command": "export", "action": GrantAction.ACCESS.value}
+    (folder / "inputs.json").write_text(json.dumps(record, indent=2), encoding="utf-8")
+
+
 def build_all(out: Path, key: KeyMaker, dfr15: Path | None) -> dict[str, str]:
     """Write every scenario's inputs under ``out``; return the scenarios with none."""
     unsupported = dict(UNSUPPORTED)
@@ -624,6 +633,7 @@ def build_all(out: Path, key: KeyMaker, dfr15: Path | None) -> dict[str, str]:
     for scenario in ("R0", "R1", "R2", "R3"):
         folder = out / scenario
         write_receipt(folder, scenario, receipt(folder, scenario))
+    write_export(out / "A3", "A3")
     return unsupported
 
 

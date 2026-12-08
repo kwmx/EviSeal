@@ -32,6 +32,11 @@ Each ratio states its timing scope (SCOPE, as agreed on #46): verify is like
 for like, while intake and export compare eviSeal's function time with
 ProofTrail's CLI time.
 
+A table lists the twelve scenarios A4 Appendix B.3 made from A3's ten
+mismatches (A3_CONDITIONS): for eviSeal and each ProofTrail reader, which ran
+and whether each matched its expected label, with the reason for any that did
+not run (#76).
+
 Owner: Saeed Alzahrani (@salza93), task SAE-8
 Design: A4 sections 5.2 to 5.4 and Appendix B.4, issue #46
 """
@@ -62,6 +67,30 @@ READERS_NOTE: Final = (
     "A3's output shows: pt-verify counts them as unsigned and still marks Event "
     "signatures VALID, and every second export of a case carries one (#46)."
 )
+# A4 Appendix B.3: A3's ten mismatches as 12 of the 51 scenarios (#76).
+A3_CONDITIONS: Final = (
+    "P1",
+    "P2a",
+    "P2b",
+    "P3",
+    "P4",
+    "P5",
+    "P6",
+    "A1",
+    "A2",
+    "A4",
+    "I1a",
+    "I1b",
+)
+CONDITION_COLUMNS: Final = {
+    "eviSeal": "eviSeal",
+    "B0": "ProofTrail B0",
+    "B1": "ProofTrail B1",
+    "B2": "ProofTrail B2",
+}
+# Run statuses of a scenario a tool did not run on purpose; the run gives the reason.
+NOT_RUN_STATUSES: Final = {"no input", "unsupported", "not run"}
+NOT_RUN: Final = "Not run"
 # What each timed ratio compares (#46).
 SCOPE: Final = {
     "verify": "like for like: both are CLI runs",
@@ -89,6 +118,9 @@ def eviseal_decision(run: dict[str, Any], measure: dict[str, Any]) -> tuple[str 
     """EviSeal's decision for one run, or None with the reason it has none."""
     if run.get("status") != "ran":
         return None, str(run.get("status"))
+    if run["stage"] == "sender":  # A3: the outcome eviseal_export.py recorded
+        outcome = measure.get("outcome")
+        return (outcome, "ran") if outcome in SCORED_STATUSES_SENDER else (None, "export error")
     code = measure.get("exit_code")
     table = RECEIPT_BY_EXIT if run["stage"] == "receipt" else DECISION_BY_EXIT
     if code in table:
@@ -159,6 +191,8 @@ def collect(host: str) -> dict[str, Any]:
                 {"stage": run["stage"], "expected": run["expected"], "runs": {}},
             )
             entry["runs"][run["rep"]] = decision if decision is not None else status
+            if decision is None and run.get("reason"):
+                entry.setdefault("reasons", {})[status] = str(run["reason"])
         if run.get("status") == "ran" and measure.get("step") == "verify":
             timings[run["scenario"]][run["tool"]].append(float(measure["wall_s"]))
             if measure.get("max_rss_kb") is not None:
@@ -230,6 +264,61 @@ def score(
         if expected == "Hold" and result == "Reject":
             bucket["held_cases_rejected"].append(scenario)
     return table
+
+
+def a3_conditions(
+    decisions: dict[tuple[str, str], dict[str, Any]], expected: dict[str, str]
+) -> list[dict[str, Any]]:
+    """The twelve A3-condition scenarios: per tool or reader, what ran and if it matched."""
+    table = []
+    for scenario in A3_CONDITIONS:
+        row: dict[str, Any] = {"scenario": scenario, "expected": expected.get(scenario)}
+        for name in CONDITION_COLUMNS:
+            entry = decisions.get((scenario, name))
+            if entry is None:
+                row[name] = {"result": NOT_RUN, "matched": None, "reason": "no run recorded"}
+                continue
+            result = scenario_result(entry["runs"])
+            reason = entry.get("reasons", {}).get(result)
+            if result in SCORED_STATUSES or result == VARIES:
+                label = EXPECTED_AS_DECISION.get(entry["expected"], entry["expected"])
+                row[name] = {"result": result, "matched": result == label, "reason": None}
+            elif result in NOT_RUN_STATUSES:
+                row[name] = {"result": NOT_RUN, "matched": None, "reason": reason or result}
+            else:  # ran without a decision: an early stop or a setup failure
+                row[name] = {"result": result, "matched": None, "reason": reason}
+        table.append(row)
+    return table
+
+
+def condition_lines(conditions: list[dict[str, Any]]) -> list[str]:
+    """The A3-condition table as Markdown."""
+    out = [
+        "## The twelve A3-condition scenarios (A4 Appendix B.3)",
+        "",
+        "Which ones ran, and whether each matched its expected label.",
+        "",
+        "| Scenario | Expected | " + " | ".join(CONDITION_COLUMNS.values()) + " |",
+        "| --- | --- |" + " --- |" * len(CONDITION_COLUMNS),
+    ]
+    for row in conditions:
+        cells = []
+        for name in CONDITION_COLUMNS:
+            cell = row[name]
+            if cell["matched"] is not None:
+                cells.append(f"{cell['result']}, {'matched' if cell['matched'] else 'not matched'}")
+            elif cell["reason"]:
+                cells.append(f"{cell['result']}: {cell['reason']}")
+            else:
+                cells.append(cell["result"])
+        out.append(f"| {row['scenario']} | {row['expected']} | " + " | ".join(cells) + " |")
+    out.append("")
+    for name, title in CONDITION_COLUMNS.items():
+        ran = [row for row in conditions if row[name]["matched"] is not None]
+        matched = sum(1 for row in ran if row[name]["matched"])
+        out.append(f"- {title}: {len(ran)} of {len(conditions)} ran, {matched} matched their label")
+    out.append("")
+    return out
 
 
 def timing_summary(collected: dict[str, Any]) -> dict[str, Any]:
@@ -328,7 +417,13 @@ def perf_checks(perf: dict[str, Any]) -> list[str]:
     return lines
 
 
-def markdown(host: str, table: dict[str, Any], timing: dict[str, Any], perf: dict[str, Any]) -> str:
+def markdown(
+    host: str,
+    table: dict[str, Any],
+    conditions: list[dict[str, Any]],
+    timing: dict[str, Any],
+    perf: dict[str, Any],
+) -> str:
     """The summary as Markdown for the report."""
     out = [f"# SAE-8 paired runs: {host}", "", READERS_NOTE, ""]
     for stage, tools in sorted(table.items()):
@@ -371,6 +466,7 @@ def markdown(host: str, table: dict[str, Any], timing: dict[str, Any], perf: dic
             if details:
                 out.append(f"- {name}: " + "; ".join(details))
         out.append("")
+    out += condition_lines(conditions)
     out += ["## Verify time and memory", ""]
     medians = timing["verify_median_s"]
     if timing["verify_ratio"] is not None:
@@ -394,12 +490,16 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     parser.add_argument("--host", default="windows")
     host = parser.parse_args().host
-    groups = {row["id"]: row["group"] for row in rows(SCENARIOS_CSV)}
+    catalogue = rows(SCENARIOS_CSV)
+    groups = {row["id"]: row["group"] for row in catalogue}
     collected = collect(host)
     table = score(collected["decisions"], groups)
+    conditions = a3_conditions(
+        collected["decisions"], {row["id"]: row["expected"] for row in catalogue}
+    )
     timing = timing_summary(collected)
     perf = perf_summary(host)
-    text = markdown(host, table, timing, perf)
+    text = markdown(host, table, conditions, timing, perf)
     (RUNS / f"summary-{host}.md").write_text(text, encoding="utf-8", newline="\n")
     write_json(
         RUNS / f"summary-{host}.json",
@@ -412,6 +512,7 @@ def main() -> None:
                 }
                 for stage, tools in table.items()
             },
+            "a3_conditions": conditions,
             "timing": timing,
             "performance": perf,
         },

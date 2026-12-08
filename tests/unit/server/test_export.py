@@ -52,6 +52,7 @@ from support.accounts import CreateUser
 from support.evidence import store_signed_item
 from support.grants import approved_grant
 from support.scenarios import expected_outcome
+from support.server import released_files
 
 CASE = "case-001"
 ITEM = "item-001"
@@ -155,18 +156,6 @@ def run_export(
 def log_of(database: Database) -> list[CustodyEntry]:
     with database.scope() as session:
         return custody_log.case_log(session, CASE)
-
-
-def released_files(settings: Settings) -> list[Path]:
-    """Every file an export could have written: ZIPs, handoff copies and checkpoints."""
-    folders = (settings.evidence_dir / "exports", settings.handoff_dir, settings.checkpoint_dir)
-    return [
-        path
-        for folder in folders
-        if folder.exists()
-        for path in folder.rglob("*")
-        if path.is_file()
-    ]
 
 
 def assert_nothing_released(database: Database, settings: Settings) -> None:

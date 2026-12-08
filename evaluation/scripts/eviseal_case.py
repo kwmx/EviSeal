@@ -4,12 +4,13 @@
 
 Runs inside the eviSeal evaluation image. INPUTS is a scenario folder from
 eviseal_inputs.py; its inputs.json names the files and the command, eviseal
-verify or eviseal check-receipt. OUT receives:
+verify or eviseal check-receipt, or export for A3 (eviseal_export.py). OUT
+receives:
 
     measure.json  exit code, wall seconds, peak memory in KiB, the clock time
     stdout.txt, stderr.txt  the CLI's output
     report.json   the report a verify run published, when it published one
-    archive.json  the ZIP's SHA-256 and size
+    archive.json  the ZIP's SHA-256 and size (not for export, which reads none)
 
 The inputs are copied first, since a verify run writes to its store. Only the
 CLI call is timed. For verify, faketime sets the clock to the run time the
@@ -105,6 +106,10 @@ def published_report(store: Path) -> Path | None:
 
 def run_case(run: Path, inputs: dict[str, Any], out: Path) -> dict[str, Any]:
     """Run the CLI command inputs.json names on the files in ``run``."""
+    if inputs["command"] == "export":
+        from eviseal_export import attempt_export  # needs the server extra and tests/
+
+        return attempt_export(run / "export", inputs["action"])
     if inputs["command"] == "check-receipt":
         command = [
             "eviseal",
@@ -141,6 +146,8 @@ def main() -> None:
         run = Path(temporary) / "run"
         shutil.copytree(source, run)
         write_json(out / "measure.json", run_case(run, inputs, out))
+        if "archive" not in inputs:
+            return
         archive = run / inputs["archive"]
         write_json(
             out / "archive.json",
