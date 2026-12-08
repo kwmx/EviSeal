@@ -66,4 +66,8 @@ Start with [docs/README.md](docs/README.md). New team members should read the ar
 
 ## Status
 
-This is the repository base. The infrastructure runs, and the shared record formats are drafted. Most functions are typed stubs that raise `NotBuiltError` and name the task that will build them; `git grep NotBuiltError` lists what is left. [docs/plan.md](docs/plan.md) has the tasks, owners and dates.
+The pilot build is complete. Every task in [docs/plan.md](docs/plan.md) is merged, and no stub that raises `NotBuiltError` is left. CI runs the tests on Linux and Windows, and the database tests on SQLite, PostgreSQL 17 and MySQL 8.4.
+
+Each of the 51 A4 scenarios has a marked test. Two are reported as Not run, each with its reason: P2b, because no record format proves that one transfer replaced another (#41), and P6, because every pilot package carries its exhibits inside the ZIP (#30).
+
+Next come the build freeze, the paired runs against ProofTrail, the blinded H1 to H8 batch and the Fedora repeat. [docs/plan.md](docs/plan.md) has the dates. To try the pilot, see [docs/demo.md](docs/demo.md).
