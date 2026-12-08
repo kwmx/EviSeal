@@ -75,7 +75,8 @@ The expected outcomes were fixed before testing, following NIST CFTT practice (A
 | ZIP screening | S1 to S3 | Saeed |
 | Freshness | P1, P2a, P2b, P3, F0 to F5 | Saeed |
 | Transfer context | P4 to P8 | Saeed |
-| Approvals | A1 to A7, A3r | Saeed, with fixtures from Faisal |
+| Approvals | A1, A2, A4 to A7, A3r | Saeed, with fixtures from Faisal |
+| Sender export | A3 | Faisal, in `tests/unit/server/test_export.py` because it needs the export service |
 | Image claims | N3, I1a, I1b, I2 to I4 | Adel |
 | Receipts | R0 to R3 | Faisal |
 | Retries | X1, X2 | Saeed |

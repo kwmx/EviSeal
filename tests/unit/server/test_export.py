@@ -51,6 +51,7 @@ from eviseal.server.storage.evidence_store import open_evidence_store
 from support.accounts import CreateUser
 from support.evidence import store_signed_item
 from support.grants import approved_grant
+from support.scenarios import expected_outcome
 
 CASE = "case-001"
 ITEM = "item-001"
@@ -302,7 +303,13 @@ def test_several_items_travel_in_one_zip(
 # --- Refusals -----------------------------------------------------------------
 
 
-@pytest.mark.parametrize("action", ["access", "download"])
+# A3 is A4's one sender scenario: an export with an access-only grant. It needs
+# the server's export service, so its scenario test lives here rather than in
+# tests/scenarios. The download case is the same refusal, tested but not scored.
+@pytest.mark.parametrize(
+    "action",
+    [pytest.param("access", marks=pytest.mark.scenario("A3")), "download"],
+)
 def test_a3_an_access_or_download_grant_never_exports(
     database: Database,
     server_settings: Settings,
@@ -314,13 +321,19 @@ def test_a3_an_access_or_download_grant_never_exports(
     approval_id = grant(database, server_settings, fixed_clock, action=action)
     entries = len(log_of(database))
 
-    with pytest.raises(AuthorizationError):
+    try:
         run_export(
             database,
             server_settings,
             act_as("investigator.one"),
             [export.ExportItem(item_id=ITEM, version=1, approval_id=approval_id)],
         )
+    except AuthorizationError:
+        refused = True
+    else:
+        refused = False
+    blocked = refused and not released_files(server_settings)
+    assert ("Release blocked" if blocked else "Released") == expected_outcome("A3")
 
     assert_nothing_released(database, server_settings)
     log = log_of(database)
