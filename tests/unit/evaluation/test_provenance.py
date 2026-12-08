@@ -40,12 +40,12 @@ def checkout(tmp_path: Path) -> Path:
     git(repo, "config", "user.name", "Test")
     git(repo, "add", ".")
     git(repo, "commit", "--quiet", "-m", "scripts")
-    local_changes.cache_clear()
+    common._status_at_start.cache_clear()
     return repo
 
 
 def changes_now(repo: Path) -> tuple[str, ...]:
-    local_changes.cache_clear()
+    common._status_at_start.cache_clear()
     return local_changes(repo)
 
 
@@ -101,3 +101,22 @@ def test_run_json_records_the_scripts_and_their_state(
     assert record["scripts_commit"] == "c0ffee"
     assert record["scripts_dirty"] is bool(changes)
     assert record["scripts_changes"] == list(changes)
+
+
+def test_untracked_files_count_even_if_git_is_told_to_hide_them(checkout: Path) -> None:
+    git(checkout, "config", "status.showUntrackedFiles", "no")
+    (checkout / "evaluation" / "scripts" / "new_reader.py").write_text("print('new')\n")
+    assert "?? evaluation/scripts/new_reader.py" in changes_now(checkout)
+
+
+def test_every_caller_gets_the_state_the_run_started_with(
+    checkout: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # As in a run: require_clean checks the default checkout, keep() asks again later.
+    monkeypatch.setattr(common, "REPO", checkout)
+    script = checkout / "evaluation" / "scripts" / "run_pairs.py"
+    script.write_text("print('edited')\n")
+    require_clean(allow_dirty=True)
+    started = local_changes()
+    script.write_text("print('run')\n")  # the edit is undone mid-run
+    assert local_changes() == local_changes(checkout) == started != ()

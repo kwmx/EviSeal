@@ -93,19 +93,28 @@ def scripts_commit() -> str:
 RESULTS_PATHSPEC: Final = ":(exclude)evaluation/runs"
 
 
-@functools.cache
-def local_changes(repo: Path = REPO) -> tuple[str, ...]:
-    """Uncommitted changes in the checkout, apart from run results.
+def local_changes(repo: Path | None = None) -> tuple[str, ...]:
+    """Uncommitted changes in the checkout (this one by default), apart from run results.
 
     Each entry is a line of ``git status --porcelain``, such as
-    "M  evaluation/scripts/run_pairs.py" or "?? notes.txt". Read once per
-    process, so every run.json of a call records the state it started with.
+    "M  evaluation/scripts/run_pairs.py" or "?? notes.txt". The checkout is
+    read once per process: every caller, with or without ``repo``, gets the
+    state the run started with, so run.json records what require_clean saw.
     """
-    listing = run(["git", "-C", repo, "status", "--porcelain", "--", ".", RESULTS_PATHSPEC])
+    return _status_at_start((REPO if repo is None else repo).resolve())
+
+
+@functools.cache
+def _status_at_start(repo: Path) -> tuple[str, ...]:
+    """Read the status of one resolved checkout path once, and keep it."""
+    # Untracked files are listed explicitly: a status.showUntrackedFiles=no
+    # setting would otherwise hide a new script from the check.
+    command = ["git", "-C", repo, "status", "--porcelain", "--untracked-files=all"]
+    listing = run([*command, "--", ".", RESULTS_PATHSPEC])
     return tuple(line for line in listing.stdout.splitlines() if line.strip())
 
 
-def require_clean(allow_dirty: bool, repo: Path = REPO) -> None:
+def require_clean(allow_dirty: bool, repo: Path | None = None) -> None:
     """Stop a run that could not be traced to scripts_commit, unless it is a practice run.
 
     Raises:
