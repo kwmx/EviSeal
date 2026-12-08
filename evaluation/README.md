@@ -67,13 +67,15 @@ The image scenarios (N3, I1a, I1b, I2 to I4) and the DFR-15 PF input need the DF
 
    `replay` compares each result with the Windows run: the decision, and the ZIP's SHA-256.
 
+Every `run.json` records `scripts_commit`, the commit of the checkout that made the run, and `scripts_dirty`, whether that checkout had uncommitted changes outside `runs/`. `scripts_changes` lists them. `run_pairs.py`, `perf_pairs.py` and `fedora_bundle.py replay` stop before running if there are any, and name them. `--allow-dirty` lets a practice run go on, recorded with `scripts_dirty: true`. Never use it for results in the report.
+
 ## Freeze day and run day
 
 A4 section 8 and docs/plan.md planned the build freeze for 10 December and the runs for 11 December. The freeze may come earlier, so these steps follow the tag rather than a date: the freeze day is the day Faisal tags `main`, and the run day comes after it. Faisal records the image digests and tool versions when he tags. The dates come from the tag, and every eviSeal `run.json` records the tag and commit it tested. After the tag, only fixes for failing mandatory scenarios go in.
 
 On the freeze day, after the tag:
 
-1. Check out the tag in a clean checkout: `git fetch --tags`, then `git switch --detach <tag>`. `git status` must show no changes.
+1. Check out the tag in a clean checkout: `git fetch --tags`, then `git switch --detach <tag>`. `git status` must show no changes. The run scripts check this too, and stop if anything outside `runs/` has changed.
 2. Reinstall: `pip install -c requirements/constraints.txt -e ".[server,frontend,dev]"`.
 3. Run `baseline.py` and check that `baseline.json` lists prooftrail 0.2.0, pt-verify 0.2.0 and the `rust:1.100-bookworm` digest. A rebuilt image can get a new ID even when nothing in it changed, so compare image IDs only with records from the same build.
 4. Check that `<work folder>/src/dfr15.dd` is in place.

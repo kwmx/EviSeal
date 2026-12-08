@@ -89,6 +89,40 @@ def scripts_commit() -> str:
     return output(["git", "-C", REPO, "rev-parse", "HEAD"])
 
 
+# Runs write their results here, so results never count as a change to the checkout.
+RESULTS_PATHSPEC: Final = ":(exclude)evaluation/runs"
+
+
+@functools.cache
+def local_changes(repo: Path = REPO) -> tuple[str, ...]:
+    """Uncommitted changes in the checkout, apart from run results.
+
+    Each entry is a line of ``git status --porcelain``, such as
+    "M  evaluation/scripts/run_pairs.py" or "?? notes.txt". Read once per
+    process, so every run.json of a call records the state it started with.
+    """
+    listing = run(["git", "-C", repo, "status", "--porcelain", "--", ".", RESULTS_PATHSPEC])
+    return tuple(line for line in listing.stdout.splitlines() if line.strip())
+
+
+def require_clean(allow_dirty: bool, repo: Path = REPO) -> None:
+    """Stop a run that could not be traced to scripts_commit, unless it is a practice run.
+
+    Raises:
+        SystemExit: If the checkout has uncommitted changes and ``allow_dirty`` is False.
+    """
+    changes = local_changes(repo)
+    if not changes or allow_dirty:
+        return
+    shown = "\n  ".join(changes[:10]) + ("\n  ..." if len(changes) > 10 else "")
+    raise SystemExit(
+        "The checkout has uncommitted changes, so these runs could not be traced to "
+        f"its commit:\n  {shown}\n"
+        "Commit or stash them first. For a practice run that is not for the report, "
+        "pass --allow-dirty; each run.json then records scripts_dirty as true."
+    )
+
+
 def sha256_file(path: Path) -> str:
     """The SHA-256 of a file, read in 1 MiB blocks."""
     digest = hashlib.sha256()

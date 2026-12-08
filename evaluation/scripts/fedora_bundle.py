@@ -35,6 +35,7 @@ from common import (
     attempt,
     read_json,
     remove_tree,
+    require_clean,
     rows,
     sha256_file,
     work_folder,
@@ -200,10 +201,16 @@ def main() -> None:
     replaying = commands.add_parser("replay")
     replaying.add_argument("bundle", type=Path)
     replaying.add_argument("--host", default="fedora")
+    replaying.add_argument(
+        "--allow-dirty",
+        action="store_true",
+        help="replay despite uncommitted changes: practice only, recorded as scripts_dirty",
+    )
     options = parser.parse_args()
     if options.command == "make":
         make(options.rep, options.host)
     else:
+        require_clean(options.allow_dirty)
         replay(options.bundle, options.host)
 
 

@@ -40,9 +40,11 @@ from common import (
     RUNS,
     SCENARIOS_CSV,
     attempt,
+    local_changes,
     output,
     read_json,
     remove_tree,
+    require_clean,
     rows,
     run,
     scripts_commit,
@@ -276,7 +278,8 @@ def keep(out: Path, target: Path, record: dict[str, object]) -> None:
     """Copy the small result files to evaluation/runs/ and write run.json.
 
     run.json also gets the commit of the evaluation scripts that made the run,
-    beside the eviSeal source tag and commit in its image record.
+    beside the eviSeal source tag and commit in its image record, and whether
+    the checkout had uncommitted changes (scripts_dirty, and which ones).
     """
     target.mkdir(parents=True, exist_ok=True)
     for name in SMALL_FILES:
@@ -285,7 +288,13 @@ def keep(out: Path, target: Path, record: dict[str, object]) -> None:
     for name in SMALL_FOLDERS:
         if (out / name).is_dir():
             shutil.copytree(out / name, target / name, dirs_exist_ok=True)
-    write_json(target / "run.json", record | {"scripts_commit": scripts_commit()})
+    changes = local_changes()
+    provenance = {
+        "scripts_commit": scripts_commit(),
+        "scripts_dirty": bool(changes),
+        "scripts_changes": list(changes),
+    }
+    write_json(target / "run.json", record | provenance)
 
 
 def main() -> None:
@@ -296,7 +305,13 @@ def main() -> None:
     parser.add_argument("--first-rep", type=int, default=1)
     parser.add_argument("--host", default="windows", help="label of this host in runs/")
     parser.add_argument("--only", nargs="*", help="scenario IDs to run; default all")
+    parser.add_argument(
+        "--allow-dirty",
+        action="store_true",
+        help="run despite uncommitted changes: practice only, recorded as scripts_dirty",
+    )
     options = parser.parse_args()
+    require_clean(options.allow_dirty)
 
     work = work_folder()
     baseline = read_json(work / "baseline.json")
