@@ -50,11 +50,13 @@ Or run the whole stack in containers after copying `.env.example` to `.env` and 
 docker compose up --build
 ```
 
-For a demo, one script sets up `.env`, the server keys, the stack, four demo accounts and a case with its team, and writes the passwords to `var/demo/accounts.md`:
+For a demo, one script sets up `.env`, the server keys, the stack, four demo accounts, a case with its team and two test images, and writes the passwords to `var/demo/accounts.md`:
 
 ```bash
 python scripts/demo_setup.py
 ```
+
+Then `python scripts/show_inventory.py` lists the files eviSeal found inside each image.
 
 docs/setup.md covers Windows, Fedora and macOS in more detail.
 

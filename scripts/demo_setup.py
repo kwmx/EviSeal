@@ -15,12 +15,21 @@ It creates only what is missing, so running it again is safe:
    officer, a team lead and an investigator.
 6. One case with those three people on its team, and one named recipient
    that may receive the full case log.
+7. Two test images, registered in the case by the seizing officer: the
+   synthetic 8 MiB ext4 image from fixtures/ext4_image.py, and the ext4
+   partition of NIST CFReDS DFR-15, downloaded from NIST and checked against
+   its pinned SHA-256 values. It also builds `var/demo/images/try-me.ext4`
+   (scripts/try_me_image.py) to upload by hand, without registering it.
 
 The usernames and passwords go to `var/demo/accounts.md`, which Git ignores and
 only you can read. They are never printed. A second run keeps the passwords of
-accounts it made before. `--local` runs steps 4 to 6 against a backend started
-outside Docker, on whatever database `EVISEAL_DATABASE_URL` names, and writes
-its accounts to `var/demo/accounts-local.md` instead.
+accounts it made before, and skips an image the case already holds.
+`scripts/show_inventory.py` then prints the files eviSeal listed in each image.
+
+`--no-images` skips step 7, and with it the download. `--local` runs steps 4 to
+6 against a backend started outside Docker, on whatever database
+`EVISEAL_DATABASE_URL` names, and writes its accounts to
+`var/demo/accounts-local.md` instead.
 
 Demo data only. Never use these accounts or this script with real evidence.
 
@@ -29,6 +38,10 @@ Design: docs/setup.md (a demo in one step), docs/architecture.md (admin commands
 """
 
 import argparse
+import bz2
+import hashlib
+import importlib
+import os
 import re
 import secrets
 import shutil
@@ -41,7 +54,7 @@ import urllib.request
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Final
+from typing import Any, BinaryIO, Final
 
 REPO: Final = Path(__file__).resolve().parents[1]
 ENV_FILE: Final = Path(".env")
@@ -60,6 +73,29 @@ HEALTH_URL: Final = "http://127.0.0.1:8000/health"
 FRONTEND_URL: Final = "http://localhost:8501"
 # docker compose exec without a terminal (-T), so a password can be piped in.
 IN_CONTAINER: Final = ("docker", "compose", "exec", "-T", "backend", "eviseal-server")
+API_URL: Final = "http://127.0.0.1:8000"
+IMAGES_DIR: Final = Path("var/demo/images")
+# The image Compose builds for the backend service; it has e2fsprogs and The Sleuth Kit.
+BACKEND_IMAGE: Final = "eviseal-backend"
+SYNTHETIC_IMAGE: Final = Path("fixtures/generated/ext4/synthetic-8mib.ext4")
+TRY_ME_IMAGE: Final = IMAGES_DIR / "try-me.ext4"
+DFR15_PARTITION: Final = IMAGES_DIR / "dfr-15-ext.dd"
+DFR15_ARCHIVE: Final = IMAGES_DIR / "dfr-15-ext.dd.bz2"
+DFR15_URL: Final = "https://cfreds-archive.nist.gov/dfr-images/dfr-15-ext.dd.bz2"
+# The download's size and SHA-256, as A3 recorded them (kwmx/eviSeal-A3,
+# docs/windows-harness.md). fixtures/dfr15.py pins the partition's SHA-256.
+DFR15_ARCHIVE_BYTES: Final = 2_277_791
+DFR15_ARCHIVE_SHA256: Final = "522d8c46e5875d9b18b09d9b932c9f0a2603d92b3902ff9df97859c010097ef1"
+DOWNLOAD_TIMEOUT_SECONDS: Final = 60
+USER_AGENT: Final = "eviseal-demo-setup/1.0"
+COPY_CHUNK: Final = 1024 * 1024
+# The account that registers the images: uploads need a seizing officer on the case.
+IMAGE_OFFICER: Final = "officer.one"
+COVERAGE_WORDS: Final = {
+    "complete": "indexed",
+    "incomplete": "coverage incomplete",
+    "opaque": "not indexed",
+}
 # token_urlsafe(15) gives 20 characters; the backend accepts 12 to 256.
 PASSWORD_BYTES: Final = 15
 BACKEND_WAIT_SECONDS: Final = 180
@@ -398,6 +434,229 @@ def accounts_text(demo: Demo, passwords: dict[str, str | None]) -> str:
 
 
 # ---------------------------------------------------------------------------
+# Step 7: the test images
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class DemoImage:
+    """An image to register in the demo case, and what the officer records about it."""
+
+    path: Path
+    file_name: str
+    details: str
+
+
+def sha256_file(path: Path) -> str:
+    """The SHA-256 of a file, read in chunks."""
+    digest = hashlib.sha256()
+    with path.open("rb") as reader:
+        while chunk := reader.read(COPY_CHUNK):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def in_backend_image(root: Path, mounts: Sequence[tuple[str, str]], command: str) -> list[str]:
+    """A ``docker run`` of the backend image with folders of ``root`` mounted, offline.
+
+    It runs as root so it can write to the mounts, and on Linux gives what it
+    wrote back to this user, who could not delete it otherwise.
+    """
+    volumes = [part for local, inside in mounts for part in ("-v", f"{root / local}:{inside}")]
+    if sys.platform.startswith("linux"):
+        command += f" && chown -R {os.getuid()}:{os.getgid()} " + " ".join(
+            inside.split(":")[0] for _, inside in mounts if not inside.endswith(":ro")
+        )
+    return [
+        "docker", "run", "--rm", "--network", "none", "--user", "root", *volumes,
+        BACKEND_IMAGE, "sh", "-c", command,
+    ]  # fmt: skip
+
+
+def build_in_backend_image(root: Path, run: Runner, command: list[str], what: str) -> None:
+    """Run a build in the backend image.
+
+    Raises:
+        SetupError: If it fails.
+    """
+    result = run(command, None)
+    if result.returncode != 0:
+        message = (result.stdout + result.stderr).decode("utf-8", errors="replace").strip()
+        raise SetupError(f"Building {what} failed: {message[-800:]}")
+
+
+def synthetic_image(root: Path, run: Runner) -> Path:
+    """The synthetic 8 MiB ext4 fixture, built in the backend image if missing."""
+    image = root / SYNTHETIC_IMAGE
+    if not image.exists():
+        command = in_backend_image(
+            root, [("fixtures", "/app/fixtures")], "python fixtures/ext4_image.py"
+        )
+        build_in_backend_image(root, run, command, SYNTHETIC_IMAGE.name)
+        print(f"Built {SYNTHETIC_IMAGE}.")
+    return image
+
+
+def try_me_image(root: Path, run: Runner) -> Path:
+    """try-me.ext4, the image to upload by hand, built in the backend image if missing."""
+    image = root / TRY_ME_IMAGE
+    if not image.exists():
+        (root / IMAGES_DIR).mkdir(parents=True, exist_ok=True)
+        mounts = [("scripts", "/app/scripts:ro"), (IMAGES_DIR.as_posix(), "/out")]
+        command = in_backend_image(root, mounts, "python scripts/try_me_image.py /out")
+        build_in_backend_image(root, run, command, TRY_ME_IMAGE.name)
+        print(f"Built {TRY_ME_IMAGE} and its expected listing.")
+    return image
+
+
+type Opener = Callable[[str], BinaryIO]
+
+
+def open_url(url: str) -> BinaryIO:
+    """Open a download over HTTPS, naming this script as the client.
+
+    NIST's server refuses Python's default User-Agent with 403, so send a plain
+    name for this tool. It carries nothing about the user.
+    """
+    # Callers pass only the fixed HTTPS URLs defined above.
+    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})  # noqa: S310
+    reply: BinaryIO = urllib.request.urlopen(request, timeout=DOWNLOAD_TIMEOUT_SECONDS)  # noqa: S310
+    return reply
+
+
+def download_checked(url: str, target: Path, *, size: int, sha256: str, opener: Opener) -> None:
+    """Download ``url`` to ``target`` only if its size and SHA-256 are the ones given.
+
+    The bytes go to a partial file that is renamed only once both match, so a
+    failed or tampered download never leaves a file that looks right.
+
+    Raises:
+        SetupError: If the download fails or its bytes differ.
+    """
+    target.parent.mkdir(parents=True, exist_ok=True)
+    partial = target.with_name(target.name + ".partial")
+    digest = hashlib.sha256()
+    received = 0
+    try:
+        with opener(url) as reply, partial.open("wb") as writer:
+            # Read one byte past the expected size, so a longer file is caught.
+            while chunk := reply.read(min(COPY_CHUNK, size + 1 - received)):
+                digest.update(chunk)
+                writer.write(chunk)
+                received += len(chunk)
+                if received > size:
+                    break
+        if received != size or digest.hexdigest() != sha256:
+            raise SetupError(
+                f"{url} sent {received} bytes with SHA-256 {digest.hexdigest()}, "
+                f"not the {size} bytes with SHA-256 {sha256} recorded for it."
+            )
+        partial.replace(target)
+    except (urllib.error.URLError, OSError) as error:
+        raise SetupError(f"Downloading {url} failed: {error}") from error
+    finally:
+        partial.unlink(missing_ok=True)
+
+
+def dfr15_partition(root: Path, opener: Opener = open_url) -> Path:
+    """The DFR-15 ext4 partition, downloaded from NIST and extracted if missing."""
+    target = root / DFR15_PARTITION
+    if target.exists():
+        return target
+    archive = root / DFR15_ARCHIVE
+    if not archive.exists() or sha256_file(archive) != DFR15_ARCHIVE_SHA256:
+        print(f"Downloading {DFR15_URL} ({DFR15_ARCHIVE_BYTES:,} bytes).")
+        download_checked(
+            DFR15_URL, archive, size=DFR15_ARCHIVE_BYTES, sha256=DFR15_ARCHIVE_SHA256, opener=opener
+        )
+    full = target.with_name("dfr-15-ext.full.dd")
+    sys.path.insert(0, str(root / "fixtures"))
+    try:
+        fixture = importlib.import_module("dfr15")
+        with bz2.open(archive, "rb") as reader, full.open("wb") as writer:
+            shutil.copyfileobj(reader, writer, COPY_CHUNK)
+        # Copies the partition out and checks it against its pinned SHA-256.
+        fixture.extract(full, target)
+    except Exception as error:  # FixtureError, or a broken archive
+        raise SetupError(f"Extracting the DFR-15 partition failed: {error}") from error
+    finally:
+        full.unlink(missing_ok=True)
+        sys.path.remove(str(root / "fixtures"))
+    print(f"Extracted {DFR15_PARTITION} and checked its SHA-256.")
+    return target
+
+
+def connect_client(base_url: str) -> Any:
+    """The project's own API client, which uploads in resumable chunks (docs/uploads.md).
+
+    Raises:
+        SetupError: If eviSeal is not installed in this environment.
+    """
+    try:
+        from eviseal.client.api_client import EvisealClient
+    except ImportError as error:
+        raise SetupError(
+            "Registering the images needs eviSeal installed. Activate the project's "
+            "virtual environment (docs/setup.md), or pass --no-images."
+        ) from error
+    return EvisealClient(base_url, timeout_seconds=30.0)
+
+
+def register_images(
+    demo: Demo,
+    password: str,
+    images: Sequence[DemoImage],
+    connect: Callable[[str], Any] = connect_client,
+) -> list[str]:
+    """Upload and register each image the case does not hold yet, as the seizing officer."""
+    log = []
+    try:
+        with connect(API_URL) as client:
+            client.login(IMAGE_OFFICER, password)
+            stored = {item.sha256: item for item in client.items(demo.case_id)}
+            for image in images:
+                digest = sha256_file(image.path)
+                if digest in stored:
+                    item = stored[digest]
+                    log.append(f"Kept image {image.file_name}: already {item.item_id}.")
+                    continue
+                upload_id = client.upload_file(
+                    image.path, demo.case_id, file_name=image.file_name, declared_sha256=digest
+                )
+                intake = client.register_item(demo.case_id, upload_id, image.details)
+                coverage = str(getattr(intake.item.coverage, "value", intake.item.coverage))
+                paths = intake.certificate.leaf_count
+                listed = f", {paths} paths listed" if paths is not None else ""
+                log.append(
+                    f"Registered {image.file_name} as {intake.item.item_id}: "
+                    f"{COVERAGE_WORDS.get(coverage, coverage)}{listed}."
+                )
+    except SetupError:
+        raise
+    except Exception as error:  # the client's ApiError, UploadError and the like
+        raise SetupError(f"Registering the demo images failed: {error}") from error
+    return log
+
+
+def prepare_images(root: Path, run: Runner, opener: Opener = open_url) -> list[DemoImage]:
+    """Build or download the images to register, and build try-me.ext4 to upload by hand."""
+    images = [
+        DemoImage(
+            synthetic_image(root, run),
+            "synthetic-8mib.ext4",
+            "Synthetic 8 MiB raw ext4 test image built by fixtures/ext4_image.py.",
+        ),
+        DemoImage(
+            dfr15_partition(root, opener),
+            "dfr-15-ext.dd",
+            "NIST CFReDS DFR-15, ext4 partition. Public test image.",
+        ),
+    ]
+    try_me_image(root, run)
+    return images
+
+
+# ---------------------------------------------------------------------------
 # The whole run
 # ---------------------------------------------------------------------------
 
@@ -407,6 +666,11 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     parser.add_argument("--case-id", default=Demo.case_id, help="ID of the demo case")
     parser.add_argument("--title", default=Demo.title, help="title of the demo case")
+    parser.add_argument(
+        "--no-images",
+        action="store_true",
+        help="skip the test images, and with them the DFR-15 download",
+    )
     where = parser.add_mutually_exclusive_group()
     where.add_argument(
         "--local",
@@ -456,12 +720,23 @@ def main(argv: Sequence[str] | None = None, run: Runner = run_command) -> int:
         for line in seeded.log:
             print(line)
         write_private(REPO / accounts_file, accounts_text(demo, seeded.passwords))
+        images = not (options.local or options.no_images)
+        if images:
+            officer = seeded.passwords.get(IMAGE_OFFICER)
+            if officer is None:
+                print(f"Skipped the images: the password of {IMAGE_OFFICER} is unknown.")
+            else:
+                for line in register_images(demo, officer, prepare_images(REPO, run)):
+                    print(line)
     except SetupError as error:
         print(f"Setup stopped: {error}", file=sys.stderr)
         return 1
 
     print(f"\nThe demo is ready. Sign in at {FRONTEND_URL}.")
     print(f"Usernames and passwords are in {accounts_file.as_posix()}.")
+    if images:
+        print("To see the files eviSeal listed in each image: python scripts/show_inventory.py")
+        print(f"To try an upload yourself, register {TRY_ME_IMAGE.as_posix()} as {IMAGE_OFFICER}.")
     return 0
 
 

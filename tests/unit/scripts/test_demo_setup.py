@@ -9,12 +9,16 @@ Owner: Faisal Alhisan (@kwmx), task FAI-10
 Design: docs/setup.md (a demo in one step)
 """
 
+import hashlib
+import io
+import os
 import re
 import stat
 import subprocess
 import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -294,6 +298,11 @@ def docker_run(
     started: list[str] = []
     monkeypatch.setattr(demo_setup, "start_stack", lambda: started.append("up"))
     monkeypatch.setattr(demo_setup, "wait_for_backend", lambda: started.append("waited"))
+    # No Docker builds, downloads or uploads in these tests; the image steps have their own.
+    monkeypatch.setattr(demo_setup, "prepare_images", lambda root, run: started.append("images"))
+    monkeypatch.setattr(
+        demo_setup, "register_images", lambda demo, password, images: [f"registered {images}"]
+    )
 
     def reply(command: list[str]) -> Reply:
         if command[1:3] == ["keys", "generate"]:
@@ -309,7 +318,7 @@ def test_a_docker_run_sets_up_env_keys_stack_and_seeds_in_the_container(
     runner, started = docker_run(tmp_path, monkeypatch, "darwin")
     assert demo_setup.main([], run=runner) == 0
     assert (tmp_path / ".env").exists()
-    assert started == ["up", "waited"]
+    assert started == ["up", "waited", "images"]
     in_container = [c for c in runner.commands() if c[: len(IN_CONTAINER)] == list(IN_CONTAINER)]
     assert [c[len(IN_CONTAINER) :][:2] for c in in_container][:2] == [
         ["db", "upgrade"],
@@ -324,7 +333,7 @@ def test_a_docker_run_sets_up_env_keys_stack_and_seeds_in_the_container(
 def test_no_start_uses_the_running_stack(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     runner, started = docker_run(tmp_path, monkeypatch, "darwin")
     assert demo_setup.main(["--no-start"], run=runner) == 0
-    assert started == ["waited"]
+    assert started == ["waited", "images"]
 
 
 def test_on_linux_new_keys_stop_the_run_until_the_container_user_owns_them(
@@ -336,7 +345,7 @@ def test_on_linux_new_keys_stop_the_run_until_the_container_user_owns_them(
     assert started == []
     # The keys exist now, so the next run goes on to start the stack.
     assert demo_setup.main([], run=runner) == 0
-    assert started == ["up", "waited"]
+    assert started == ["up", "waited", "images"]
 
 
 def test_a_failed_migration_stops_the_run_even_if_it_says_already(
@@ -348,3 +357,152 @@ def test_a_failed_migration_stops_the_run_even_if_it_says_already(
     assert demo_setup.main(["--local"], run=runner) == 1
     assert "db upgrade failed" in capsys.readouterr().err
     assert len(runner.calls) == 1
+
+
+# --- Step 7: the test images ----------------------------------------------------------
+
+
+class FakeReply(io.BytesIO):
+    """A download that sends ``data``."""
+
+
+def opener_for(data: bytes) -> Callable[[str], FakeReply]:
+    return lambda url: FakeReply(data)
+
+
+def test_a_download_is_kept_only_when_its_size_and_hash_match(tmp_path: Path) -> None:
+    data = b"dfr-15 archive bytes"
+    target = tmp_path / "images" / "archive.bz2"
+    demo_setup.download_checked(
+        "https://example.test/a",
+        target,
+        size=len(data),
+        sha256=hashlib.sha256(data).hexdigest(),
+        opener=opener_for(data),
+    )
+    assert target.read_bytes() == data
+
+
+@pytest.mark.parametrize(
+    "sent", [b"other bytes, same length!", b"dfr-15 archive bytes plus more"], ids=["hash", "size"]
+)
+def test_a_download_that_differs_leaves_nothing_behind(tmp_path: Path, sent: bytes) -> None:
+    expected = b"dfr-15 archive bytes"
+    target = tmp_path / "archive.bz2"
+    with pytest.raises(SetupError, match="not the 20 bytes"):
+        demo_setup.download_checked(
+            "https://example.test/a",
+            target,
+            size=len(expected),
+            sha256=hashlib.sha256(expected).hexdigest(),
+            opener=opener_for(sent),
+        )
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_an_extracted_partition_is_never_downloaded_again(tmp_path: Path) -> None:
+    target = tmp_path / demo_setup.DFR15_PARTITION
+    target.parent.mkdir(parents=True)
+    target.write_bytes(b"partition")
+
+    def no_download(url: str) -> FakeReply:
+        raise AssertionError("no download when the partition is there")
+
+    assert demo_setup.dfr15_partition(tmp_path, no_download) == target
+
+
+@pytest.mark.parametrize("platform", ["darwin", "linux"])
+def test_builds_run_offline_in_the_backend_image(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, platform: str
+) -> None:
+    monkeypatch.setattr(demo_setup.sys, "platform", platform)
+    mounts = [("scripts", "/app/scripts:ro"), ("var/demo/images", "/out")]
+    command = demo_setup.in_backend_image(tmp_path, mounts, "python scripts/try_me_image.py /out")
+    assert command[:7] == ["docker", "run", "--rm", "--network", "none", "--user", "root"]
+    assert f"{tmp_path / 'scripts'}:/app/scripts:ro" in command
+    assert command[-4:-1] == [demo_setup.BACKEND_IMAGE, "sh", "-c"]
+    if platform == "linux":
+        # Only the writable mount goes back to this user.
+        assert command[-1].endswith(f"chown -R {os.getuid()}:{os.getgid()} /out")
+    else:
+        assert "chown" not in command[-1]
+
+
+def test_an_image_that_exists_is_not_built_again(tmp_path: Path) -> None:
+    (tmp_path / demo_setup.TRY_ME_IMAGE).parent.mkdir(parents=True)
+    (tmp_path / demo_setup.TRY_ME_IMAGE).write_bytes(b"ext4")
+    runner = FakeRunner()
+    assert demo_setup.try_me_image(tmp_path, runner) == tmp_path / demo_setup.TRY_ME_IMAGE
+    assert runner.calls == []
+
+
+def test_a_failed_build_stops_the_setup(tmp_path: Path) -> None:
+    runner = FakeRunner(lambda _: (1, "mkfs.ext4: no space"))
+    with pytest.raises(
+        SetupError, match=re.escape("Building synthetic-8mib.ext4 failed: mkfs.ext4: no space")
+    ):
+        demo_setup.synthetic_image(tmp_path, runner)
+
+
+class FakeClient:
+    """Stands in for EvisealClient: one stored item, and records every upload."""
+
+    def __init__(self, stored_sha256: str) -> None:
+        self.stored = SimpleNamespace(sha256=stored_sha256, item_id="item-old")
+        self.uploads: list[tuple[str, str | None]] = []
+        self.signed_in: tuple[str, str] | None = None
+
+    def __enter__(self) -> "FakeClient":
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        return None
+
+    def login(self, username: str, password: str) -> None:
+        self.signed_in = (username, password)
+
+    def items(self, case_id: str) -> list[SimpleNamespace]:
+        return [self.stored]
+
+    def upload_file(self, path: Path, case_id: str, **options: str | None) -> str:
+        self.uploads.append((options["file_name"] or "", options["declared_sha256"]))
+        return "upload-1"
+
+    def register_item(self, case_id: str, upload_id: str, details: str) -> SimpleNamespace:
+        return SimpleNamespace(
+            item=SimpleNamespace(item_id="item-new", coverage=SimpleNamespace(value="complete")),
+            certificate=SimpleNamespace(leaf_count=7),
+        )
+
+
+def test_images_the_case_holds_are_kept_and_new_ones_registered(tmp_path: Path) -> None:
+    old, new = tmp_path / "old.ext4", tmp_path / "new.ext4"
+    old.write_bytes(b"old image")
+    new.write_bytes(b"new image")
+    client = FakeClient(hashlib.sha256(b"old image").hexdigest())
+    images = [
+        demo_setup.DemoImage(old, "old.ext4", "already there"),
+        demo_setup.DemoImage(new, "new.ext4", "new one"),
+    ]
+    log = demo_setup.register_images(Demo(), "officer-pass", images, lambda url: client)
+    assert client.signed_in == ("officer.one", "officer-pass")
+    assert client.uploads == [("new.ext4", hashlib.sha256(b"new image").hexdigest())]
+    assert log == [
+        "Kept image old.ext4: already item-old.",
+        "Registered new.ext4 as item-new: indexed, 7 paths listed.",
+    ]
+
+
+def test_a_client_error_stops_the_setup(tmp_path: Path) -> None:
+    class Refusing(FakeClient):
+        def login(self, username: str, password: str) -> None:
+            raise RuntimeError("401 Unauthorized")
+
+    with pytest.raises(SetupError, match="Registering the demo images failed: 401"):
+        demo_setup.register_images(Demo(), "pw", [], lambda url: Refusing(""))
+
+
+def test_no_images_skips_the_image_step(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    runner, started = docker_run(tmp_path, monkeypatch, "darwin")
+    assert demo_setup.main(["--no-start", "--no-images"], run=runner) == 0
+    assert started == ["waited"]
