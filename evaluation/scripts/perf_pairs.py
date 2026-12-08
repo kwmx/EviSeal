@@ -3,10 +3,12 @@
     python evaluation/scripts/perf_pairs.py --source <freeze tag> [--reps 3]
         [--host windows] [--only 1K 8M]
 
-Both tools get the same input bytes. The synthetic inputs are random bytes
-made once and kept in the work folder (their SHA-256 goes in run.json); the
-fourth is the NIST CFReDS DFR-15 ext4 partition, checked by digest
-(run_pairs.py). Each repetition runs eviSeal first in odd repetitions and
+Both tools get the same input bytes. The synthetic inputs are the 1 KiB,
+8 MiB and 128 MiB files of fixtures/synthetic.py, written into the work folder
+from its fixed seed and checked against its pinned SHA-256, so every
+repetition and host reads the same bytes (their SHA-256 also goes in
+run.json). The fourth is the NIST CFReDS DFR-15 ext4 partition, checked by
+digest (run_pairs.py). Each repetition runs eviSeal first in odd repetitions and
 ProofTrail first in even ones. Results go to evaluation/runs/pf/<input>/
 rep<n>/<tool>/<host>/; the ZIPs are deleted after each run.
 
@@ -18,12 +20,13 @@ Design: A4 section 5.4 and Appendix B.5 (PF), issue #46
 """
 
 import argparse
-import os
+import sys
 from pathlib import Path
 
 from common import (
     BASELINE_IMAGE,
     EVISEAL_IMAGE,
+    REPO,
     RUNS,
     attempt,
     read_json,
@@ -33,17 +36,30 @@ from common import (
 )
 from run_pairs import SCRIPTS, docker_path, eviseal_image, keep, shared_sources
 
-SIZES = {"1K": 1024, "8M": 8 * 1024 * 1024, "128M": 128 * 1024 * 1024}
+# Each synthetic PF input is the fixtures/synthetic.py file of that size.
+SYNTHETIC = {"1K": "synthetic-1kib.bin", "8M": "synthetic-8mib.bin", "128M": "synthetic-128mib.bin"}
 CFREDS = "cfreds"
 
 
 def inputs(source: Path) -> dict[str, Path]:
-    """The PF inputs, making each synthetic one the first time."""
+    """The PF inputs, writing each synthetic one from fixtures/synthetic.py the first time.
+
+    A synthetic file whose SHA-256 is not the one fixtures/synthetic.py pins
+    stops the run before any tool reads it.
+    """
+    fixtures = str(REPO / "fixtures")
+    if fixtures not in sys.path:
+        sys.path.insert(0, fixtures)
+    from synthetic import RECORDED, write_synthetic
+
     found = {}
-    for label, size in SIZES.items():
-        path = source / f"perf-{label}.bin"
+    for label, name in SYNTHETIC.items():
+        size, pinned = RECORDED[name]
+        path = source / name
         if not path.exists():
-            path.write_bytes(os.urandom(size))
+            write_synthetic(path, name, size)
+        if sha256_file(path) != pinned:
+            raise SystemExit(f"{path} is not {name} from fixtures/synthetic.py. Delete it.")
         found[label] = path
     if (source / "dfr15.dd").exists():
         found[CFREDS] = source / "dfr15.dd"

@@ -17,7 +17,8 @@ Needs the baseline image (baseline.py) and Docker. Each repetition:
 Work files stay in the work folder. evaluation/runs/<stage>/<scenario>/
 rep<n>/<tool>/<host>/ gets the small results: measure.json, report.json,
 stderr.txt, archive.json (digest and size, never the ZIP), and run.json with
-the image record, the recipe or command, and the expected outcome.
+the image record, the recipe or command, the expected outcome and the commit
+of these scripts.
 
 H1 to H8 are not in scenarios.csv and are never read here.
 
@@ -44,6 +45,7 @@ from common import (
     remove_tree,
     rows,
     run,
+    scripts_commit,
     sha256_file,
     work_folder,
     write_json,
@@ -271,7 +273,11 @@ def run_prooftrail(
 
 
 def keep(out: Path, target: Path, record: dict[str, object]) -> None:
-    """Copy the small result files to evaluation/runs/ and write run.json."""
+    """Copy the small result files to evaluation/runs/ and write run.json.
+
+    run.json also gets the commit of the evaluation scripts that made the run,
+    beside the eviSeal source tag and commit in its image record.
+    """
     target.mkdir(parents=True, exist_ok=True)
     for name in SMALL_FILES:
         if (out / name).exists():
@@ -279,7 +285,7 @@ def keep(out: Path, target: Path, record: dict[str, object]) -> None:
     for name in SMALL_FOLDERS:
         if (out / name).is_dir():
             shutil.copytree(out / name, target / name, dirs_exist_ok=True)
-    write_json(target / "run.json", record)
+    write_json(target / "run.json", record | {"scripts_commit": scripts_commit()})
 
 
 def main() -> None:

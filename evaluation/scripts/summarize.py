@@ -34,9 +34,10 @@ ProofTrail's CLI time.
 
 The performance section records the #75 decisions: eviSeal's PF work files
 sit inside its container as ProofTrail's do, so export and verify are measured
-the same way (PERF_CONDITIONS); the one cost optimization A4 5.4 allows before
-the freeze, with the verify times before and after it (OPTIMIZATION); and the
-measured cause of any small-input verify miss (MISS_CAUSES).
+the same way (PERF_CONDITIONS); where the synthetic PF inputs come from
+(PERF_INPUTS); the one cost optimization A4 5.4 allows before the freeze, with
+the verify times before and after it (OPTIMIZATION); and the measured cause of
+any small-input verify miss (MISS_CAUSES).
 
 A table lists the twelve scenarios A4 Appendix B.3 made from A3's ten
 mismatches (A3_CONDITIONS): for eviSeal and each ProofTrail reader, which ran
@@ -102,6 +103,14 @@ PERF_CONDITIONS: Final = (
     "Both tools keep their PF work files inside their own container: eviSeal's "
     "N1, exported ZIP, receiver files and store, as ProofTrail's vault, so export "
     "and verify are measured the same way for both (A4 section 5.2)."
+)
+# Faisal's answer on the PF seed (8 December): reuse fixtures/synthetic.py.
+PERF_INPUTS: Final = (
+    "The 1K, 8M and 128M inputs are the synthetic files of fixtures/synthetic.py, "
+    "written from its fixed seed and checked against its pinned SHA-256, so every "
+    "repetition and host reads the same bytes. The PF dry runs before this change, "
+    "including both columns of the table below, used random bytes made once per "
+    "work folder."
 )
 OPTIMIZATION: Final = {
     "change": (
@@ -536,7 +545,8 @@ def markdown(
         out.append(f"- Peak verifier memory, {tool}: {peak / 1024:.1f} MiB")
     out.append("")
     if perf:
-        out += ["## Performance runs (medians)", "", PERF_CONDITIONS, "", *perf_checks(perf), ""]
+        out += ["## Performance runs (medians)", "", PERF_CONDITIONS, "", PERF_INPUTS, ""]
+        out += [*perf_checks(perf), ""]
         out += optimization_lines()
     return "\n".join(out)
 
@@ -572,6 +582,7 @@ def main() -> None:
             "timing": timing,
             "performance": perf,
             "performance_conditions": PERF_CONDITIONS,
+            "performance_inputs": PERF_INPUTS,
             "optimization": OPTIMIZATION,
         },
     )

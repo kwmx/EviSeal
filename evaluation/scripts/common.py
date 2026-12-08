@@ -14,6 +14,7 @@ Design: A4 sections 5.2 to 5.4 and Appendix B.4, issue #46
 """
 
 import csv
+import functools
 import hashlib
 import json
 import os
@@ -80,6 +81,12 @@ def attempt(command: Sequence[str | Path]) -> subprocess.CompletedProcess[str]:
 def output(command: Sequence[str | Path]) -> str:
     """A command's standard output, stripped."""
     return run(command).stdout.strip()
+
+
+@functools.cache
+def scripts_commit() -> str:
+    """The commit of the checkout whose evaluation/scripts make these runs."""
+    return output(["git", "-C", REPO, "rev-parse", "HEAD"])
 
 
 def sha256_file(path: Path) -> str:
