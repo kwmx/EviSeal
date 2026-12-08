@@ -11,7 +11,6 @@ Design: docs/setup.md (a demo in one step)
 
 import hashlib
 import io
-import os
 import re
 import stat
 import subprocess
@@ -422,6 +421,9 @@ def test_builds_run_offline_in_the_backend_image(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, platform: str
 ) -> None:
     monkeypatch.setattr(demo_setup.sys, "platform", platform)
+    # Fixed IDs, so the Linux case also runs on Windows, which has no getuid.
+    monkeypatch.setattr(demo_setup.os, "getuid", lambda: 1000, raising=False)
+    monkeypatch.setattr(demo_setup.os, "getgid", lambda: 1001, raising=False)
     mounts = [("scripts", "/app/scripts:ro"), ("var/demo/images", "/out")]
     command = demo_setup.in_backend_image(tmp_path, mounts, "python scripts/try_me_image.py /out")
     assert command[:7] == ["docker", "run", "--rm", "--network", "none", "--user", "root"]
@@ -429,7 +431,7 @@ def test_builds_run_offline_in_the_backend_image(
     assert command[-4:-1] == [demo_setup.BACKEND_IMAGE, "sh", "-c"]
     if platform == "linux":
         # Only the writable mount goes back to this user.
-        assert command[-1].endswith(f"chown -R {os.getuid()}:{os.getgid()} /out")
+        assert command[-1].endswith("chown -R 1000:1001 /out")
     else:
         assert "chown" not in command[-1]
 
