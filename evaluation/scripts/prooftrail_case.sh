@@ -18,9 +18,12 @@
 # The steps follow the A3 harness (harness/run_baseline.sh at the tag): A3's
 # case IDs (case-n1, case-p2, case-a1, ...), T1 to T7 made from the one N1.zip,
 # P2 and N2 from one pair of exports with one checkpoint, T5 as a second export
-# of case-n1. The source bytes are the ones eviSeal gets for the same scenario
-# (A4 section 5.2). Setup is not timed. Only the measured step runs under GNU
-# time; it writes to /out:
+# of case-n1. The source bytes are the ones eviSeal gets for the same scenario,
+# and the trusted checkpoint matches its input (A4 section 5.2, #46, #74):
+# n1.checkpoint for a package built from N1.zip, the ledger checkpoint right
+# after the export for any other. F0, P3 and P8 get none, as A4 defines them;
+# T4 gives no key; P6 has no eviSeal input to match. Setup is not timed. Only the
+# measured step runs under GNU time; it writes to /out:
 #   report.json, stderr.txt  pt-verify --json output (export output for a3)
 #   measure.json             exit code, wall seconds, peak memory in KiB
 #   package.zip              the verified package; setup.log, the setup output
@@ -184,7 +187,7 @@ image_claim() {
   pt derive "$case" "$img" --as "extracted:/$path" --file "$file" --actor examiner-01 --sign
   pt export "$case" --out "$case.zip" --sign examiner-01 --actor examiner-01
   expect "$case"
-  verify "$case.zip" --pubkey $K/examiner-01.pub.pem
+  verify "$case.zip" --pubkey $K/examiner-01.pub.pem --ledger-checkpoint "$(checkpoint)"
 }
 
 PUB1="--pubkey $K/examiner-01.pub.pem"
@@ -217,27 +220,28 @@ case "$RECIPE" in
     verify P8.zip $PUB1 ;;
   t2)
     n1_package; expect case-n1; $TAMPER remove-file N1.zip T2.zip cover.md
-    verify T2.zip $PUB1 ;;
+    verify T2.zip $PUB1 --ledger-checkpoint "$(cat n1.checkpoint)" ;;
   t3)
     n1_package; expect case-n1
-    verify N1.zip --pubkey $K/examiner-02.pub.pem ;;
+    verify N1.zip --pubkey $K/examiner-02.pub.pem --ledger-checkpoint "$(cat n1.checkpoint)" ;;
   t4)
     n1_package; expect case-n1
     verify N1.zip ;;
   t5)
     # A3: a second export of case-n1, signed by examiner-02, verified with examiner-01's key.
+    # Not built from N1.zip, so its checkpoint is taken right after its own export.
     n1_package; expect case-n1
     pt export case-n1 --out T5.zip --sign examiner-02 --actor examiner-02
-    verify T5.zip $PUB1 ;;
+    verify T5.zip $PUB1 --ledger-checkpoint "$(checkpoint)" ;;
   t6)
     n1_package; expect case-n1; $TAMPER set-case N1.zip T6.zip case-zz
-    verify T6.zip $PUB1 ;;
+    verify T6.zip $PUB1 --ledger-checkpoint "$(cat n1.checkpoint)" ;;
   t7)
     n1_package; expect case-n1; $TAMPER drop-last-event N1.zip T7.zip
-    verify T7.zip $PUB1 ;;
+    verify T7.zip $PUB1 --ledger-checkpoint "$(cat n1.checkpoint)" ;;
   c1|c2|c3|s1|s2|s3)
     n1_package; expect case-n1; $EXTRA "$RECIPE" N1.zip "$RECIPE.zip"
-    verify "$RECIPE.zip" $PUB1 ;;
+    verify "$RECIPE.zip" $PUB1 --ledger-checkpoint "$(cat n1.checkpoint)" ;;
   f3)
     n1_package; expect case-n1
     verify N1.zip $PUB1 --ledger-checkpoint "$($EXTRA ledger-tip N1.zip)" ;;
@@ -268,13 +272,13 @@ case "$RECIPE" in
     signed_case case-p4 examiner-01
     pt export case-p4 --out P4.zip --sign examiner-01 --actor examiner-01
     expect case-n1
-    verify P4.zip $PUB1 ;;
+    verify P4.zip $PUB1 --ledger-checkpoint "$(checkpoint)" ;;
   p5)
     pt case create case-p5 --actor examiner-01
     pt acquire case-p5 "$EXHIBIT" --actor examiner-01
     pt export case-p5 --out P5.zip --sign examiner-01 --actor examiner-01
     expect case-p5
-    verify P5.zip $PUB1 ;;
+    verify P5.zip $PUB1 --ledger-checkpoint "$(checkpoint)" ;;
   p6)
     signed_case case-p6 examiner-01
     pt export case-p6 --out P6.zip --sign examiner-01 --actor examiner-01 --exhibits external
@@ -284,12 +288,12 @@ case "$RECIPE" in
     signed_case case-v1 leader-01; grant case-v1 W-V1 leader-01 access,export
     pt export case-v1 --out V1.zip --sign investigator-02
     expect case-v1
-    verify V1.zip $PUBI ;;
+    verify V1.zip $PUBI --ledger-checkpoint "$(checkpoint)" ;;
   a1)
     signed_case case-a1 leader-01; grant case-a1 W-A1 leader-01 access,export --key intruder-03
     pt export case-a1 --out A1.zip --sign investigator-02
     expect case-a1
-    verify A1.zip $PUBI ;;
+    verify A1.zip $PUBI --ledger-checkpoint "$(checkpoint)" ;;
   a2)
     pt case create case-a2 --actor leader-01
     first=$(pt_id acquire case-a2 "$EXHIBIT" --actor leader-01 --sign)
@@ -298,7 +302,7 @@ case "$RECIPE" in
     grant case-a2 W-A2 leader-01 access,export --evidence "$first"
     pt export case-a2 --out A2.zip --sign investigator-02
     expect case-a2
-    verify A2.zip $PUBI ;;
+    verify A2.zip $PUBI --ledger-checkpoint "$(checkpoint)" ;;
   a3)
     signed_case case-a3 leader-01; grant case-a3 W-A3 leader-01 access
     expect case-a3
@@ -313,7 +317,7 @@ case "$RECIPE" in
     signed_case case-a4 leader-01; grant case-a4 W-A4 investigator-02 access,export
     pt export case-a4 --out A4.zip --sign investigator-02
     expect case-a4
-    verify A4.zip $PUBI ;;
+    verify A4.zip $PUBI --ledger-checkpoint "$(checkpoint)" ;;
   n3)   path_bytes "$DFR15" Lyra-dir-X4/Vega-FileInDir-X4 vega.txt
         image_claim case-n3 "$DFR15" Lyra-dir-X4/Vega-FileInDir-X4 vega.txt ;;
   i1a)  printf 'This text was never inside the image\n' > fake.txt
@@ -338,7 +342,7 @@ case "$RECIPE" in
     pt derive case-i1b "$img" --as extracted:/IN-FAT.BIN --file in-fat.bin --actor examiner-01 --sign
     pt export case-i1b --out case-i1b.zip --sign examiner-01 --actor examiner-01
     expect case-i1b
-    verify case-i1b.zip $PUB1 ;;
+    verify case-i1b.zip $PUB1 --ledger-checkpoint "$(checkpoint)" ;;
   *)
     echo "unknown recipe: $RECIPE" >&2; exit 2 ;;
 esac
