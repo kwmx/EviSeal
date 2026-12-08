@@ -75,6 +75,8 @@ The image scenarios (N3, I1a, I1b, I2 to I4) and the DFR-15 PF input need the DF
 
    `<folder>` holds the specs extracted from the sealed ZIP, outside the repository. Before it reads any spec, the script checks that `SEAL.json` has the SHA-256 published on #23 and that each spec matches `SEAL.json`, and stops otherwise. Each repetition builds every variant with fresh keys and runs the real CLI. Each expected outcome comes from its spec as written. Results go to `runs/heldout/<host>/<H>/rep<n>/` and the summary to `runs/summary-heldout-<host>.md`, apart from the 51 scenarios. `--build-only` builds one repetition and checks that each variant's change is there, without running eviSeal or writing to `runs/`.
 
+   After the blinded batch, `SEAL.json` and `H1.json` to `H8.json` go into the results pull request, so anyone can check `SEAL.json` against the digest on #23 and each spec against `SEAL.json`. Nothing from the sealed set goes into the repository before the batch.
+
 Every `run.json` records `scripts_commit`, the commit of the checkout that made the run, and `scripts_dirty`, whether that checkout had uncommitted changes outside `runs/`. `scripts_changes` lists them. `run_pairs.py`, `perf_pairs.py` and `fedora_bundle.py replay` stop before running if there are any, and name them. `--allow-dirty` lets a practice run go on, recorded with `scripts_dirty: true`. Never use it for results in the report.
 
 ## Freeze day and run day

@@ -216,9 +216,26 @@ def run_rep(
 # ---------------------------------------------------------------------------
 
 
+def cell(run: dict[str, Any]) -> str:
+    """One run as a summary cell: its decision, else its exit code, else why it did not run."""
+    if run["decision"]:
+        return str(run["decision"])
+    if run["status"] == "ran":
+        code = run.get("exit_code")
+        return f"exit {code}" if code is not None else "no exit code"
+    return str(run["status"])
+
+
 def summarize(host: str) -> str:
     """Write summary-heldout-<host>.md and .json from the kept runs; return the text."""
-    runs = [read_json(path) for path in sorted((RUNS / "heldout" / host).glob("H*/rep*/run.json"))]
+    paths = sorted((RUNS / "heldout" / host).glob("H*/rep*/run.json"))
+    runs = []
+    for path in paths:
+        run = read_json(path)
+        measure = path.parent / "measure.json"
+        # A run that ran but gave no decision is a verifier error; keep its exit code.
+        run["exit_code"] = read_json(measure).get("exit_code") if measure.exists() else None
+        runs.append(run)
     if not runs:
         raise SystemExit(f"No held-out runs for {host} in {RUNS / 'heldout'}.")
     reps = sorted({run["rep"] for run in runs})
@@ -246,23 +263,23 @@ def summarize(host: str) -> str:
     ]
     summary: dict[str, Any] = {}
     not_run: list[str] = []
+    errors: list[str] = []
     notes: list[str] = []
     for variant in VARIANTS:
         if variant not in by_variant:
             continue
         per_rep = by_variant[variant]
         first = next(iter(per_rep.values()))
-        cells = [
-            str(per_rep[rep]["decision"] or per_rep[rep]["status"]) if rep in per_rep else "-"
-            for rep in reps
-        ]
-        decisions = [per_rep[rep]["decision"] for rep in reps if rep in per_rep]
-        ran = len(decisions) == len(reps) and all(decisions)
-        matches = (
-            "Not run"
-            if not any(decisions)
-            else ("yes" if ran and set(decisions) == {first["expected"]} else "no")
-        )
+        # Each variant is compared only with its own repetitions, so diagnostic
+        # repetitions of one variant (--first-rep 4 --only H1) leave the others as they are.
+        own = [per_rep[rep] for rep in sorted(per_rep)]
+        cells = [cell(per_rep[rep]) if rep in per_rep else "-" for rep in reps]
+        if all(run["status"] != "ran" for run in own):
+            matches = "Not run"
+        elif all(run["decision"] == first["expected"] for run in own):
+            matches = "yes"
+        else:
+            matches = "no"
         reasons = sorted({reason for run in per_rep.values() for reason in run["reasons"]})
         lines.append(
             f"| {variant} | {first['expected']} | {' | '.join(cells)} | {matches} "
@@ -271,13 +288,17 @@ def summarize(host: str) -> str:
         summary[variant] = {
             "expected": first["expected"],
             "spec_reason": first["spec_reason"],
-            "runs": {str(rep): cells[index] for index, rep in enumerate(reps)},
+            "runs": {str(run["rep"]): cell(run) for run in own},
             "matches": matches,
             "reasons": reasons,
         }
-        for run in per_rep.values():
+        for run in own:
             if run["status"] != "ran":
                 not_run.append(f"- {variant}, rep {run['rep']}: {run.get('reason', run['status'])}")
+            elif run["decision"] is None:
+                errors.append(
+                    f"- {variant}, rep {run['rep']}: eviSeal gave no decision, {cell(run)}"
+                )
         build = first.get("build") or {}
         if build.get("note"):
             notes.append(f"- {variant}: {build['note']}")
@@ -288,13 +309,16 @@ def summarize(host: str) -> str:
             )
     lines += [
         "",
-        "A variant matches when eviSeal gave the expected outcome in every repetition. "
+        "A variant matches when eviSeal gave the expected outcome in every repetition it has. "
+        "A run that gave no decision shows its exit code and is listed under Verifier errors. "
         "Reasons are listed as the spec and eviSeal give them, and are not scored.",
         "",
         SEED_NOTE,
     ]
     if notes:
         lines += ["", "## How each variant was built", "", *notes]
+    if errors:
+        lines += ["", "## Verifier errors", "", *errors]
     if not_run:
         lines += ["", "## Not run", "", *not_run]
     text = "\n".join(lines) + "\n"
