@@ -5,7 +5,9 @@ the support builders the scenario tests use. These tests build them with the
 seeded keys, run run_verify or check-receipt on the written files, and compare
 the exit code with the outcome evaluation/expected/scenarios.csv expects, so
 an input that drifts from its scenario test fails here. The image scenarios
-need the DFR-15 partition and Sleuth Kit and are skipped without them.
+need the DFR-15 partition and Sleuth Kit and are skipped without them. A3's
+input runs eviseal_export.py's export attempt, which must give A3's outcome
+with the access-only grant and release with an export grant (#72).
 
 Owner: Saeed Alzahrani (@salza93), task SAE-8
 Design: A4 section 5.2, issue #46
@@ -30,6 +32,7 @@ from support.transfers import seeded_key
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "evaluation" / "scripts"))
 
+from eviseal_export import attempt_export
 from eviseal_inputs import RECEIVER, build_all
 
 REPO: Final = Path(__file__).resolve().parents[3]
@@ -107,3 +110,20 @@ def test_the_image_inputs_give_the_expected_outcome(
     if scenario in unsupported:
         pytest.skip("Build dfr-15-ext.dd first (fixtures/README.md); needs Sleuth Kit.")
     assert run(out / scenario) == EXIT_FOR[expected_outcome(scenario)]
+
+
+def test_a3_tries_the_export_and_is_blocked(
+    built: tuple[Path, dict[str, str]], tmp_path: Path
+) -> None:
+    out, _ = built
+    inputs = json.loads((out / "A3" / "inputs.json").read_text(encoding="utf-8"))
+    assert (inputs["command"], inputs["action"]) == ("export", "access")
+    result = attempt_export(tmp_path / "export", inputs["action"])
+    assert result["outcome"] == expected_outcome("A3")
+    assert (result["denial_reason"], result["released_files"]) == ("A3", 0)
+
+
+def test_the_a3_step_releases_with_an_export_grant(tmp_path: Path) -> None:
+    result = attempt_export(tmp_path / "export", "export")
+    assert result["outcome"] == "Released"
+    assert result["released_files"] > 0

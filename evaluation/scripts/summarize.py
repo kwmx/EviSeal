@@ -89,6 +89,9 @@ def eviseal_decision(run: dict[str, Any], measure: dict[str, Any]) -> tuple[str 
     """EviSeal's decision for one run, or None with the reason it has none."""
     if run.get("status") != "ran":
         return None, str(run.get("status"))
+    if run["stage"] == "sender":  # A3: the outcome eviseal_export.py recorded
+        outcome = measure.get("outcome")
+        return (outcome, "ran") if outcome in SCORED_STATUSES_SENDER else (None, "export error")
     code = measure.get("exit_code")
     table = RECEIPT_BY_EXIT if run["stage"] == "receipt" else DECISION_BY_EXIT
     if code in table:
