@@ -133,6 +133,26 @@ Add `--case-id <case ID>` or `--transfer-id <transfer ID>` to also require the r
 
 Ports bind to 127.0.0.1 only. Data persists in the `db-data` and `evidence-data` volumes; `docker compose down -v` deletes them.
 
+## A demo in one step
+
+For a pilot demo or a manual test, one script runs the steps above and sets up a case with its team. Run it from the repository root with the virtual environment active:
+
+```bash
+python scripts/demo_setup.py
+```
+
+It creates `.env` and the server keys if they are missing, builds and starts the stack, and applies the migrations. Then it creates four demo accounts with random passwords (an administrator, a seizing officer, a team lead and an investigator), the case `case-demo-001` with the last three on its team, and the recipient `receiving-lab`, allowed the full log. The usernames and passwords go to `var/demo/accounts.md`, which Git ignores and only you can read; the script never prints them. Sign in at http://localhost:8501 when it finishes.
+
+Running it again is safe. It keeps everything that exists, including the passwords it set before.
+
+- `--case-id` and `--title` name another case.
+- `--no-start` uses the stack as it runs now, without rebuilding it.
+- `--local` sets up a backend run outside Docker instead: the migrations, the accounts and the case, on the database `EVISEAL_DATABASE_URL` names. Its passwords go to `var/demo/accounts-local.md`.
+
+On a Linux host, the first run stops after it creates the keys and prints the `chown` command from step 2. Run it, then run the script again.
+
+To start over, run `docker compose down -v`, which deletes the demo data and its accounts, then run the script again. The demo accounts are for test data only.
+
 ## Choosing a database
 
 The backend runs on SQLite, PostgreSQL 17 or MySQL 8.4, and CI runs every database test on all three. MariaDB is not tested. `EVISEAL_DATABASE_URL` picks the database; no other setting or code changes.

@@ -20,6 +20,7 @@ This repository holds the Semester 1 pilot described in the A4 technical design.
 | `tests/` | Unit, integration and scenario tests |
 | `evaluation/` | Expected scenario outcomes, baseline runs and raw results |
 | `fixtures/` | How test inputs are generated and checked |
+| `scripts/` | Helper scripts, such as the one-step demo setup (docs/setup.md) |
 | `schemas/` | JSON Schema exports of the record formats |
 | `docker/`, `docker-compose.yml` | Container images and the local stack |
 | `docs/` | Design, conventions, security baseline and the pilot plan |
@@ -47,6 +48,12 @@ Or run the whole stack in containers after copying `.env.example` to `.env` and 
 
 ```bash
 docker compose up --build
+```
+
+For a demo, one script sets up `.env`, the server keys, the stack, four demo accounts and a case with its team, and writes the passwords to `var/demo/accounts.md`:
+
+```bash
+python scripts/demo_setup.py
 ```
 
 docs/setup.md covers Windows, Fedora and macOS in more detail.
