@@ -14,6 +14,7 @@ These documents describe how eviSeal is built and how the team works on it. They
 
 | Document | Use it when |
 | --- | --- |
+| [demo.md](demo.md) | You want to run the pilot demo, or show it to someone |
 | [records.md](records.md) | You build, sign, hash or check any record, tree or ZIP |
 | [security.md](security.md) | You handle keys, passwords, uploads, ZIPs, evidence files or HTTP endpoints |
 | [uploads.md](uploads.md) | You work on evidence upload, on either the backend or the frontend |

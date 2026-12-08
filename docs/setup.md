@@ -133,6 +133,44 @@ Add `--case-id <case ID>` or `--transfer-id <transfer ID>` to also require the r
 
 Ports bind to 127.0.0.1 only. Data persists in the `db-data` and `evidence-data` volumes; `docker compose down -v` deletes them.
 
+## A demo in one step
+
+For a pilot demo or a manual test, one script runs the steps above and sets up a case with its team. [demo.md](demo.md) is the short version for running and showing the demo; this section has the details. Run it from the repository root with the virtual environment active:
+
+```bash
+python scripts/demo_setup.py
+```
+
+It creates `.env` and the server keys if they are missing, builds and starts the stack, and applies the migrations. Then it creates four demo accounts with random passwords (an administrator, a seizing officer, a team lead and an investigator), the case `case-demo-001` with the last three on its team, and the recipient `receiving-lab`, allowed the full log. The usernames and passwords go to `var/demo/accounts.md`, which Git ignores and only you can read; the script never prints them. Sign in at http://localhost:8501 when it finishes.
+
+Last, the seizing officer registers two test images in the case, so they show in the evidence list:
+
+| Image | Where it comes from | What eviSeal lists |
+| --- | --- | --- |
+| `synthetic-8mib.ext4` | Built from fixtures/ext4_image.py in the backend image | 12 paths |
+| `dfr-15-ext.dd` | The ext4 partition of NIST CFReDS DFR-15. The script downloads `dfr-15-ext.dd.bz2` (2.2 MB) from NIST, checks its size and SHA-256, and keeps the partition only if its SHA-256 matches `fixtures/dfr15.py` | 7 paths |
+
+It also builds `var/demo/images/try-me.ext4` (scripts/try_me_image.py) without registering it, so you can register it yourself as `officer.one` on the **Register evidence** screen. `try-me.expected.txt` beside it lists the 11 paths eviSeal should find: names with spaces and in Arabic, a hard link, a duplicate photo, symbolic links (one dangling), a hidden file and an empty one. One file is deleted after the image is built, and the listing should leave it out.
+
+The evidence list only says whether an image was indexed. To see the files eviSeal listed inside each image, which is the signed inventory from intake, run:
+
+```bash
+python scripts/show_inventory.py --case-id case-demo-001
+```
+
+Add `--item-id <item ID>` for one item. A file that is not a raw ext4 image, such as a ZIP or a disk image with a partition table, shows as Not indexed with nothing listed.
+
+Running it again is safe. It keeps everything that exists, including the passwords it set before and the images the case already holds, and it downloads DFR-15 only once.
+
+- `--case-id` and `--title` name another case.
+- `--no-start` uses the stack as it runs now, without rebuilding it.
+- `--no-images` skips the images, and with them the download from NIST.
+- `--local` sets up a backend run outside Docker instead: the migrations, the accounts and the case, on the database `EVISEAL_DATABASE_URL` names. Its passwords go to `var/demo/accounts-local.md`.
+
+On a Linux host, the first run stops after it creates the keys and prints the `chown` command from step 2. Run it, then run the script again.
+
+To start over, run `docker compose down -v`, which deletes the demo data and its accounts, then run the script again. The demo accounts are for test data only.
+
 ## Choosing a database
 
 The backend runs on SQLite, PostgreSQL 17 or MySQL 8.4, and CI runs every database test on all three. MariaDB is not tested. `EVISEAL_DATABASE_URL` picks the database; no other setting or code changes.
