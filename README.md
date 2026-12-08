@@ -56,7 +56,7 @@ For a demo, one script sets up `.env`, the server keys, the stack, four demo acc
 python scripts/demo_setup.py
 ```
 
-Then `python scripts/show_inventory.py` lists the files eviSeal found inside each image.
+Then `python scripts/show_inventory.py` lists the files eviSeal found inside each image. [docs/demo.md](docs/demo.md) walks through the demo step by step.
 
 docs/setup.md covers Windows, Fedora and macOS in more detail.
 

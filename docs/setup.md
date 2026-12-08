@@ -135,7 +135,7 @@ Ports bind to 127.0.0.1 only. Data persists in the `db-data` and `evidence-data`
 
 ## A demo in one step
 
-For a pilot demo or a manual test, one script runs the steps above and sets up a case with its team. Run it from the repository root with the virtual environment active:
+For a pilot demo or a manual test, one script runs the steps above and sets up a case with its team. [demo.md](demo.md) is the short version for running and showing the demo; this section has the details. Run it from the repository root with the virtual environment active:
 
 ```bash
 python scripts/demo_setup.py
