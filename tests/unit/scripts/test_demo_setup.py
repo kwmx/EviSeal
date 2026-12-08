@@ -67,6 +67,10 @@ def already(command: list[str]) -> Reply:
     return 1, f"Error: {command[command.index('eviseal-server') + 1]} already exists."
 
 
+def ignore(passwords: dict[str, str | None]) -> None:
+    """A save that keeps nothing, for tests that look only at the result."""
+
+
 def private(path: Path) -> bool:
     return stat.S_IMODE(path.stat().st_mode) == 0o600
 
@@ -203,7 +207,7 @@ def test_locally_the_password_goes_through_a_file_that_is_removed() -> None:
 
 def test_the_demo_case_gets_its_accounts_team_and_recipient_in_order() -> None:
     runner = FakeRunner()
-    seeded = seed(Server(["eviseal-server"], in_container=False, run=runner), Demo(), {})
+    seeded = seed(Server(["eviseal-server"], in_container=False, run=runner), Demo(), {}, ignore)
     actions = [command[1:3] for command in runner.commands()]
     assert actions == [["users", "create"]] * 4 + [
         ["cases", "create"],
@@ -231,7 +235,9 @@ def test_the_demo_case_gets_its_accounts_team_and_recipient_in_order() -> None:
 
 def test_a_second_run_keeps_what_exists_and_the_passwords_it_knows() -> None:
     server = Server(["eviseal-server"], in_container=False, run=FakeRunner(already))
-    seeded = seed(server, Demo(), {"admin": "earlier-admin-pass", "leader.one": "earlier-leader"})
+    seeded = seed(
+        server, Demo(), {"admin": "earlier-admin-pass", "leader.one": "earlier-leader"}, ignore
+    )
     assert seeded.passwords == {
         "admin": "earlier-admin-pass",
         "officer.one": None,
@@ -506,3 +512,27 @@ def test_no_images_skips_the_image_step(tmp_path: Path, monkeypatch: pytest.Monk
     runner, started = docker_run(tmp_path, monkeypatch, "darwin")
     assert demo_setup.main(["--no-start", "--no-images"], run=runner) == 0
     assert started == ["waited"]
+
+
+def test_new_passwords_are_saved_before_a_later_step_can_fail(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(demo_setup, "REPO", tmp_path)
+    monkeypatch.setattr(demo_setup, "local_server_command", lambda: "eviseal-server")
+
+    def bad_case(command: list[str]) -> Reply:
+        if command[1:3] == ["cases", "create"]:
+            return 1, "Error: The case ID is not valid."
+        return 0, "ok"
+
+    assert demo_setup.main(["--local", "--case-id", "bad id"], run=FakeRunner(bad_case)) == 1
+    assert "cases create failed" in capsys.readouterr().err
+    saved = known_passwords(tmp_path / demo_setup.LOCAL_ACCOUNTS_FILE)
+    assert set(saved) == {account.username for account in ACCOUNTS}
+
+    # The retry finds the accounts already there and keeps their saved passwords.
+    def exists_then_ok(command: list[str]) -> Reply:
+        return already(command) if command[1:3] == ["users", "create"] else (0, "ok")
+
+    assert demo_setup.main(["--local"], run=FakeRunner(exists_then_ok)) == 0
+    assert known_passwords(tmp_path / demo_setup.LOCAL_ACCOUNTS_FILE) == saved

@@ -380,18 +380,30 @@ class Seeded:
     log: list[str]
 
 
-def seed(server: Server, demo: Demo, earlier: dict[str, str]) -> Seeded:
-    """Create the accounts, the case, its team and its recipient, keeping what exists."""
-    passwords: dict[str, str | None] = {}
+def seed(
+    server: Server,
+    demo: Demo,
+    earlier: dict[str, str],
+    save: Callable[[dict[str, str | None]], None],
+) -> Seeded:
+    """Create the accounts, the case, its team and its recipient, keeping what exists.
+
+    ``save`` receives the passwords after each new account, before anything
+    else can fail. A run that stops at a later step leaves every new password
+    on file, so the next run can carry them over.
+    """
+    passwords: dict[str, str | None] = {
+        account.username: earlier.get(account.username) for account in ACCOUNTS
+    }
     log = []
     for account in ACCOUNTS:
         password = new_password()
         outcome = server.create_user(account, password)
         if outcome.created:
             passwords[account.username] = password
+            save(passwords)
             log.append(f"Created account {account.username}.")
         else:
-            passwords[account.username] = earlier.get(account.username)
             log.append(f"Kept account {account.username}: {outcome.message}")
 
     case = ["--case-id", demo.case_id]
@@ -716,7 +728,11 @@ def main(argv: Sequence[str] | None = None, run: Runner = run_command) -> int:
         # A failed migration stops the run, whatever its message says.
         server.call("db", "upgrade", keep_existing=False)
         print("Database is up to date.")
-        seeded = seed(server, demo, known_passwords(REPO / accounts_file))
+
+        def save(passwords: dict[str, str | None]) -> None:
+            write_private(REPO / accounts_file, accounts_text(demo, passwords))
+
+        seeded = seed(server, demo, known_passwords(REPO / accounts_file), save)
         for line in seeded.log:
             print(line)
         write_private(REPO / accounts_file, accounts_text(demo, seeded.passwords))
