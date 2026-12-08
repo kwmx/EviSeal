@@ -1,8 +1,9 @@
 """Show the files eviSeal listed inside each image of a case: its signed inventories.
 
-The pilot's screens say only whether an image was indexed. This prints what
-indexing recorded and signed at intake, one row per path, as the raw-ext4-1
-profile lists it (docs/records.md). Run it from the repository root while the
+The pilot's screens show an image's coverage, file count and Merkle root, but
+not the files themselves (docs/decisions.md, D12). This prints what indexing
+recorded and signed at intake, one row per path, as the raw-ext4-1 profile
+lists it (docs/records.md). Run it from the repository root while the
 Docker stack is running:
 
     python scripts/show_inventory.py --case-id case-demo-001

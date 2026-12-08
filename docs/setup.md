@@ -152,7 +152,7 @@ Last, the seizing officer registers two test images in the case, so they show in
 
 It also builds `var/demo/images/try-me.ext4` (scripts/try_me_image.py) without registering it, so you can register it yourself as `officer.one` on the **Register evidence** screen. `try-me.expected.txt` beside it lists the 11 paths eviSeal should find: names with spaces and in Arabic, a hard link, a duplicate photo, symbolic links (one dangling), a hidden file and an empty one. One file is deleted after the image is built, and the listing should leave it out.
 
-The evidence list only says whether an image was indexed. To see the files eviSeal listed inside each image, which is the signed inventory from intake, run:
+The evidence list shows whether an image was indexed, and the item page adds its profile, file count and Merkle root. The files themselves are not shown to users in the pilot (`docs/decisions.md`, D12). To see the files eviSeal listed inside each image, which is the signed inventory from intake, run:
 
 ```bash
 python scripts/show_inventory.py --case-id case-demo-001

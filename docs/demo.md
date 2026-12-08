@@ -58,7 +58,7 @@ Each step names who to sign in as. Everything you do is signed into the case's c
 
 ## 4. See the files inside an image
 
-The **Evidence** screen only says whether an image was indexed. To see the files eviSeal listed inside each one, run:
+The **Evidence** screen shows whether an image was indexed, and an image's item page adds its profile, the number of files listed and the Merkle root of the file list. The files themselves aren't shown to users in the pilot (`docs/decisions.md`, D12). To see the files eviSeal listed inside each image, run:
 
 ```bash
 python scripts/show_inventory.py
