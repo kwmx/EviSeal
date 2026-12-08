@@ -127,3 +127,11 @@ def test_the_a3_step_releases_with_an_export_grant(tmp_path: Path) -> None:
     result = attempt_export(tmp_path / "export", "export")
     assert result["outcome"] == "Released"
     assert result["released_files"] > 0
+
+
+def test_a_refusal_for_another_reason_is_not_scored_as_released(tmp_path: Path) -> None:
+    # An export grant to a recipient not named for the case: refused, nothing released.
+    result = attempt_export(tmp_path / "export", "export", recipient="unknown-team")
+    assert result["refusal"] is not None
+    assert result["released_files"] == 0
+    assert result["outcome"] == "refused: recipient_not_named"

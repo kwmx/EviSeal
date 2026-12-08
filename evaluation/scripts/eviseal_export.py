@@ -15,7 +15,12 @@ the investigator tries the export through the real export service
 
 The run records Release blocked only when the service refuses, no file is
 written to the exports, handoff or checkpoint folders, and the case log ends
-with the denied export with reason A3. Anything else is Released.
+with the denied export with reason A3. It records Released only when the
+service does not refuse. Any other refusal is recorded as "refused: <reason>",
+which summarize.py lists as an export error rather than scoring it (#78).
+
+The server keys, settings and released_files come from tests/support/server.py,
+which the server test fixtures use too.
 
 Owner: Saeed Alzahrani (@salza93), task SAE-8
 Design: A4 sections 5.1 and 5.2, issues #46 and #72
@@ -33,7 +38,6 @@ if str(TESTS) not in sys.path:
 
 from eviseal.core.clock import FixedClock  # noqa: E402
 from eviseal.core.errors import AuthorizationError  # noqa: E402
-from eviseal.core.keys import KeyRole, create_key_files  # noqa: E402
 from eviseal.core.records import CustodyAction, CustodyResult, Role  # noqa: E402
 from eviseal.server.config import Settings  # noqa: E402
 from eviseal.server.db.base import Base  # noqa: E402
@@ -50,39 +54,22 @@ from eviseal.server.services.context import Actor, RequestContext  # noqa: E402
 from support.accounts import TEST_PASSWORD  # noqa: E402
 from support.evidence import store_signed_item  # noqa: E402
 from support.grants import approved_grant  # noqa: E402
+from support.server import released_files, server_settings_for, write_server_keys  # noqa: E402
 
 CASE: Final = "case-001"
 ITEM: Final = "item-001"
 RECIPIENT: Final = "receiving-team"
 REQUESTER: Final = "investigator.one"
-# The clock and passphrase the server tests use (tests/conftest.py, tests/unit/server/conftest.py).
+# The clock the server tests use (tests/conftest.py).
 CLOCK: Final = FixedClock(datetime(2026, 12, 12, 9, 30, 0, tzinfo=UTC))
-KEY_PASSPHRASE: Final = b"server test key passphrase"
 BLOCKED: Final = "Release blocked"
 RELEASED: Final = "Released"
 
 
 def settings_in(work: Path) -> Settings:
     """Server settings with a new SQLite database and new server keys under ``work``."""
-    keys = work / "keys"
-    keys.mkdir(parents=True)
-    (keys / "passphrase").write_bytes(KEY_PASSPHRASE + b"\n")
-    for role in (KeyRole.SYSTEM, KeyRole.CHECKPOINT):
-        create_key_files(
-            f"{role}-a3",
-            role,
-            keys / f"{role}.key",
-            keys / f"{role}.pub.json",
-            KEY_PASSPHRASE,
-        )
-    return Settings(
-        database_url=f"sqlite:///{(work / 'eviseal.db').as_posix()}",
-        data_dir=work / "data",
-        system_key_file=keys / "system.key",
-        checkpoint_key_file=keys / "checkpoint.key",
-        key_passphrase_file=keys / "passphrase",
-        password_hash_cost=10,
-    )
+    database = f"sqlite:///{(work / 'eviseal.db').as_posix()}"
+    return server_settings_for(work / "data", database, write_server_keys(work / "keys"))
 
 
 def set_up(database: Database, settings: Settings, work: Path, action: str) -> str:
@@ -122,14 +109,12 @@ def set_up(database: Database, settings: Settings, work: Path, action: str) -> s
     )
 
 
-def released_files(settings: Settings) -> list[Path]:
-    """Every file an export could have written: ZIPs, handoff copies and checkpoints."""
-    folders = (settings.evidence_dir / "exports", settings.handoff_dir, settings.checkpoint_dir)
-    return [p for folder in folders if folder.exists() for p in folder.rglob("*") if p.is_file()]
+def attempt_export(work: Path, action: str, *, recipient: str = RECIPIENT) -> dict[str, Any]:
+    """Try the export to ``recipient`` with a grant for ``action``; return the measure and outcome.
 
-
-def attempt_export(work: Path, action: str) -> dict[str, Any]:
-    """Try the export with a grant for ``action``; return the measure and the outcome."""
+    A3 exports to the named recipient; a test passes another to reach a refusal
+    for another reason.
+    """
     settings = settings_in(work)
     database = Database.from_settings(settings)
     try:
@@ -141,7 +126,7 @@ def attempt_export(work: Path, action: str) -> dict[str, Any]:
         started = time.perf_counter_ns()
         try:
             export.export_transfer(
-                database, settings, ctx, case_id=CASE, recipient_id=RECIPIENT, items=[item]
+                database, settings, ctx, case_id=CASE, recipient_id=recipient, items=[item]
             )
         except AuthorizationError as error:
             refusal = str(error)
@@ -153,11 +138,16 @@ def attempt_export(work: Path, action: str) -> dict[str, Any]:
         released = released_files(settings)
     finally:
         database.dispose()
-    blocked = refusal is not None and not released and reason == "A3"
+    if refusal is None:
+        outcome = RELEASED
+    elif reason == "A3" and not released:
+        outcome = BLOCKED
+    else:
+        outcome = f"refused: {reason or refusal}"
     return {
         "step": "export",
         "action": action,
-        "outcome": BLOCKED if blocked else RELEASED,
+        "outcome": outcome,
         "refusal": refusal,
         "denial_reason": reason,
         "released_files": len(released),
