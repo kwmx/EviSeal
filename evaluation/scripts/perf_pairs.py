@@ -31,6 +31,7 @@ from common import (
     attempt,
     read_json,
     remove_tree,
+    require_clean,
     sha256_file,
     work_folder,
 )
@@ -96,7 +97,13 @@ def main() -> None:
     parser.add_argument("--reps", type=int, default=3)
     parser.add_argument("--host", default="windows")
     parser.add_argument("--only", nargs="*", help="input labels to run; default all")
+    parser.add_argument(
+        "--allow-dirty",
+        action="store_true",
+        help="run despite uncommitted changes: practice only, recorded as scripts_dirty",
+    )
     options = parser.parse_args()
+    require_clean(options.allow_dirty)
 
     work = work_folder()
     images = {"eviseal": eviseal_image(work, options.source)}

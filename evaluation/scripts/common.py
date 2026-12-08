@@ -89,6 +89,49 @@ def scripts_commit() -> str:
     return output(["git", "-C", REPO, "rev-parse", "HEAD"])
 
 
+# Runs write their results here, so results never count as a change to the checkout.
+RESULTS_PATHSPEC: Final = ":(exclude)evaluation/runs"
+
+
+def local_changes(repo: Path | None = None) -> tuple[str, ...]:
+    """Uncommitted changes in the checkout (this one by default), apart from run results.
+
+    Each entry is a line of ``git status --porcelain``, such as
+    "M  evaluation/scripts/run_pairs.py" or "?? notes.txt". The checkout is
+    read once per process: every caller, with or without ``repo``, gets the
+    state the run started with, so run.json records what require_clean saw.
+    """
+    return _status_at_start((REPO if repo is None else repo).resolve())
+
+
+@functools.cache
+def _status_at_start(repo: Path) -> tuple[str, ...]:
+    """Read the status of one resolved checkout path once, and keep it."""
+    # Untracked files are listed explicitly: a status.showUntrackedFiles=no
+    # setting would otherwise hide a new script from the check.
+    command = ["git", "-C", repo, "status", "--porcelain", "--untracked-files=all"]
+    listing = run([*command, "--", ".", RESULTS_PATHSPEC])
+    return tuple(line for line in listing.stdout.splitlines() if line.strip())
+
+
+def require_clean(allow_dirty: bool, repo: Path | None = None) -> None:
+    """Stop a run that could not be traced to scripts_commit, unless it is a practice run.
+
+    Raises:
+        SystemExit: If the checkout has uncommitted changes and ``allow_dirty`` is False.
+    """
+    changes = local_changes(repo)
+    if not changes or allow_dirty:
+        return
+    shown = "\n  ".join(changes[:10]) + ("\n  ..." if len(changes) > 10 else "")
+    raise SystemExit(
+        "The checkout has uncommitted changes, so these runs could not be traced to "
+        f"its commit:\n  {shown}\n"
+        "Commit or stash them first. For a practice run that is not for the report, "
+        "pass --allow-dirty; each run.json then records scripts_dirty as true."
+    )
+
+
 def sha256_file(path: Path) -> str:
     """The SHA-256 of a file, read in 1 MiB blocks."""
     digest = hashlib.sha256()
