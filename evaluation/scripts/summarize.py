@@ -32,6 +32,12 @@ Each ratio states its timing scope (SCOPE, as agreed on #46): verify is like
 for like, while intake and export compare eviSeal's function time with
 ProofTrail's CLI time.
 
+The performance section records the #75 decisions: eviSeal's PF work files
+sit inside its container as ProofTrail's do, so export and verify are measured
+the same way (PERF_CONDITIONS); the one cost optimization A4 5.4 allows before
+the freeze, with the verify times before and after it (OPTIMIZATION); and the
+measured cause of any small-input verify miss (MISS_CAUSES).
+
 A table lists the twelve scenarios A4 Appendix B.3 made from A3's ten
 mismatches (A3_CONDITIONS): for eviSeal and each ProofTrail reader, which ran
 and whether each matched its expected label, with the reason for any that did
@@ -91,6 +97,40 @@ CONDITION_COLUMNS: Final = {
 # Run statuses of a scenario a tool did not run on purpose; the run gives the reason.
 NOT_RUN_STATUSES: Final = {"no input", "unsupported", "not run"}
 NOT_RUN: Final = "Not run"
+# Agreed on #75 (issuecomment-7509336143).
+PERF_CONDITIONS: Final = (
+    "Both tools keep their PF work files inside their own container: eviSeal's "
+    "N1, exported ZIP, receiver files and store, as ProofTrail's vault, so export "
+    "and verify are measured the same way for both (A4 section 5.2)."
+)
+OPTIMIZATION: Final = {
+    "change": (
+        "eviseal.Dockerfile compiles the standard library's bytecode at build time, "
+        "so a new container no longer compiles it on its first Python start. "
+        "eviSeal's code is not changed."
+    ),
+    "rule": "The one cost optimization A4 section 5.4 allows before the freeze (#75).",
+    "effect": (
+        "A new container's CLI start fell from about 0.6 s to 0.28 s, about 0.36 s "
+        "per verify, measured apart from the work-file fix (#75)."
+    ),
+    "both_fixes": (
+        "The verify times below include both #75 changes: this optimization and the "
+        "work-file fix described above. Most of the drop at 128 MiB and DFR-15 "
+        "comes from the work-file fix, which is a measurement fix, not this "
+        "optimization."
+    ),
+    "before": "PF dry run on main at 2cdb3a2, one repetition, Windows",
+    "after": "PF dry run with both changes, source df05678, one repetition, Windows",
+    "verify_before_s": {"1K": 0.828, "8M": 0.953, "128M": 3.209, "cfreds": 6.910},
+    "verify_after_s": {"1K": 0.258, "8M": 0.275, "128M": 0.749, "cfreds": 1.519},
+}
+# The cause of a small-input verify miss, as measured on #75: reported with the miss.
+START_UP: Final = (
+    "interpreter start-up and imports, about 0.2 s, against ProofTrail's compiled "
+    "binary (pt-verify, Rust)"
+)
+MISS_CAUSES: Final = {("1K", "verify"): START_UP, ("8M", "verify"): START_UP}
 # What each timed ratio compares (#46).
 SCOPE: Final = {
     "verify": "like for like: both are CLI runs",
@@ -391,10 +431,11 @@ def perf_checks(perf: dict[str, Any]) -> list[str]:
             if phase in ours and baseline_phase in base and base[baseline_phase] > 0:
                 ratio = ours[phase] / base[baseline_phase]
                 met = "met" if ratio <= TARGET_RATIO else "MISSED"
+                cause = MISS_CAUSES.get((label, phase)) if met == "MISSED" else None
                 lines.append(
                     f"- {label} {phase}: {ours[phase]:.3f} s against {base[baseline_phase]:.3f} s, "
                     f"{ratio:.1f}x (target at most {TARGET_RATIO:g}x): {met}. "
-                    f"Scope: {SCOPE[phase]}"
+                    f"Scope: {SCOPE[phase]}" + (f". Budget miss; cause: {cause}" if cause else "")
                 )
         if "indexing" in ours:
             met = "met" if ours["indexing"] <= TARGET_INDEX_S else "MISSED"
@@ -415,6 +456,20 @@ def perf_checks(perf: dict[str, Any]) -> list[str]:
                 f"(target 64 KiB): {met}"
             )
     return lines
+
+
+def optimization_lines() -> list[str]:
+    """The one cost optimization, its own effect, and verify before and after both #75 changes."""
+    out = ["### The one cost optimization (A4 section 5.4)", ""]
+    out += [str(OPTIMIZATION["rule"]), "", str(OPTIMIZATION["change"]), ""]
+    out += [f"Its own effect: {OPTIMIZATION['effect']}", "", str(OPTIMIZATION["both_fixes"]), ""]
+    out += ["| Input | Verify before both changes | Verify after both changes |"]
+    out.append("| --- | --- | --- |")
+    for label, before in OPTIMIZATION["verify_before_s"].items():
+        after = OPTIMIZATION["verify_after_s"][label]
+        out.append(f"| {label} | {before:.3f} s | {after:.3f} s |")
+    out += ["", f"Before: {OPTIMIZATION['before']}. After: {OPTIMIZATION['after']}.", ""]
+    return out
 
 
 def markdown(
@@ -481,7 +536,8 @@ def markdown(
         out.append(f"- Peak verifier memory, {tool}: {peak / 1024:.1f} MiB")
     out.append("")
     if perf:
-        out += ["## Performance runs (medians)", "", *perf_checks(perf), ""]
+        out += ["## Performance runs (medians)", "", PERF_CONDITIONS, "", *perf_checks(perf), ""]
+        out += optimization_lines()
     return "\n".join(out)
 
 
@@ -515,6 +571,8 @@ def main() -> None:
             "a3_conditions": conditions,
             "timing": timing,
             "performance": perf,
+            "performance_conditions": PERF_CONDITIONS,
+            "optimization": OPTIMIZATION,
         },
     )
     print(text)

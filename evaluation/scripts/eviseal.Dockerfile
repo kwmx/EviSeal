@@ -29,6 +29,13 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
     TZ=UTC
 
+# The one cost optimization A4 section 5.4 allows before the freeze (#75). The
+# base image ships the standard library without bytecode, so each new
+# container compiled it again on its first Python start: about 0.36 s on every
+# verify in the PF dry run. It is compiled once here; eviSeal's code is not
+# changed.
+RUN python -m compileall -q -x '/(site-packages|test|idle_test)/' /usr/local/lib/python3.12
+
 WORKDIR /opt/eviseal
 COPY . .
 # The server extra gives the real indexing service (its module imports SQLAlchemy).

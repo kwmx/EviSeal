@@ -1,9 +1,12 @@
-"""The SAE-8 summary's A3-condition table and eviSeal's sender decision (#72, #76).
+"""The SAE-8 summary: A3-condition table, sender decision and PF records (#72, #75, #76).
 
 summarize.py lists the twelve scenarios A4 Appendix B.3 made from A3's ten
 mismatches, with what ran and whether each matched its label, and scores
 eviSeal's A3 from the outcome eviseal_export.py records. These tests feed it
-decisions as collect() builds them.
+decisions as collect() builds them. They also check the #75 records: a
+small-input verify miss comes with its measured cause, and the one cost
+optimization states its own effect apart from the verify times before and
+after both #75 changes.
 
 Owner: Saeed Alzahrani (@salza93), task SAE-8
 Design: A4 sections 5.1 and 5.4 and Appendix B.3, issues #72 and #76
@@ -15,7 +18,15 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "evaluation" / "scripts"))
 
-from summarize import A3_CONDITIONS, a3_conditions, condition_lines, eviseal_decision
+from summarize import (
+    A3_CONDITIONS,
+    START_UP,
+    a3_conditions,
+    condition_lines,
+    eviseal_decision,
+    optimization_lines,
+    perf_checks,
+)
 
 P2B_REASON = "Not run for the pilot (#41): no format proves supersession"
 PT_REASON = "ProofTrail takes no supersession reference"
@@ -67,3 +78,28 @@ def test_eviseals_a3_is_scored_from_the_recorded_outcome() -> None:
     assert eviseal_decision(sender, {"outcome": "Release blocked"}) == ("Release blocked", "ran")
     assert eviseal_decision(sender, {"outcome": "Released"}) == ("Released", "ran")
     assert eviseal_decision(sender, {}) == (None, "export error")
+
+
+def perf(eviseal_verify: float) -> dict[str, Any]:
+    return {"1K": {"eviseal": {"verify": eviseal_verify}, "prooftrail": {"verify": 0.01}}}
+
+
+def test_a_small_input_verify_miss_is_reported_with_its_cause() -> None:
+    (line,) = perf_checks(perf(0.25))
+    assert "MISSED" in line
+    assert line.endswith(f"Budget miss; cause: {START_UP}")
+
+
+def test_a_met_verify_carries_no_cause() -> None:
+    (line,) = perf_checks(perf(0.015))
+    assert line.endswith("met. Scope: like for like: both are CLI runs")
+
+
+def test_the_optimization_keeps_its_own_effect_apart_from_both_fixes() -> None:
+    text = "\n".join(optimization_lines())
+    assert "The one cost optimization A4 section 5.4 allows before the freeze (#75)." in text
+    assert "Its own effect: A new container's CLI start fell from about 0.6 s to 0.28 s" in text
+    assert "include both #75 changes" in text
+    assert "the work-file fix, which is a measurement fix, not this optimization" in text
+    assert "| 1K | 0.828 s | 0.258 s |" in text
+    assert "| cfreds | 6.910 s | 1.519 s |" in text
