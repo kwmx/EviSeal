@@ -1,0 +1,23 @@
+$ pt-verify case-i1b.zip --pubkey vault/keys/examiner-01.pub.pem --ledger-checkpoint 18:7f3b6c11e8bba7755ea30de55b90b29066c89a087d94040669cfc8a90f10690c
+ProofTrail Independent Verification  (protocol prooftrail/1)
+
+Package ..... case-i1b.zip
+Fingerprint . af1b97f2669459ba5a13def7554c7bca47ca3f47c0d55d7768af8e812843c2a6
+
+Package structure ................. VALID   (14 files, 8414114 bytes)
+Package manifest signature ........ VALID   (ed25519, key examiner-01, fingerprint 832b19d54eda49fa…)
+Manifest file digests ............. VALID   (12/12 files)
+Integrity certificate signature ... VALID   (ed25519, key examiner-01)
+Exhibit digests (SHA-256) ......... VALID   (2/2)
+Exhibit digests (SHA3-256) ........ VALID   (2/2)
+Exhibit digests (MD5/SHA-1, info) . VALID   (reported, never relied on)
+Custody chain ..................... VALID   (seq 1–3, head d49459144bc2b90c…)
+Event signatures .................. VALID   (3/3 signed events valid, 0 unsigned)
+Authorization scope ............... VALID   (no authorizations recorded (not enforced))
+Merkle batch roots ................ VALID   (1/1 batches)
+Inclusion proofs .................. VALID   (3/3)
+Ledger chain ...................... VALID   (18 entries, 1/1 batches anchored, checkpoint 18 matched)
+Timestamp coherence ............... VALID   (3 events)
+
+RESULT: VERIFICATION PASSED
+exit code: 0

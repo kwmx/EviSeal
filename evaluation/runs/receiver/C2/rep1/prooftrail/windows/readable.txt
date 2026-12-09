@@ -1,0 +1,27 @@
+$ pt-verify c2.zip --pubkey vault/keys/examiner-01.pub.pem --ledger-checkpoint 1:1c6f9b189b94a5a9d58218a705243d9bd8a534d22e30612e51091ac734beda8b
+ProofTrail Independent Verification  (protocol prooftrail/1)
+
+Package ..... c2.zip
+Fingerprint . 25b024a84e340e2908192d68a80b6bdb56479aa3811c25076eda186760eb6f90
+
+Package structure ................. VALID   (13 files, 15423 bytes)
+Package manifest signature ........ VALID   (ed25519, key examiner-01, fingerprint 832b19d54eda49fa…)
+Manifest file digests ............. FAILED  (10/11 files)
+    - custody/events.jsonl: size 1535 != manifest 1527
+    - custody/events.jsonl: SHA-256 mismatch (manifest fd0d5313ce5da2cc…, computed ef84f8d8e1f2c76c…)
+    - custody/events.jsonl: SHA3-256 mismatch (manifest 3cdf483430cfbc88…, computed a0ed52028ec2937c…)
+Integrity certificate signature ... VALID   (ed25519, key examiner-01)
+Exhibit digests (SHA-256) ......... VALID   (1/1)
+Exhibit digests (SHA3-256) ........ VALID   (1/1)
+Exhibit digests (MD5/SHA-1, info) . VALID   (reported, never relied on)
+Custody chain ..................... FAILED  
+    - FAILED at seq 1: record_hash mismatch (expected e2019e25a3e748c2…, got 3f13c73f2a2a4ef5…)
+Event signatures .................. VALID   (2/2 signed events valid, 0 unsigned)
+Authorization scope ............... VALID   (no authorizations recorded (not enforced))
+Merkle batch roots ................ VALID   (1/1 batches)
+Inclusion proofs .................. VALID   (2/2)
+Ledger chain ...................... VALID   (1 entries, 1/1 batches anchored, checkpoint 1 matched)
+Timestamp coherence ............... VALID   (2 events)
+
+RESULT: VERIFICATION FAILED
+exit code: 1

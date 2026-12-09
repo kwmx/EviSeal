@@ -1,0 +1,2 @@
+debugfs 1.47.0 (5-Feb-2023)
+/Lyra-dir-X4/absent-X4.txt: File not found by ext2_lookup 

@@ -9,11 +9,15 @@ repos:
       - id: check-yaml
       - id: check-toml
       - id: check-merge-conflict
+      # The sealed H1 to H8 set and the raw run results keep their exact bytes.
       - id: end-of-file-fixer
+        exclude: ^evaluation/(runs|heldout)/
       - id: trailing-whitespace
         args: [--markdown-linebreak-ext=md]
+        exclude: ^evaluation/(runs|heldout)/
       - id: mixed-line-ending
         args: [--fix=lf]
+        exclude: ^evaluation/(runs|heldout)/
       # Stops private keys and large evidence files from being committed.
       - id: detect-private-key
       - id: check-added-large-files

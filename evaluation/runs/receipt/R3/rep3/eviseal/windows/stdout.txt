@@ -1,0 +1,1 @@
+Invalid receipt (archive_mismatch): The receipt names another archive than the one given.

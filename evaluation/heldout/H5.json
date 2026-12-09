@@ -1,0 +1,13 @@
+{
+  "id": "H5",
+  "stage": "receipt",
+  "group": "receipt",
+  "condition": "Valid receipt replayed for a transfer in another case",
+  "base": "Two valid transfers to the same receiver: one in case A, one in case B",
+  "mutation": "Take the valid signed receipt from the case A transfer and present it as the receipt for the case B transfer.",
+  "seed": "a8ca68fb947e5fa67582555069a79c70ad27e854b5a7f38c0157b7303270548a",
+  "sibling": "R3",
+  "expected": "Invalid receipt",
+  "requirements": "RQ10",
+  "reason": "case_mismatch"
+}

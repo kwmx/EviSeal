@@ -1,0 +1,23 @@
+$ pt-verify P2-v2.zip --pubkey vault/keys/examiner-01.pub.pem --ledger-checkpoint 3:6067c71f46920dda05dc0583e59d55ce8605b1347cb3a27e03375eaa8a2b5974
+ProofTrail Independent Verification  (protocol prooftrail/1)
+
+Package ..... P2-v2.zip
+Fingerprint . 8d4f36c7342f387034d703284f1328cf5e9a5b402fde802585db85b72c08e1e3
+
+Package structure ................. VALID   (13 files, 19219 bytes)
+Package manifest signature ........ VALID   (ed25519, key examiner-01, fingerprint 832b19d54eda49fa…)
+Manifest file digests ............. VALID   (11/11 files)
+Integrity certificate signature ... VALID   (ed25519, key examiner-01)
+Exhibit digests (SHA-256) ......... VALID   (1/1)
+Exhibit digests (SHA3-256) ........ VALID   (1/1)
+Exhibit digests (MD5/SHA-1, info) . VALID   (reported, never relied on)
+Custody chain ..................... VALID   (seq 1–5, head 161142e8aeb34911…)
+Event signatures .................. VALID   (4/4 signed events valid, 1 unsigned)
+Authorization scope ............... VALID   (no authorizations recorded (not enforced))
+Merkle batch roots ................ VALID   (2/2 batches)
+Inclusion proofs .................. VALID   (5/5)
+Ledger chain ...................... VALID   (3 entries, 2/2 batches anchored, checkpoint 3 matched)
+Timestamp coherence ............... VALID   (5 events)
+
+RESULT: VERIFICATION PASSED
+exit code: 0

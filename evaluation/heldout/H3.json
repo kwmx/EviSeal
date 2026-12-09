@@ -1,0 +1,13 @@
+{
+  "id": "H3",
+  "stage": "receiver",
+  "group": "image",
+  "condition": "Image claim whose renamed path contradicts the verified listing",
+  "base": "build_n1 with an extraction claim from the 8 MiB ext4 image",
+  "mutation": "Keep the extracted bytes, size and hash. Change the claimed path to a different in-scope path in another directory that is not the file's listed path.",
+  "seed": "043c84bddfb31abba0a0cd170c429e32c4e6c02580476dd179d0a0781a9bbbd5",
+  "sibling": "I3",
+  "expected": "Reject",
+  "requirements": "RQ9",
+  "reason": "I3"
+}

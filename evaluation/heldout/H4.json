@@ -1,0 +1,13 @@
+{
+  "id": "H4",
+  "stage": "receiver",
+  "group": "approval",
+  "condition": "Approval for version 2 used to release version 1",
+  "base": "build_n1 with an item that has versions 1 and 2",
+  "mutation": "The leader's grant names version 2. The export releases version 1 of the same item under that grant.",
+  "seed": "65b7a0bcfbbb9bb91b2e54a19850819331dfa153e9053c9132e6cbcfc17dcda6",
+  "sibling": "A7",
+  "expected": "Reject",
+  "requirements": "RQ8",
+  "reason": "A7"
+}

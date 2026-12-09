@@ -1,0 +1,14 @@
+{
+  "id": "H1",
+  "stage": "receiver",
+  "group": "valid",
+  "condition": "Valid approved transfer with an exhibit type and size never used in development",
+  "base": "build_n1 (tests/support/transfers.py @ e39ceaa)",
+  "mutation": "Replace the N1 exhibit with a synthetic 3 MiB binary file with a .pdf extension, generated from the seed. No other change.",
+  "seed": "b56749ef898d1f23153e08309871ab96ac08223b9b76eb3874ed9e2ea93ea704",
+  "sibling": "N1",
+  "expected": "Accept",
+  "requirements": "RQ1 RQ2 RQ3 RQ4 RQ7 RQ11 RQ13",
+  "reason": "N1"
+}
+

@@ -1,0 +1,13 @@
+{
+  "id": "H7",
+  "stage": "receiver",
+  "group": "freshness",
+  "condition": "Only checkpoint is correctly signed but belongs to another case",
+  "base": "build_n1 plus a valid checkpoint signed by the pinned checkpoint key for a different case",
+  "mutation": "Supply only the other case's checkpoint to the receiver.",
+  "seed": "bd866115c3df5874bb915f545a3aad2899f2795725cec31cf28ed03bdba3fd6c",
+  "sibling": "F2",
+  "expected": "Hold",
+  "requirements": "RQ6",
+  "reason": "checkpoint_wrong_case"
+}

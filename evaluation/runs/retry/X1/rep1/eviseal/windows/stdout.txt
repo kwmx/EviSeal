@@ -1,0 +1,1 @@
+Accept: the same archive was verified before, as attempt 7e9ca1ad2b2f443d9d9f1b53ac7d6fe7. Its report and receipt are in /tmp/tmp7ipx58la/run/store/published/7e9ca1ad2b2f443d9d9f1b53ac7d6fe7.

@@ -1,0 +1,8 @@
+$ pt-verify N1.zip 
+error: the following required arguments were not provided:
+  --pubkey <PUBKEYS>
+
+Usage: pt-verify --pubkey <PUBKEYS> <PACKAGE>
+
+For more information, try '--help'.
+exit code: 2

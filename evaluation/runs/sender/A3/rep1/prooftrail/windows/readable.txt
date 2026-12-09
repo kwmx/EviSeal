@@ -1,0 +1,3 @@
+$ prooftrail export case-a3 --out A3.zip --sign investigator-02
+error: blocked by warrant enforcement: export on this case is outside the authorized scope (violation recorded as seq 3 and anchored)
+exit code: 2

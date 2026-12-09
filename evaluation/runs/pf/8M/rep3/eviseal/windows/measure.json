@@ -1,0 +1,45 @@
+{
+  "input_bytes": 8388608,
+  "items": 1,
+  "phases": {
+    "certificate": {
+      "exit_code": 0,
+      "wall_s": 0.00044657
+    },
+    "export": {
+      "exit_code": 0,
+      "wall_s": 0.041088944
+    },
+    "hashing": {
+      "exit_code": 0,
+      "wall_s": 0.054159009
+    },
+    "indexing": {
+      "coverage": "opaque",
+      "exit_code": 0,
+      "leaf_count": null,
+      "wall_s": 0.001849555
+    },
+    "intake": {
+      "exit_code": 0,
+      "wall_s": 0.056455134000000004
+    },
+    "receipt_signing": {
+      "exit_code": 0,
+      "wall_s": 0.000543058
+    },
+    "verify": {
+      "clock": "2026-12-08T09:36:00+00:00",
+      "exit_code": 0,
+      "max_rss_kb": 49204,
+      "step": "verify",
+      "wall_s": 0.334455368
+    }
+  },
+  "zip_bytes": 8394059,
+  "zip_compression": [
+    0
+  ],
+  "zip_members": 5,
+  "zip_overhead_bytes": 5451
+}

@@ -1,0 +1,10 @@
+$ pt-verify s2.zip --pubkey vault/keys/examiner-01.pub.pem --ledger-checkpoint 1:1c6f9b189b94a5a9d58218a705243d9bd8a534d22e30612e51091ac734beda8b
+ProofTrail Independent Verification  (protocol prooftrail/1)
+
+Package ..... s2.zip
+
+Package structure ................. FAILED  (package cannot be parsed safely)
+    - duplicate entry name "cover.md"
+
+RESULT: MALFORMED PACKAGE (not verifiable)
+exit code: 2

@@ -1,0 +1,1 @@
+error: blocked by warrant enforcement: export on this case is outside the authorized scope (violation recorded as seq 3 and anchored)

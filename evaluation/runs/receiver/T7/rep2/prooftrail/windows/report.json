@@ -1,0 +1,118 @@
+{
+  "tool": "pt-verify",
+  "protocol": "prooftrail/1",
+  "package": "T7.zip",
+  "fingerprint": "9a0d734ae7dd8ad57ff528c810e61f6c9e20cd1557400f725993e2d04e19f457",
+  "result": "failed",
+  "exit_code": 1,
+  "checks": [
+    {
+      "id": "package_structure",
+      "label": "Package structure",
+      "status": "pass",
+      "summary": "13 files, 14753 bytes",
+      "messages": []
+    },
+    {
+      "id": "manifest_signature",
+      "label": "Package manifest signature",
+      "status": "pass",
+      "summary": "ed25519, key examiner-01, fingerprint a86e9061e5539404…",
+      "messages": []
+    },
+    {
+      "id": "manifest_files",
+      "label": "Manifest file digests",
+      "status": "fail",
+      "summary": "10/11 files",
+      "messages": [
+        "custody/events.jsonl: size 865 != manifest 1527",
+        "custody/events.jsonl: SHA-256 mismatch (manifest 44c05dfcf5478b2d…, computed 3fa1659bae8be456…)",
+        "custody/events.jsonl: SHA3-256 mismatch (manifest 274de424041d8754…, computed 9807b9dd3d3a8153…)"
+      ]
+    },
+    {
+      "id": "certificate_signature",
+      "label": "Integrity certificate signature",
+      "status": "pass",
+      "summary": "ed25519, key examiner-01",
+      "messages": []
+    },
+    {
+      "id": "exhibits_sha256",
+      "label": "Exhibit digests (SHA-256)",
+      "status": "pass",
+      "summary": "1/1",
+      "messages": []
+    },
+    {
+      "id": "exhibits_sha3_256",
+      "label": "Exhibit digests (SHA3-256)",
+      "status": "pass",
+      "summary": "1/1",
+      "messages": []
+    },
+    {
+      "id": "exhibits_legacy",
+      "label": "Exhibit digests (MD5/SHA-1, info)",
+      "status": "pass",
+      "summary": "reported, never relied on",
+      "messages": []
+    },
+    {
+      "id": "custody_chain",
+      "label": "Custody chain",
+      "status": "fail",
+      "summary": "seq 1–1, head 4eb5a7123f0665f1…",
+      "messages": [
+        "certificate custody summary (seq 1–2, head bd5b43ae6ee186d1…) disagrees with the replayed chain (seq 1–1, head 4eb5a7123f0665f1…)"
+      ]
+    },
+    {
+      "id": "event_signatures",
+      "label": "Event signatures",
+      "status": "pass",
+      "summary": "1/1 signed events valid, 0 unsigned",
+      "messages": []
+    },
+    {
+      "id": "authorizations",
+      "label": "Authorization scope",
+      "status": "pass",
+      "summary": "no authorizations recorded (not enforced)",
+      "messages": []
+    },
+    {
+      "id": "merkle_roots",
+      "label": "Merkle batch roots",
+      "status": "fail",
+      "summary": "0/1 batches",
+      "messages": [
+        "batch 1: covers events missing from the custody log"
+      ]
+    },
+    {
+      "id": "inclusion_proofs",
+      "label": "Inclusion proofs",
+      "status": "fail",
+      "summary": "1/2",
+      "messages": [
+        "seq 2: event missing"
+      ]
+    },
+    {
+      "id": "ledger_chain",
+      "label": "Ledger chain",
+      "status": "pass",
+      "summary": "1 entries, 1/1 batches anchored, checkpoint 1 matched",
+      "messages": []
+    },
+    {
+      "id": "timestamps",
+      "label": "Timestamp coherence",
+      "status": "pass",
+      "summary": "1 events",
+      "messages": []
+    }
+  ]
+}

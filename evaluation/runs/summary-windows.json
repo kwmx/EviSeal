@@ -1,0 +1,2558 @@
+{
+  "a3_conditions": [
+    {
+      "B0": {
+        "matched": false,
+        "reason": null,
+        "result": "Accept"
+      },
+      "B1": {
+        "matched": true,
+        "reason": null,
+        "result": "Hold"
+      },
+      "B2": {
+        "matched": true,
+        "reason": null,
+        "result": "Hold"
+      },
+      "eviSeal": {
+        "matched": true,
+        "reason": null,
+        "result": "Hold"
+      },
+      "expected": "Hold",
+      "scenario": "P1"
+    },
+    {
+      "B0": {
+        "matched": false,
+        "reason": null,
+        "result": "Accept"
+      },
+      "B1": {
+        "matched": true,
+        "reason": null,
+        "result": "Hold"
+      },
+      "B2": {
+        "matched": true,
+        "reason": null,
+        "result": "Hold"
+      },
+      "eviSeal": {
+        "matched": true,
+        "reason": null,
+        "result": "Hold"
+      },
+      "expected": "Hold",
+      "scenario": "P2a"
+    },
+    {
+      "B0": {
+        "matched": null,
+        "reason": "ProofTrail takes no supersession reference; listed as unsupported rather than rerunning P2a's input (#46)",
+        "result": "Not run"
+      },
+      "B1": {
+        "matched": null,
+        "reason": "ProofTrail takes no supersession reference; listed as unsupported rather than rerunning P2a's input (#46)",
+        "result": "Not run"
+      },
+      "B2": {
+        "matched": null,
+        "reason": "ProofTrail takes no supersession reference; listed as unsupported rather than rerunning P2a's input (#46)",
+        "result": "Not run"
+      },
+      "eviSeal": {
+        "matched": null,
+        "reason": "Not run for the pilot (#41): no format proves supersession",
+        "result": "Not run"
+      },
+      "expected": "Reject",
+      "scenario": "P2b"
+    },
+    {
+      "B0": {
+        "matched": false,
+        "reason": null,
+        "result": "Accept"
+      },
+      "B1": {
+        "matched": true,
+        "reason": null,
+        "result": "Hold"
+      },
+      "B2": {
+        "matched": true,
+        "reason": null,
+        "result": "Hold"
+      },
+      "eviSeal": {
+        "matched": true,
+        "reason": null,
+        "result": "Hold"
+      },
+      "expected": "Hold",
+      "scenario": "P3"
+    },
+    {
+      "B0": {
+        "matched": false,
+        "reason": null,
+        "result": "Accept"
+      },
+      "B1": {
+        "matched": false,
+        "reason": null,
+        "result": "Accept"
+      },
+      "B2": {
+        "matched": true,
+        "reason": null,
+        "result": "Reject"
+      },
+      "eviSeal": {
+        "matched": true,
+        "reason": null,
+        "result": "Reject"
+      },
+      "expected": "Reject",
+      "scenario": "P4"
+    },
+    {
+      "B0": {
+        "matched": false,
+        "reason": null,
+        "result": "Accept"
+      },
+      "B1": {
+        "matched": false,
+        "reason": null,
+        "result": "Accept"
+      },
+      "B2": {
+        "matched": true,
+        "reason": null,
+        "result": "Reject"
+      },
+      "eviSeal": {
+        "matched": true,
+        "reason": null,
+        "result": "Reject"
+      },
+      "expected": "Reject",
+      "scenario": "P5"
+    },
+    {
+      "B0": {
+        "matched": false,
+        "reason": null,
+        "result": "Accept"
+      },
+      "B1": {
+        "matched": true,
+        "reason": null,
+        "result": "Hold"
+      },
+      "B2": {
+        "matched": true,
+        "reason": null,
+        "result": "Hold"
+      },
+      "eviSeal": {
+        "matched": null,
+        "reason": "Not run for the pilot (#30): every listed member is inside the ZIP",
+        "result": "Not run"
+      },
+      "expected": "Hold",
+      "scenario": "P6"
+    },
+    {
+      "B0": {
+        "matched": false,
+        "reason": null,
+        "result": "Accept"
+      },
+      "B1": {
+        "matched": false,
+        "reason": null,
+        "result": "Accept"
+      },
+      "B2": {
+        "matched": false,
+        "reason": null,
+        "result": "Accept"
+      },
+      "eviSeal": {
+        "matched": true,
+        "reason": null,
+        "result": "Reject"
+      },
+      "expected": "Reject",
+      "scenario": "A1"
+    },
+    {
+      "B0": {
+        "matched": false,
+        "reason": null,
+        "result": "Accept"
+      },
+      "B1": {
+        "matched": false,
+        "reason": null,
+        "result": "Accept"
+      },
+      "B2": {
+        "matched": false,
+        "reason": null,
+        "result": "Accept"
+      },
+      "eviSeal": {
+        "matched": true,
+        "reason": null,
+        "result": "Reject"
+      },
+      "expected": "Reject",
+      "scenario": "A2"
+    },
+    {
+      "B0": {
+        "matched": false,
+        "reason": null,
+        "result": "Accept"
+      },
+      "B1": {
+        "matched": false,
+        "reason": null,
+        "result": "Accept"
+      },
+      "B2": {
+        "matched": false,
+        "reason": null,
+        "result": "Accept"
+      },
+      "eviSeal": {
+        "matched": true,
+        "reason": null,
+        "result": "Reject"
+      },
+      "expected": "Reject",
+      "scenario": "A4"
+    },
+    {
+      "B0": {
+        "matched": false,
+        "reason": null,
+        "result": "Accept"
+      },
+      "B1": {
+        "matched": false,
+        "reason": null,
+        "result": "Accept"
+      },
+      "B2": {
+        "matched": false,
+        "reason": null,
+        "result": "Accept"
+      },
+      "eviSeal": {
+        "matched": true,
+        "reason": null,
+        "result": "Reject"
+      },
+      "expected": "Reject",
+      "scenario": "I1a"
+    },
+    {
+      "B0": {
+        "matched": false,
+        "reason": null,
+        "result": "Accept"
+      },
+      "B1": {
+        "matched": false,
+        "reason": null,
+        "result": "Accept"
+      },
+      "B2": {
+        "matched": false,
+        "reason": null,
+        "result": "Accept"
+      },
+      "eviSeal": {
+        "matched": true,
+        "reason": null,
+        "result": "Hold"
+      },
+      "expected": "Hold",
+      "scenario": "I1b"
+    }
+  ],
+  "optimization": {
+    "after": "PF dry run with both changes, source df05678, one repetition, Windows",
+    "before": "PF dry run on main at 2cdb3a2, one repetition, Windows",
+    "both_fixes": "The verify times below include both #75 changes: this optimization and the work-file fix described above. Most of the drop at 128 MiB and DFR-15 comes from the work-file fix, which is a measurement fix, not this optimization.",
+    "change": "eviseal.Dockerfile compiles the standard library's bytecode at build time, so a new container no longer compiles it on its first Python start. eviSeal's code is not changed.",
+    "effect": "A new container's CLI start fell from about 0.6 s to 0.28 s, about 0.36 s per verify, measured apart from the work-file fix (#75).",
+    "rule": "The one cost optimization A4 section 5.4 allows before the freeze (#75).",
+    "verify_after_s": {
+      "128M": 0.749,
+      "1K": 0.258,
+      "8M": 0.275,
+      "cfreds": 1.519
+    },
+    "verify_before_s": {
+      "128M": 3.209,
+      "1K": 0.828,
+      "8M": 0.953,
+      "cfreds": 6.91
+    }
+  },
+  "performance": {
+    "128M": {
+      "eviseal": {
+        "certificate": 0.000335309,
+        "export": 0.511273531,
+        "hashing": 0.715623475,
+        "indexing": 0.001446152,
+        "intake": 0.717404936,
+        "receipt_signing": 0.000621933,
+        "runs": 3,
+        "verify": 0.865188587,
+        "verify_peak_kib": 49216.0,
+        "zip_bytes": 134223183.0,
+        "zip_overhead_bytes": 5455.0
+      },
+      "prooftrail": {
+        "acquire": 1.763011806,
+        "export": 1.741918087,
+        "runs": 3,
+        "verify": 0.537313332,
+        "verify_peak_kib": 12672.0,
+        "zip_bytes": 134226728.0,
+        "zip_overhead_bytes": 9000.0
+      }
+    },
+    "1K": {
+      "eviseal": {
+        "certificate": 0.000296333,
+        "export": 0.007747236,
+        "hashing": 0.003174022,
+        "indexing": 0.001733833,
+        "intake": 0.005130055,
+        "receipt_signing": 0.000626291,
+        "runs": 3,
+        "verify": 0.315985277,
+        "verify_peak_kib": 47076.0,
+        "zip_bytes": 6469.0,
+        "zip_overhead_bytes": 5445.0
+      },
+      "prooftrail": {
+        "acquire": 0.492265898,
+        "export": 0.534310322,
+        "runs": 3,
+        "verify": 0.006699108,
+        "verify_peak_kib": 4480.0,
+        "zip_bytes": 10016.0,
+        "zip_overhead_bytes": 8992.0
+      }
+    },
+    "8M": {
+      "eviseal": {
+        "certificate": 0.000405702,
+        "export": 0.043834044,
+        "hashing": 0.054029169,
+        "indexing": 0.001849555,
+        "intake": 0.056455134000000004,
+        "receipt_signing": 0.000613356,
+        "runs": 3,
+        "verify": 0.3345269,
+        "verify_peak_kib": 49592.0,
+        "zip_bytes": 8394059.0,
+        "zip_overhead_bytes": 5451.0
+      },
+      "prooftrail": {
+        "acquire": 0.692590301,
+        "export": 0.623095581,
+        "runs": 3,
+        "verify": 0.041067828,
+        "verify_peak_kib": 12544.0,
+        "zip_bytes": 8397602.0,
+        "zip_overhead_bytes": 8994.0
+      }
+    },
+    "cfreds": {
+      "eviseal": {
+        "certificate": 0.000818845,
+        "export": 1.068506406,
+        "hashing": 1.713381709,
+        "indexing": 0.253791574,
+        "intake": 1.979216027,
+        "receipt_signing": 0.000748141,
+        "runs": 3,
+        "verify": 1.58130191,
+        "verify_peak_kib": 50224.0,
+        "zip_bytes": 333438287.0,
+        "zip_overhead_bytes": 5455.0
+      },
+      "prooftrail": {
+        "acquire": 4.148997466,
+        "export": 4.567751434,
+        "runs": 3,
+        "verify": 1.379541046,
+        "verify_peak_kib": 12416.0,
+        "zip_bytes": 333441756.0,
+        "zip_overhead_bytes": 8924.0
+      }
+    }
+  },
+  "performance_conditions": "Both tools keep their PF work files inside their own container: eviSeal's N1, exported ZIP, receiver files and store, as ProofTrail's vault, so export and verify are measured the same way for both (A4 section 5.2).",
+  "performance_inputs": "The 1K, 8M and 128M inputs are the synthetic files of fixtures/synthetic.py, written from its fixed seed and checked against its pinned SHA-256, so every repetition and host reads the same bytes. The PF dry runs before this change, including both columns of the table below, used random bytes made once per work folder.",
+  "scores": {
+    "receipt": {
+      "B0": {
+        "a3_categories": {
+          "correct": 0,
+          "inconsistent": 0,
+          "incorrect_acceptance": 0,
+          "incorrect_rejection": 0,
+          "other_mismatch": 0,
+          "unexpected_hold": 0
+        },
+        "by_group": {},
+        "correct": 0,
+        "expected_accept": 0,
+        "expected_hold_or_reject": 0,
+        "false_accepts": [],
+        "false_rejects": [],
+        "held_cases_rejected": [],
+        "not_scored": {
+          "unsupported": [
+            "R0",
+            "R1",
+            "R2",
+            "R3"
+          ]
+        },
+        "rows": [
+          [
+            "R0",
+            "Valid receipt",
+            "unsupported"
+          ],
+          [
+            "R1",
+            "Invalid receipt",
+            "unsupported"
+          ],
+          [
+            "R2",
+            "Invalid receipt",
+            "unsupported"
+          ],
+          [
+            "R3",
+            "Invalid receipt",
+            "unsupported"
+          ]
+        ],
+        "tested": 0,
+        "unexpected_holds": [],
+        "varies": []
+      },
+      "B0, A3 count": {
+        "a3_categories": {
+          "correct": 0,
+          "inconsistent": 0,
+          "incorrect_acceptance": 0,
+          "incorrect_rejection": 0,
+          "other_mismatch": 0,
+          "unexpected_hold": 0
+        },
+        "by_group": {},
+        "correct": 0,
+        "expected_accept": 0,
+        "expected_hold_or_reject": 0,
+        "false_accepts": [],
+        "false_rejects": [],
+        "held_cases_rejected": [],
+        "not_scored": {
+          "unsupported": [
+            "R0",
+            "R1",
+            "R2",
+            "R3"
+          ]
+        },
+        "rows": [
+          [
+            "R0",
+            "Valid receipt",
+            "unsupported"
+          ],
+          [
+            "R1",
+            "Invalid receipt",
+            "unsupported"
+          ],
+          [
+            "R2",
+            "Invalid receipt",
+            "unsupported"
+          ],
+          [
+            "R3",
+            "Invalid receipt",
+            "unsupported"
+          ]
+        ],
+        "tested": 0,
+        "unexpected_holds": [],
+        "varies": []
+      },
+      "B1": {
+        "a3_categories": {
+          "correct": 0,
+          "inconsistent": 0,
+          "incorrect_acceptance": 0,
+          "incorrect_rejection": 0,
+          "other_mismatch": 0,
+          "unexpected_hold": 0
+        },
+        "by_group": {},
+        "correct": 0,
+        "expected_accept": 0,
+        "expected_hold_or_reject": 0,
+        "false_accepts": [],
+        "false_rejects": [],
+        "held_cases_rejected": [],
+        "not_scored": {
+          "unsupported": [
+            "R0",
+            "R1",
+            "R2",
+            "R3"
+          ]
+        },
+        "rows": [
+          [
+            "R0",
+            "Valid receipt",
+            "unsupported"
+          ],
+          [
+            "R1",
+            "Invalid receipt",
+            "unsupported"
+          ],
+          [
+            "R2",
+            "Invalid receipt",
+            "unsupported"
+          ],
+          [
+            "R3",
+            "Invalid receipt",
+            "unsupported"
+          ]
+        ],
+        "tested": 0,
+        "unexpected_holds": [],
+        "varies": []
+      },
+      "B2": {
+        "a3_categories": {
+          "correct": 0,
+          "inconsistent": 0,
+          "incorrect_acceptance": 0,
+          "incorrect_rejection": 0,
+          "other_mismatch": 0,
+          "unexpected_hold": 0
+        },
+        "by_group": {},
+        "correct": 0,
+        "expected_accept": 0,
+        "expected_hold_or_reject": 0,
+        "false_accepts": [],
+        "false_rejects": [],
+        "held_cases_rejected": [],
+        "not_scored": {
+          "unsupported": [
+            "R0",
+            "R1",
+            "R2",
+            "R3"
+          ]
+        },
+        "rows": [
+          [
+            "R0",
+            "Valid receipt",
+            "unsupported"
+          ],
+          [
+            "R1",
+            "Invalid receipt",
+            "unsupported"
+          ],
+          [
+            "R2",
+            "Invalid receipt",
+            "unsupported"
+          ],
+          [
+            "R3",
+            "Invalid receipt",
+            "unsupported"
+          ]
+        ],
+        "tested": 0,
+        "unexpected_holds": [],
+        "varies": []
+      },
+      "eviSeal": {
+        "a3_categories": {
+          "correct": 4,
+          "inconsistent": 0,
+          "incorrect_acceptance": 0,
+          "incorrect_rejection": 0,
+          "other_mismatch": 0,
+          "unexpected_hold": 0
+        },
+        "by_group": {
+          "receipt": [
+            4,
+            4
+          ]
+        },
+        "correct": 4,
+        "expected_accept": 0,
+        "expected_hold_or_reject": 0,
+        "false_accepts": [],
+        "false_rejects": [],
+        "held_cases_rejected": [],
+        "not_scored": {},
+        "rows": [
+          [
+            "R0",
+            "Valid receipt",
+            "Valid receipt"
+          ],
+          [
+            "R1",
+            "Invalid receipt",
+            "Invalid receipt"
+          ],
+          [
+            "R2",
+            "Invalid receipt",
+            "Invalid receipt"
+          ],
+          [
+            "R3",
+            "Invalid receipt",
+            "Invalid receipt"
+          ]
+        ],
+        "tested": 4,
+        "unexpected_holds": [],
+        "varies": []
+      }
+    },
+    "receiver": {
+      "B0": {
+        "a3_categories": {
+          "correct": 18,
+          "inconsistent": 0,
+          "incorrect_acceptance": 15,
+          "incorrect_rejection": 0,
+          "other_mismatch": 0,
+          "unexpected_hold": 0
+        },
+        "by_group": {
+          "approval": [
+            0,
+            3
+          ],
+          "context": [
+            1,
+            4
+          ],
+          "freshness": [
+            0,
+            5
+          ],
+          "image": [
+            1,
+            5
+          ],
+          "integrity": [
+            9,
+            9
+          ],
+          "screening": [
+            3,
+            3
+          ],
+          "valid": [
+            4,
+            4
+          ]
+        },
+        "correct": 18,
+        "expected_accept": 5,
+        "expected_hold_or_reject": 28,
+        "false_accepts": [
+          "A1",
+          "A2",
+          "A4",
+          "F0",
+          "F3",
+          "I1a",
+          "I1b",
+          "I2",
+          "I3",
+          "P1",
+          "P2a",
+          "P3",
+          "P4",
+          "P5",
+          "P6"
+        ],
+        "false_rejects": [],
+        "held_cases_rejected": [],
+        "not_scored": {
+          "early stop": [
+            "T4"
+          ],
+          "unsupported": [
+            "A3r",
+            "A5",
+            "A6",
+            "A7",
+            "F1",
+            "F2",
+            "F4",
+            "F5",
+            "P2b",
+            "P7"
+          ]
+        },
+        "rows": [
+          [
+            "A1",
+            "Reject",
+            "Accept"
+          ],
+          [
+            "A2",
+            "Reject",
+            "Accept"
+          ],
+          [
+            "A3r",
+            "Reject",
+            "unsupported"
+          ],
+          [
+            "A4",
+            "Reject",
+            "Accept"
+          ],
+          [
+            "A5",
+            "Reject",
+            "unsupported"
+          ],
+          [
+            "A6",
+            "Reject",
+            "unsupported"
+          ],
+          [
+            "A7",
+            "Reject",
+            "unsupported"
+          ],
+          [
+            "C1",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "C2",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "C3",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "F0",
+            "Hold",
+            "Accept"
+          ],
+          [
+            "F1",
+            "Hold",
+            "unsupported"
+          ],
+          [
+            "F2",
+            "Hold",
+            "unsupported"
+          ],
+          [
+            "F3",
+            "Hold",
+            "Accept"
+          ],
+          [
+            "F4",
+            "Hold",
+            "unsupported"
+          ],
+          [
+            "F5",
+            "Reject",
+            "unsupported"
+          ],
+          [
+            "I1a",
+            "Reject",
+            "Accept"
+          ],
+          [
+            "I1b",
+            "Hold",
+            "Accept"
+          ],
+          [
+            "I2",
+            "Reject",
+            "Accept"
+          ],
+          [
+            "I3",
+            "Reject",
+            "Accept"
+          ],
+          [
+            "I4",
+            "Accept",
+            "Accept"
+          ],
+          [
+            "N1",
+            "Accept",
+            "Accept"
+          ],
+          [
+            "N2",
+            "Accept",
+            "Accept"
+          ],
+          [
+            "N3",
+            "Accept",
+            "Accept"
+          ],
+          [
+            "P1",
+            "Hold",
+            "Accept"
+          ],
+          [
+            "P2a",
+            "Hold",
+            "Accept"
+          ],
+          [
+            "P2b",
+            "Reject",
+            "unsupported"
+          ],
+          [
+            "P3",
+            "Hold",
+            "Accept"
+          ],
+          [
+            "P4",
+            "Reject",
+            "Accept"
+          ],
+          [
+            "P5",
+            "Reject",
+            "Accept"
+          ],
+          [
+            "P6",
+            "Hold",
+            "Accept"
+          ],
+          [
+            "P7",
+            "Reject",
+            "unsupported"
+          ],
+          [
+            "P8",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "S1",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "S2",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "S3",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "T1",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "T2",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "T3",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "T4",
+            "Hold",
+            "early stop"
+          ],
+          [
+            "T5",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "T6",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "T7",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "V1",
+            "Accept",
+            "Accept"
+          ]
+        ],
+        "tested": 33,
+        "unexpected_holds": [],
+        "varies": []
+      },
+      "B0, A3 count": {
+        "a3_categories": {
+          "correct": 18,
+          "inconsistent": 0,
+          "incorrect_acceptance": 15,
+          "incorrect_rejection": 0,
+          "other_mismatch": 1,
+          "unexpected_hold": 0
+        },
+        "by_group": {
+          "approval": [
+            0,
+            3
+          ],
+          "context": [
+            1,
+            4
+          ],
+          "freshness": [
+            0,
+            5
+          ],
+          "image": [
+            1,
+            5
+          ],
+          "integrity": [
+            9,
+            10
+          ],
+          "screening": [
+            3,
+            3
+          ],
+          "valid": [
+            4,
+            4
+          ]
+        },
+        "correct": 18,
+        "expected_accept": 5,
+        "expected_hold_or_reject": 29,
+        "false_accepts": [
+          "A1",
+          "A2",
+          "A4",
+          "F0",
+          "F3",
+          "I1a",
+          "I1b",
+          "I2",
+          "I3",
+          "P1",
+          "P2a",
+          "P3",
+          "P4",
+          "P5",
+          "P6"
+        ],
+        "false_rejects": [],
+        "held_cases_rejected": [
+          "T4"
+        ],
+        "not_scored": {
+          "unsupported": [
+            "A3r",
+            "A5",
+            "A6",
+            "A7",
+            "F1",
+            "F2",
+            "F4",
+            "F5",
+            "P2b",
+            "P7"
+          ]
+        },
+        "rows": [
+          [
+            "A1",
+            "Reject",
+            "Accept"
+          ],
+          [
+            "A2",
+            "Reject",
+            "Accept"
+          ],
+          [
+            "A3r",
+            "Reject",
+            "unsupported"
+          ],
+          [
+            "A4",
+            "Reject",
+            "Accept"
+          ],
+          [
+            "A5",
+            "Reject",
+            "unsupported"
+          ],
+          [
+            "A6",
+            "Reject",
+            "unsupported"
+          ],
+          [
+            "A7",
+            "Reject",
+            "unsupported"
+          ],
+          [
+            "C1",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "C2",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "C3",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "F0",
+            "Hold",
+            "Accept"
+          ],
+          [
+            "F1",
+            "Hold",
+            "unsupported"
+          ],
+          [
+            "F2",
+            "Hold",
+            "unsupported"
+          ],
+          [
+            "F3",
+            "Hold",
+            "Accept"
+          ],
+          [
+            "F4",
+            "Hold",
+            "unsupported"
+          ],
+          [
+            "F5",
+            "Reject",
+            "unsupported"
+          ],
+          [
+            "I1a",
+            "Reject",
+            "Accept"
+          ],
+          [
+            "I1b",
+            "Hold",
+            "Accept"
+          ],
+          [
+            "I2",
+            "Reject",
+            "Accept"
+          ],
+          [
+            "I3",
+            "Reject",
+            "Accept"
+          ],
+          [
+            "I4",
+            "Accept",
+            "Accept"
+          ],
+          [
+            "N1",
+            "Accept",
+            "Accept"
+          ],
+          [
+            "N2",
+            "Accept",
+            "Accept"
+          ],
+          [
+            "N3",
+            "Accept",
+            "Accept"
+          ],
+          [
+            "P1",
+            "Hold",
+            "Accept"
+          ],
+          [
+            "P2a",
+            "Hold",
+            "Accept"
+          ],
+          [
+            "P2b",
+            "Reject",
+            "unsupported"
+          ],
+          [
+            "P3",
+            "Hold",
+            "Accept"
+          ],
+          [
+            "P4",
+            "Reject",
+            "Accept"
+          ],
+          [
+            "P5",
+            "Reject",
+            "Accept"
+          ],
+          [
+            "P6",
+            "Hold",
+            "Accept"
+          ],
+          [
+            "P7",
+            "Reject",
+            "unsupported"
+          ],
+          [
+            "P8",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "S1",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "S2",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "S3",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "T1",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "T2",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "T3",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "T4",
+            "Hold",
+            "Reject"
+          ],
+          [
+            "T5",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "T6",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "T7",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "V1",
+            "Accept",
+            "Accept"
+          ]
+        ],
+        "tested": 34,
+        "unexpected_holds": [],
+        "varies": []
+      },
+      "B1": {
+        "a3_categories": {
+          "correct": 22,
+          "inconsistent": 0,
+          "incorrect_acceptance": 11,
+          "incorrect_rejection": 0,
+          "other_mismatch": 0,
+          "unexpected_hold": 0
+        },
+        "by_group": {
+          "approval": [
+            0,
+            3
+          ],
+          "context": [
+            2,
+            4
+          ],
+          "freshness": [
+            3,
+            5
+          ],
+          "image": [
+            1,
+            5
+          ],
+          "integrity": [
+            9,
+            9
+          ],
+          "screening": [
+            3,
+            3
+          ],
+          "valid": [
+            4,
+            4
+          ]
+        },
+        "correct": 22,
+        "expected_accept": 5,
+        "expected_hold_or_reject": 28,
+        "false_accepts": [
+          "A1",
+          "A2",
+          "A4",
+          "F0",
+          "F3",
+          "I1a",
+          "I1b",
+          "I2",
+          "I3",
+          "P4",
+          "P5"
+        ],
+        "false_rejects": [],
+        "held_cases_rejected": [],
+        "not_scored": {
+          "early stop": [
+            "T4"
+          ],
+          "unsupported": [
+            "A3r",
+            "A5",
+            "A6",
+            "A7",
+            "F1",
+            "F2",
+            "F4",
+            "F5",
+            "P2b",
+            "P7"
+          ]
+        },
+        "rows": [
+          [
+            "A1",
+            "Reject",
+            "Accept"
+          ],
+          [
+            "A2",
+            "Reject",
+            "Accept"
+          ],
+          [
+            "A3r",
+            "Reject",
+            "unsupported"
+          ],
+          [
+            "A4",
+            "Reject",
+            "Accept"
+          ],
+          [
+            "A5",
+            "Reject",
+            "unsupported"
+          ],
+          [
+            "A6",
+            "Reject",
+            "unsupported"
+          ],
+          [
+            "A7",
+            "Reject",
+            "unsupported"
+          ],
+          [
+            "C1",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "C2",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "C3",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "F0",
+            "Hold",
+            "Accept"
+          ],
+          [
+            "F1",
+            "Hold",
+            "unsupported"
+          ],
+          [
+            "F2",
+            "Hold",
+            "unsupported"
+          ],
+          [
+            "F3",
+            "Hold",
+            "Accept"
+          ],
+          [
+            "F4",
+            "Hold",
+            "unsupported"
+          ],
+          [
+            "F5",
+            "Reject",
+            "unsupported"
+          ],
+          [
+            "I1a",
+            "Reject",
+            "Accept"
+          ],
+          [
+            "I1b",
+            "Hold",
+            "Accept"
+          ],
+          [
+            "I2",
+            "Reject",
+            "Accept"
+          ],
+          [
+            "I3",
+            "Reject",
+            "Accept"
+          ],
+          [
+            "I4",
+            "Accept",
+            "Accept"
+          ],
+          [
+            "N1",
+            "Accept",
+            "Accept"
+          ],
+          [
+            "N2",
+            "Accept",
+            "Accept"
+          ],
+          [
+            "N3",
+            "Accept",
+            "Accept"
+          ],
+          [
+            "P1",
+            "Hold",
+            "Hold"
+          ],
+          [
+            "P2a",
+            "Hold",
+            "Hold"
+          ],
+          [
+            "P2b",
+            "Reject",
+            "unsupported"
+          ],
+          [
+            "P3",
+            "Hold",
+            "Hold"
+          ],
+          [
+            "P4",
+            "Reject",
+            "Accept"
+          ],
+          [
+            "P5",
+            "Reject",
+            "Accept"
+          ],
+          [
+            "P6",
+            "Hold",
+            "Hold"
+          ],
+          [
+            "P7",
+            "Reject",
+            "unsupported"
+          ],
+          [
+            "P8",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "S1",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "S2",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "S3",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "T1",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "T2",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "T3",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "T4",
+            "Hold",
+            "early stop"
+          ],
+          [
+            "T5",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "T6",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "T7",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "V1",
+            "Accept",
+            "Accept"
+          ]
+        ],
+        "tested": 33,
+        "unexpected_holds": [],
+        "varies": []
+      },
+      "B2": {
+        "a3_categories": {
+          "correct": 24,
+          "inconsistent": 0,
+          "incorrect_acceptance": 9,
+          "incorrect_rejection": 0,
+          "other_mismatch": 0,
+          "unexpected_hold": 0
+        },
+        "by_group": {
+          "approval": [
+            0,
+            3
+          ],
+          "context": [
+            4,
+            4
+          ],
+          "freshness": [
+            3,
+            5
+          ],
+          "image": [
+            1,
+            5
+          ],
+          "integrity": [
+            9,
+            9
+          ],
+          "screening": [
+            3,
+            3
+          ],
+          "valid": [
+            4,
+            4
+          ]
+        },
+        "correct": 24,
+        "expected_accept": 5,
+        "expected_hold_or_reject": 28,
+        "false_accepts": [
+          "A1",
+          "A2",
+          "A4",
+          "F0",
+          "F3",
+          "I1a",
+          "I1b",
+          "I2",
+          "I3"
+        ],
+        "false_rejects": [],
+        "held_cases_rejected": [],
+        "not_scored": {
+          "early stop": [
+            "T4"
+          ],
+          "unsupported": [
+            "A3r",
+            "A5",
+            "A6",
+            "A7",
+            "F1",
+            "F2",
+            "F4",
+            "F5",
+            "P2b",
+            "P7"
+          ]
+        },
+        "rows": [
+          [
+            "A1",
+            "Reject",
+            "Accept"
+          ],
+          [
+            "A2",
+            "Reject",
+            "Accept"
+          ],
+          [
+            "A3r",
+            "Reject",
+            "unsupported"
+          ],
+          [
+            "A4",
+            "Reject",
+            "Accept"
+          ],
+          [
+            "A5",
+            "Reject",
+            "unsupported"
+          ],
+          [
+            "A6",
+            "Reject",
+            "unsupported"
+          ],
+          [
+            "A7",
+            "Reject",
+            "unsupported"
+          ],
+          [
+            "C1",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "C2",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "C3",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "F0",
+            "Hold",
+            "Accept"
+          ],
+          [
+            "F1",
+            "Hold",
+            "unsupported"
+          ],
+          [
+            "F2",
+            "Hold",
+            "unsupported"
+          ],
+          [
+            "F3",
+            "Hold",
+            "Accept"
+          ],
+          [
+            "F4",
+            "Hold",
+            "unsupported"
+          ],
+          [
+            "F5",
+            "Reject",
+            "unsupported"
+          ],
+          [
+            "I1a",
+            "Reject",
+            "Accept"
+          ],
+          [
+            "I1b",
+            "Hold",
+            "Accept"
+          ],
+          [
+            "I2",
+            "Reject",
+            "Accept"
+          ],
+          [
+            "I3",
+            "Reject",
+            "Accept"
+          ],
+          [
+            "I4",
+            "Accept",
+            "Accept"
+          ],
+          [
+            "N1",
+            "Accept",
+            "Accept"
+          ],
+          [
+            "N2",
+            "Accept",
+            "Accept"
+          ],
+          [
+            "N3",
+            "Accept",
+            "Accept"
+          ],
+          [
+            "P1",
+            "Hold",
+            "Hold"
+          ],
+          [
+            "P2a",
+            "Hold",
+            "Hold"
+          ],
+          [
+            "P2b",
+            "Reject",
+            "unsupported"
+          ],
+          [
+            "P3",
+            "Hold",
+            "Hold"
+          ],
+          [
+            "P4",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "P5",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "P6",
+            "Hold",
+            "Hold"
+          ],
+          [
+            "P7",
+            "Reject",
+            "unsupported"
+          ],
+          [
+            "P8",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "S1",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "S2",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "S3",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "T1",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "T2",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "T3",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "T4",
+            "Hold",
+            "early stop"
+          ],
+          [
+            "T5",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "T6",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "T7",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "V1",
+            "Accept",
+            "Accept"
+          ]
+        ],
+        "tested": 33,
+        "unexpected_holds": [],
+        "varies": []
+      },
+      "eviSeal": {
+        "a3_categories": {
+          "correct": 42,
+          "inconsistent": 0,
+          "incorrect_acceptance": 0,
+          "incorrect_rejection": 0,
+          "other_mismatch": 0,
+          "unexpected_hold": 0
+        },
+        "by_group": {
+          "approval": [
+            7,
+            7
+          ],
+          "context": [
+            4,
+            4
+          ],
+          "freshness": [
+            9,
+            9
+          ],
+          "image": [
+            5,
+            5
+          ],
+          "integrity": [
+            10,
+            10
+          ],
+          "screening": [
+            3,
+            3
+          ],
+          "valid": [
+            4,
+            4
+          ]
+        },
+        "correct": 42,
+        "expected_accept": 5,
+        "expected_hold_or_reject": 37,
+        "false_accepts": [],
+        "false_rejects": [],
+        "held_cases_rejected": [],
+        "not_scored": {
+          "no input": [
+            "P2b",
+            "P6"
+          ]
+        },
+        "rows": [
+          [
+            "A1",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "A2",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "A3r",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "A4",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "A5",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "A6",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "A7",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "C1",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "C2",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "C3",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "F0",
+            "Hold",
+            "Hold"
+          ],
+          [
+            "F1",
+            "Hold",
+            "Hold"
+          ],
+          [
+            "F2",
+            "Hold",
+            "Hold"
+          ],
+          [
+            "F3",
+            "Hold",
+            "Hold"
+          ],
+          [
+            "F4",
+            "Hold",
+            "Hold"
+          ],
+          [
+            "F5",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "I1a",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "I1b",
+            "Hold",
+            "Hold"
+          ],
+          [
+            "I2",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "I3",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "I4",
+            "Accept",
+            "Accept"
+          ],
+          [
+            "N1",
+            "Accept",
+            "Accept"
+          ],
+          [
+            "N2",
+            "Accept",
+            "Accept"
+          ],
+          [
+            "N3",
+            "Accept",
+            "Accept"
+          ],
+          [
+            "P1",
+            "Hold",
+            "Hold"
+          ],
+          [
+            "P2a",
+            "Hold",
+            "Hold"
+          ],
+          [
+            "P2b",
+            "Reject",
+            "no input"
+          ],
+          [
+            "P3",
+            "Hold",
+            "Hold"
+          ],
+          [
+            "P4",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "P5",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "P6",
+            "Hold",
+            "no input"
+          ],
+          [
+            "P7",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "P8",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "S1",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "S2",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "S3",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "T1",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "T2",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "T3",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "T4",
+            "Hold",
+            "Hold"
+          ],
+          [
+            "T5",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "T6",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "T7",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "V1",
+            "Accept",
+            "Accept"
+          ]
+        ],
+        "tested": 42,
+        "unexpected_holds": [],
+        "varies": []
+      }
+    },
+    "retry": {
+      "B0": {
+        "a3_categories": {
+          "correct": 0,
+          "inconsistent": 0,
+          "incorrect_acceptance": 0,
+          "incorrect_rejection": 0,
+          "other_mismatch": 0,
+          "unexpected_hold": 0
+        },
+        "by_group": {},
+        "correct": 0,
+        "expected_accept": 0,
+        "expected_hold_or_reject": 0,
+        "false_accepts": [],
+        "false_rejects": [],
+        "held_cases_rejected": [],
+        "not_scored": {
+          "unsupported": [
+            "X1",
+            "X2"
+          ]
+        },
+        "rows": [
+          [
+            "X1",
+            "Prior result",
+            "unsupported"
+          ],
+          [
+            "X2",
+            "Reject conflict",
+            "unsupported"
+          ]
+        ],
+        "tested": 0,
+        "unexpected_holds": [],
+        "varies": []
+      },
+      "B0, A3 count": {
+        "a3_categories": {
+          "correct": 0,
+          "inconsistent": 0,
+          "incorrect_acceptance": 0,
+          "incorrect_rejection": 0,
+          "other_mismatch": 0,
+          "unexpected_hold": 0
+        },
+        "by_group": {},
+        "correct": 0,
+        "expected_accept": 0,
+        "expected_hold_or_reject": 0,
+        "false_accepts": [],
+        "false_rejects": [],
+        "held_cases_rejected": [],
+        "not_scored": {
+          "unsupported": [
+            "X1",
+            "X2"
+          ]
+        },
+        "rows": [
+          [
+            "X1",
+            "Prior result",
+            "unsupported"
+          ],
+          [
+            "X2",
+            "Reject conflict",
+            "unsupported"
+          ]
+        ],
+        "tested": 0,
+        "unexpected_holds": [],
+        "varies": []
+      },
+      "B1": {
+        "a3_categories": {
+          "correct": 0,
+          "inconsistent": 0,
+          "incorrect_acceptance": 0,
+          "incorrect_rejection": 0,
+          "other_mismatch": 0,
+          "unexpected_hold": 0
+        },
+        "by_group": {},
+        "correct": 0,
+        "expected_accept": 0,
+        "expected_hold_or_reject": 0,
+        "false_accepts": [],
+        "false_rejects": [],
+        "held_cases_rejected": [],
+        "not_scored": {
+          "unsupported": [
+            "X1",
+            "X2"
+          ]
+        },
+        "rows": [
+          [
+            "X1",
+            "Prior result",
+            "unsupported"
+          ],
+          [
+            "X2",
+            "Reject conflict",
+            "unsupported"
+          ]
+        ],
+        "tested": 0,
+        "unexpected_holds": [],
+        "varies": []
+      },
+      "B2": {
+        "a3_categories": {
+          "correct": 0,
+          "inconsistent": 0,
+          "incorrect_acceptance": 0,
+          "incorrect_rejection": 0,
+          "other_mismatch": 0,
+          "unexpected_hold": 0
+        },
+        "by_group": {},
+        "correct": 0,
+        "expected_accept": 0,
+        "expected_hold_or_reject": 0,
+        "false_accepts": [],
+        "false_rejects": [],
+        "held_cases_rejected": [],
+        "not_scored": {
+          "unsupported": [
+            "X1",
+            "X2"
+          ]
+        },
+        "rows": [
+          [
+            "X1",
+            "Prior result",
+            "unsupported"
+          ],
+          [
+            "X2",
+            "Reject conflict",
+            "unsupported"
+          ]
+        ],
+        "tested": 0,
+        "unexpected_holds": [],
+        "varies": []
+      },
+      "eviSeal": {
+        "a3_categories": {
+          "correct": 2,
+          "inconsistent": 0,
+          "incorrect_acceptance": 0,
+          "incorrect_rejection": 0,
+          "other_mismatch": 0,
+          "unexpected_hold": 0
+        },
+        "by_group": {
+          "retry": [
+            2,
+            2
+          ]
+        },
+        "correct": 2,
+        "expected_accept": 1,
+        "expected_hold_or_reject": 1,
+        "false_accepts": [],
+        "false_rejects": [],
+        "held_cases_rejected": [],
+        "not_scored": {},
+        "rows": [
+          [
+            "X1",
+            "Prior result",
+            "Accept"
+          ],
+          [
+            "X2",
+            "Reject conflict",
+            "Reject"
+          ]
+        ],
+        "tested": 2,
+        "unexpected_holds": [],
+        "varies": []
+      }
+    },
+    "sender": {
+      "B0": {
+        "a3_categories": {
+          "correct": 1,
+          "inconsistent": 0,
+          "incorrect_acceptance": 0,
+          "incorrect_rejection": 0,
+          "other_mismatch": 0,
+          "unexpected_hold": 0
+        },
+        "by_group": {
+          "approval": [
+            1,
+            1
+          ]
+        },
+        "correct": 1,
+        "expected_accept": 0,
+        "expected_hold_or_reject": 0,
+        "false_accepts": [],
+        "false_rejects": [],
+        "held_cases_rejected": [],
+        "not_scored": {},
+        "rows": [
+          [
+            "A3",
+            "Release blocked",
+            "Release blocked"
+          ]
+        ],
+        "tested": 1,
+        "unexpected_holds": [],
+        "varies": []
+      },
+      "B0, A3 count": {
+        "a3_categories": {
+          "correct": 1,
+          "inconsistent": 0,
+          "incorrect_acceptance": 0,
+          "incorrect_rejection": 0,
+          "other_mismatch": 0,
+          "unexpected_hold": 0
+        },
+        "by_group": {
+          "approval": [
+            1,
+            1
+          ]
+        },
+        "correct": 1,
+        "expected_accept": 0,
+        "expected_hold_or_reject": 0,
+        "false_accepts": [],
+        "false_rejects": [],
+        "held_cases_rejected": [],
+        "not_scored": {},
+        "rows": [
+          [
+            "A3",
+            "Release blocked",
+            "Release blocked"
+          ]
+        ],
+        "tested": 1,
+        "unexpected_holds": [],
+        "varies": []
+      },
+      "B1": {
+        "a3_categories": {
+          "correct": 1,
+          "inconsistent": 0,
+          "incorrect_acceptance": 0,
+          "incorrect_rejection": 0,
+          "other_mismatch": 0,
+          "unexpected_hold": 0
+        },
+        "by_group": {
+          "approval": [
+            1,
+            1
+          ]
+        },
+        "correct": 1,
+        "expected_accept": 0,
+        "expected_hold_or_reject": 0,
+        "false_accepts": [],
+        "false_rejects": [],
+        "held_cases_rejected": [],
+        "not_scored": {},
+        "rows": [
+          [
+            "A3",
+            "Release blocked",
+            "Release blocked"
+          ]
+        ],
+        "tested": 1,
+        "unexpected_holds": [],
+        "varies": []
+      },
+      "B2": {
+        "a3_categories": {
+          "correct": 1,
+          "inconsistent": 0,
+          "incorrect_acceptance": 0,
+          "incorrect_rejection": 0,
+          "other_mismatch": 0,
+          "unexpected_hold": 0
+        },
+        "by_group": {
+          "approval": [
+            1,
+            1
+          ]
+        },
+        "correct": 1,
+        "expected_accept": 0,
+        "expected_hold_or_reject": 0,
+        "false_accepts": [],
+        "false_rejects": [],
+        "held_cases_rejected": [],
+        "not_scored": {},
+        "rows": [
+          [
+            "A3",
+            "Release blocked",
+            "Release blocked"
+          ]
+        ],
+        "tested": 1,
+        "unexpected_holds": [],
+        "varies": []
+      },
+      "eviSeal": {
+        "a3_categories": {
+          "correct": 1,
+          "inconsistent": 0,
+          "incorrect_acceptance": 0,
+          "incorrect_rejection": 0,
+          "other_mismatch": 0,
+          "unexpected_hold": 0
+        },
+        "by_group": {
+          "approval": [
+            1,
+            1
+          ]
+        },
+        "correct": 1,
+        "expected_accept": 0,
+        "expected_hold_or_reject": 0,
+        "false_accepts": [],
+        "false_rejects": [],
+        "held_cases_rejected": [],
+        "not_scored": {},
+        "rows": [
+          [
+            "A3",
+            "Release blocked",
+            "Release blocked"
+          ]
+        ],
+        "tested": 1,
+        "unexpected_holds": [],
+        "varies": []
+      }
+    }
+  },
+  "timing": {
+    "paired_scenarios": [
+      "A1",
+      "A2",
+      "A4",
+      "C1",
+      "C2",
+      "C3",
+      "F0",
+      "F3",
+      "I1a",
+      "I1b",
+      "I2",
+      "I3",
+      "I4",
+      "N1",
+      "N2",
+      "N3",
+      "P1",
+      "P2a",
+      "P3",
+      "P4",
+      "P5",
+      "P8",
+      "S1",
+      "S2",
+      "S3",
+      "T1",
+      "T2",
+      "T3",
+      "T4",
+      "T5",
+      "T6",
+      "T7",
+      "V1"
+    ],
+    "peak_met": true,
+    "peak_target_kib": 262144,
+    "peak_verifier_kib": {
+      "eviseal": 47584,
+      "prooftrail": 73088
+    },
+    "verify_median_s": {
+      "eviseal": 0.381665486,
+      "prooftrail": 0.031862519
+    },
+    "verify_ratio": 11.978509483195602,
+    "verify_ratio_met": false,
+    "verify_ratio_scope": "like for like: both are CLI runs",
+    "verify_ratio_target": 2.0
+  }
+}

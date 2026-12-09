@@ -1,0 +1,105 @@
+{
+  "H1": {
+    "expected": "Accept",
+    "matches": "yes",
+    "reasons": [],
+    "runs": {
+      "1": "Accept",
+      "2": "Accept",
+      "3": "Accept"
+    },
+    "spec_reason": "N1"
+  },
+  "H2": {
+    "expected": "Reject",
+    "matches": "yes",
+    "reasons": [
+      "T1"
+    ],
+    "runs": {
+      "1": "Reject",
+      "2": "Reject",
+      "3": "Reject"
+    },
+    "spec_reason": "T1"
+  },
+  "H3": {
+    "expected": "Reject",
+    "matches": "yes",
+    "reasons": [
+      "I3"
+    ],
+    "runs": {
+      "1": "Reject",
+      "2": "Reject",
+      "3": "Reject"
+    },
+    "spec_reason": "I3"
+  },
+  "H4": {
+    "expected": "Reject",
+    "matches": "yes",
+    "reasons": [
+      "A7"
+    ],
+    "runs": {
+      "1": "Reject",
+      "2": "Reject",
+      "3": "Reject"
+    },
+    "spec_reason": "A7"
+  },
+  "H5": {
+    "expected": "Invalid receipt",
+    "matches": "yes",
+    "reasons": [
+      "archive_mismatch"
+    ],
+    "runs": {
+      "1": "Invalid receipt",
+      "2": "Invalid receipt",
+      "3": "Invalid receipt"
+    },
+    "spec_reason": "case_mismatch"
+  },
+  "H6": {
+    "expected": "Hold",
+    "matches": "yes",
+    "reasons": [
+      "F1"
+    ],
+    "runs": {
+      "1": "Hold",
+      "2": "Hold",
+      "3": "Hold"
+    },
+    "spec_reason": "F1"
+  },
+  "H7": {
+    "expected": "Hold",
+    "matches": "yes",
+    "reasons": [
+      "F2"
+    ],
+    "runs": {
+      "1": "Hold",
+      "2": "Hold",
+      "3": "Hold"
+    },
+    "spec_reason": "checkpoint_wrong_case"
+  },
+  "H8": {
+    "expected": "Reject",
+    "matches": "yes",
+    "reasons": [
+      "C2",
+      "not_reached"
+    ],
+    "runs": {
+      "1": "Reject",
+      "2": "Reject",
+      "3": "Reject"
+    },
+    "spec_reason": "C2"
+  }
+}

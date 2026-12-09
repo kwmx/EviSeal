@@ -1,0 +1,10 @@
+{
+  "action": "access",
+  "denial_reason": "A3",
+  "max_rss_kb": null,
+  "outcome": "Release blocked",
+  "refusal": "Approval approval-6055f03b07aa7795 permits access, not export.",
+  "released_files": 0,
+  "step": "export",
+  "wall_s": 0.038676073
+}
