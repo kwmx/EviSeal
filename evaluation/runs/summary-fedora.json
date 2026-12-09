@@ -1,0 +1,651 @@
+{
+  "a3_conditions": [
+    {
+      "B0": {
+        "matched": null,
+        "reason": "no run recorded",
+        "result": "Not run"
+      },
+      "B1": {
+        "matched": null,
+        "reason": "no run recorded",
+        "result": "Not run"
+      },
+      "B2": {
+        "matched": null,
+        "reason": "no run recorded",
+        "result": "Not run"
+      },
+      "eviSeal": {
+        "matched": null,
+        "reason": "no run recorded",
+        "result": "Not run"
+      },
+      "expected": "Hold",
+      "scenario": "P1"
+    },
+    {
+      "B0": {
+        "matched": false,
+        "reason": null,
+        "result": "Accept"
+      },
+      "B1": {
+        "matched": true,
+        "reason": null,
+        "result": "Hold"
+      },
+      "B2": {
+        "matched": true,
+        "reason": null,
+        "result": "Hold"
+      },
+      "eviSeal": {
+        "matched": true,
+        "reason": null,
+        "result": "Hold"
+      },
+      "expected": "Hold",
+      "scenario": "P2a"
+    },
+    {
+      "B0": {
+        "matched": null,
+        "reason": "no run recorded",
+        "result": "Not run"
+      },
+      "B1": {
+        "matched": null,
+        "reason": "no run recorded",
+        "result": "Not run"
+      },
+      "B2": {
+        "matched": null,
+        "reason": "no run recorded",
+        "result": "Not run"
+      },
+      "eviSeal": {
+        "matched": null,
+        "reason": "no run recorded",
+        "result": "Not run"
+      },
+      "expected": "Reject",
+      "scenario": "P2b"
+    },
+    {
+      "B0": {
+        "matched": null,
+        "reason": "no run recorded",
+        "result": "Not run"
+      },
+      "B1": {
+        "matched": null,
+        "reason": "no run recorded",
+        "result": "Not run"
+      },
+      "B2": {
+        "matched": null,
+        "reason": "no run recorded",
+        "result": "Not run"
+      },
+      "eviSeal": {
+        "matched": null,
+        "reason": "no run recorded",
+        "result": "Not run"
+      },
+      "expected": "Hold",
+      "scenario": "P3"
+    },
+    {
+      "B0": {
+        "matched": null,
+        "reason": "no run recorded",
+        "result": "Not run"
+      },
+      "B1": {
+        "matched": null,
+        "reason": "no run recorded",
+        "result": "Not run"
+      },
+      "B2": {
+        "matched": null,
+        "reason": "no run recorded",
+        "result": "Not run"
+      },
+      "eviSeal": {
+        "matched": null,
+        "reason": "no run recorded",
+        "result": "Not run"
+      },
+      "expected": "Reject",
+      "scenario": "P4"
+    },
+    {
+      "B0": {
+        "matched": null,
+        "reason": "no run recorded",
+        "result": "Not run"
+      },
+      "B1": {
+        "matched": null,
+        "reason": "no run recorded",
+        "result": "Not run"
+      },
+      "B2": {
+        "matched": null,
+        "reason": "no run recorded",
+        "result": "Not run"
+      },
+      "eviSeal": {
+        "matched": null,
+        "reason": "no run recorded",
+        "result": "Not run"
+      },
+      "expected": "Reject",
+      "scenario": "P5"
+    },
+    {
+      "B0": {
+        "matched": null,
+        "reason": "no run recorded",
+        "result": "Not run"
+      },
+      "B1": {
+        "matched": null,
+        "reason": "no run recorded",
+        "result": "Not run"
+      },
+      "B2": {
+        "matched": null,
+        "reason": "no run recorded",
+        "result": "Not run"
+      },
+      "eviSeal": {
+        "matched": null,
+        "reason": "no run recorded",
+        "result": "Not run"
+      },
+      "expected": "Hold",
+      "scenario": "P6"
+    },
+    {
+      "B0": {
+        "matched": null,
+        "reason": "no run recorded",
+        "result": "Not run"
+      },
+      "B1": {
+        "matched": null,
+        "reason": "no run recorded",
+        "result": "Not run"
+      },
+      "B2": {
+        "matched": null,
+        "reason": "no run recorded",
+        "result": "Not run"
+      },
+      "eviSeal": {
+        "matched": null,
+        "reason": "no run recorded",
+        "result": "Not run"
+      },
+      "expected": "Reject",
+      "scenario": "A1"
+    },
+    {
+      "B0": {
+        "matched": null,
+        "reason": "no run recorded",
+        "result": "Not run"
+      },
+      "B1": {
+        "matched": null,
+        "reason": "no run recorded",
+        "result": "Not run"
+      },
+      "B2": {
+        "matched": null,
+        "reason": "no run recorded",
+        "result": "Not run"
+      },
+      "eviSeal": {
+        "matched": null,
+        "reason": "no run recorded",
+        "result": "Not run"
+      },
+      "expected": "Reject",
+      "scenario": "A2"
+    },
+    {
+      "B0": {
+        "matched": null,
+        "reason": "no run recorded",
+        "result": "Not run"
+      },
+      "B1": {
+        "matched": null,
+        "reason": "no run recorded",
+        "result": "Not run"
+      },
+      "B2": {
+        "matched": null,
+        "reason": "no run recorded",
+        "result": "Not run"
+      },
+      "eviSeal": {
+        "matched": null,
+        "reason": "no run recorded",
+        "result": "Not run"
+      },
+      "expected": "Reject",
+      "scenario": "A4"
+    },
+    {
+      "B0": {
+        "matched": null,
+        "reason": "no run recorded",
+        "result": "Not run"
+      },
+      "B1": {
+        "matched": null,
+        "reason": "no run recorded",
+        "result": "Not run"
+      },
+      "B2": {
+        "matched": null,
+        "reason": "no run recorded",
+        "result": "Not run"
+      },
+      "eviSeal": {
+        "matched": null,
+        "reason": "no run recorded",
+        "result": "Not run"
+      },
+      "expected": "Reject",
+      "scenario": "I1a"
+    },
+    {
+      "B0": {
+        "matched": null,
+        "reason": "no run recorded",
+        "result": "Not run"
+      },
+      "B1": {
+        "matched": null,
+        "reason": "no run recorded",
+        "result": "Not run"
+      },
+      "B2": {
+        "matched": null,
+        "reason": "no run recorded",
+        "result": "Not run"
+      },
+      "eviSeal": {
+        "matched": null,
+        "reason": "no run recorded",
+        "result": "Not run"
+      },
+      "expected": "Hold",
+      "scenario": "I1b"
+    }
+  ],
+  "optimization": {
+    "after": "PF dry run with both changes, source df05678, one repetition, Windows",
+    "before": "PF dry run on main at 2cdb3a2, one repetition, Windows",
+    "both_fixes": "The verify times below include both #75 changes: this optimization and the work-file fix described above. Most of the drop at 128 MiB and DFR-15 comes from the work-file fix, which is a measurement fix, not this optimization.",
+    "change": "eviseal.Dockerfile compiles the standard library's bytecode at build time, so a new container no longer compiles it on its first Python start. eviSeal's code is not changed.",
+    "effect": "A new container's CLI start fell from about 0.6 s to 0.28 s, about 0.36 s per verify, measured apart from the work-file fix (#75).",
+    "rule": "The one cost optimization A4 section 5.4 allows before the freeze (#75).",
+    "verify_after_s": {
+      "128M": 0.749,
+      "1K": 0.258,
+      "8M": 0.275,
+      "cfreds": 1.519
+    },
+    "verify_before_s": {
+      "128M": 3.209,
+      "1K": 0.828,
+      "8M": 0.953,
+      "cfreds": 6.91
+    }
+  },
+  "performance": {},
+  "performance_conditions": "Both tools keep their PF work files inside their own container: eviSeal's N1, exported ZIP, receiver files and store, as ProofTrail's vault, so export and verify are measured the same way for both (A4 section 5.2).",
+  "performance_inputs": "The 1K, 8M and 128M inputs are the synthetic files of fixtures/synthetic.py, written from its fixed seed and checked against its pinned SHA-256, so every repetition and host reads the same bytes. The PF dry runs before this change, including both columns of the table below, used random bytes made once per work folder.",
+  "scores": {
+    "receiver": {
+      "B0": {
+        "a3_categories": {
+          "correct": 4,
+          "inconsistent": 0,
+          "incorrect_acceptance": 1,
+          "incorrect_rejection": 0,
+          "other_mismatch": 0,
+          "unexpected_hold": 0
+        },
+        "by_group": {
+          "freshness": [
+            0,
+            1
+          ],
+          "integrity": [
+            2,
+            2
+          ],
+          "valid": [
+            2,
+            2
+          ]
+        },
+        "correct": 4,
+        "expected_accept": 2,
+        "expected_hold_or_reject": 3,
+        "false_accepts": [
+          "P2a"
+        ],
+        "false_rejects": [],
+        "held_cases_rejected": [],
+        "not_scored": {},
+        "rows": [
+          [
+            "N1",
+            "Accept",
+            "Accept"
+          ],
+          [
+            "N2",
+            "Accept",
+            "Accept"
+          ],
+          [
+            "P2a",
+            "Hold",
+            "Accept"
+          ],
+          [
+            "T1",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "T2",
+            "Reject",
+            "Reject"
+          ]
+        ],
+        "tested": 5,
+        "unexpected_holds": [],
+        "varies": []
+      },
+      "B0, A3 count": {
+        "a3_categories": {
+          "correct": 4,
+          "inconsistent": 0,
+          "incorrect_acceptance": 1,
+          "incorrect_rejection": 0,
+          "other_mismatch": 0,
+          "unexpected_hold": 0
+        },
+        "by_group": {
+          "freshness": [
+            0,
+            1
+          ],
+          "integrity": [
+            2,
+            2
+          ],
+          "valid": [
+            2,
+            2
+          ]
+        },
+        "correct": 4,
+        "expected_accept": 2,
+        "expected_hold_or_reject": 3,
+        "false_accepts": [
+          "P2a"
+        ],
+        "false_rejects": [],
+        "held_cases_rejected": [],
+        "not_scored": {},
+        "rows": [
+          [
+            "N1",
+            "Accept",
+            "Accept"
+          ],
+          [
+            "N2",
+            "Accept",
+            "Accept"
+          ],
+          [
+            "P2a",
+            "Hold",
+            "Accept"
+          ],
+          [
+            "T1",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "T2",
+            "Reject",
+            "Reject"
+          ]
+        ],
+        "tested": 5,
+        "unexpected_holds": [],
+        "varies": []
+      },
+      "B1": {
+        "a3_categories": {
+          "correct": 5,
+          "inconsistent": 0,
+          "incorrect_acceptance": 0,
+          "incorrect_rejection": 0,
+          "other_mismatch": 0,
+          "unexpected_hold": 0
+        },
+        "by_group": {
+          "freshness": [
+            1,
+            1
+          ],
+          "integrity": [
+            2,
+            2
+          ],
+          "valid": [
+            2,
+            2
+          ]
+        },
+        "correct": 5,
+        "expected_accept": 2,
+        "expected_hold_or_reject": 3,
+        "false_accepts": [],
+        "false_rejects": [],
+        "held_cases_rejected": [],
+        "not_scored": {},
+        "rows": [
+          [
+            "N1",
+            "Accept",
+            "Accept"
+          ],
+          [
+            "N2",
+            "Accept",
+            "Accept"
+          ],
+          [
+            "P2a",
+            "Hold",
+            "Hold"
+          ],
+          [
+            "T1",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "T2",
+            "Reject",
+            "Reject"
+          ]
+        ],
+        "tested": 5,
+        "unexpected_holds": [],
+        "varies": []
+      },
+      "B2": {
+        "a3_categories": {
+          "correct": 5,
+          "inconsistent": 0,
+          "incorrect_acceptance": 0,
+          "incorrect_rejection": 0,
+          "other_mismatch": 0,
+          "unexpected_hold": 0
+        },
+        "by_group": {
+          "freshness": [
+            1,
+            1
+          ],
+          "integrity": [
+            2,
+            2
+          ],
+          "valid": [
+            2,
+            2
+          ]
+        },
+        "correct": 5,
+        "expected_accept": 2,
+        "expected_hold_or_reject": 3,
+        "false_accepts": [],
+        "false_rejects": [],
+        "held_cases_rejected": [],
+        "not_scored": {},
+        "rows": [
+          [
+            "N1",
+            "Accept",
+            "Accept"
+          ],
+          [
+            "N2",
+            "Accept",
+            "Accept"
+          ],
+          [
+            "P2a",
+            "Hold",
+            "Hold"
+          ],
+          [
+            "T1",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "T2",
+            "Reject",
+            "Reject"
+          ]
+        ],
+        "tested": 5,
+        "unexpected_holds": [],
+        "varies": []
+      },
+      "eviSeal": {
+        "a3_categories": {
+          "correct": 5,
+          "inconsistent": 0,
+          "incorrect_acceptance": 0,
+          "incorrect_rejection": 0,
+          "other_mismatch": 0,
+          "unexpected_hold": 0
+        },
+        "by_group": {
+          "freshness": [
+            1,
+            1
+          ],
+          "integrity": [
+            2,
+            2
+          ],
+          "valid": [
+            2,
+            2
+          ]
+        },
+        "correct": 5,
+        "expected_accept": 2,
+        "expected_hold_or_reject": 3,
+        "false_accepts": [],
+        "false_rejects": [],
+        "held_cases_rejected": [],
+        "not_scored": {},
+        "rows": [
+          [
+            "N1",
+            "Accept",
+            "Accept"
+          ],
+          [
+            "N2",
+            "Accept",
+            "Accept"
+          ],
+          [
+            "P2a",
+            "Hold",
+            "Hold"
+          ],
+          [
+            "T1",
+            "Reject",
+            "Reject"
+          ],
+          [
+            "T2",
+            "Reject",
+            "Reject"
+          ]
+        ],
+        "tested": 5,
+        "unexpected_holds": [],
+        "varies": []
+      }
+    }
+  },
+  "timing": {
+    "paired_scenarios": [
+      "N1",
+      "N2",
+      "P2a",
+      "T1",
+      "T2"
+    ],
+    "peak_met": true,
+    "peak_target_kib": 262144,
+    "peak_verifier_kib": {
+      "eviseal": 48008,
+      "prooftrail": 4520
+    },
+    "verify_median_s": {
+      "eviseal": 0.283111596,
+      "prooftrail": 0.005491625
+    },
+    "verify_ratio": 51.55333730908429,
+    "verify_ratio_met": false,
+    "verify_ratio_scope": "like for like: both are CLI runs",
+    "verify_ratio_target": 2.0
+  }
+}
