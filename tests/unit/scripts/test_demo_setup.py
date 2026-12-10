@@ -4,6 +4,8 @@ No Docker and no backend: a fake runner stands in for eviseal-server and
 answers each admin command the way the real one does, including its "already
 exists" refusals. The tests check what the script creates, what it keeps on a
 second run, and that no password reaches a command line or the terminal.
+Docker's failures come from fake output, copied from real runs where one
+exists, and the local backend and web app are never started.
 
 Owner: Faisal Alhisan (@kwmx), task FAI-10
 Design: docs/setup.md (a demo in one step)
@@ -11,7 +13,10 @@ Design: docs/setup.md (a demo in one step)
 
 import hashlib
 import io
+import json
+import os
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -260,13 +265,36 @@ def test_the_accounts_file_reads_back_its_passwords(tmp_path: Path) -> None:
 # --- The whole run ------------------------------------------------------------------
 
 
+def local_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[bool]:
+    """Point main at a folder whose server keys exist, and record instead of serving.
+
+    Returns the ``images`` flag of each serve_locally call.
+    """
+    monkeypatch.setattr(demo_setup, "REPO", tmp_path)
+    monkeypatch.setattr(demo_setup, "local_server_command", lambda: "eviseal-server")
+    for name, _ in demo_setup.KEY_SETTINGS:
+        monkeypatch.delenv(name, raising=False)
+    for _, file_name in demo_setup.KEY_SETTINGS:
+        path = tmp_path / demo_setup.KEY_DIR / file_name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("key")
+    served: list[bool] = []
+
+    def serve(demo: Demo, passwords: dict[str, str | None], *, images: bool) -> int:
+        served.append(images)
+        return 0
+
+    monkeypatch.setattr(demo_setup, "serve_locally", serve)
+    return served
+
+
 def test_a_local_run_writes_the_accounts_file_and_prints_no_password(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setattr(demo_setup, "REPO", tmp_path)
-    monkeypatch.setattr(demo_setup, "local_server_command", lambda: "eviseal-server")
+    served = local_run(tmp_path, monkeypatch)
     runner = FakeRunner()
-    assert demo_setup.main(["--local", "--case-id", "case-demo-009"], run=runner) == 0
+    assert demo_setup.main(["--local", "--no-start", "--case-id", "case-demo-009"], run=runner) == 0
+    assert served == []
     accounts = tmp_path / "var" / "demo" / "accounts-local.md"
     passwords = known_passwords(accounts)
     assert set(passwords) == {account.username for account in ACCOUNTS}
@@ -279,11 +307,39 @@ def test_a_local_run_writes_the_accounts_file_and_prints_no_password(
         assert private(accounts)
 
 
+def test_a_local_run_starts_the_demo_with_or_without_images(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    served = local_run(tmp_path, monkeypatch)
+    assert demo_setup.main(["--local"], run=FakeRunner()) == 0
+    assert demo_setup.main(["--local", "--no-images"], run=FakeRunner()) == 0
+    assert served == [True, False]
+
+
+def test_a_local_run_creates_missing_keys_and_points_the_server_at_them(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    local_run(tmp_path, monkeypatch)
+    shutil.rmtree(tmp_path / demo_setup.KEY_DIR)
+    seen: list[str | None] = []
+
+    def reply(command: list[str]) -> Reply:
+        if command[1:3] == ["keys", "generate"]:
+            return make_key_files(tmp_path)(command)
+        seen.append(os.environ.get("EVISEAL_SYSTEM_KEY_FILE"))
+        return 0, "ok"
+
+    assert demo_setup.main(["--local"], run=FakeRunner(reply)) == 0
+    assert (tmp_path / "var" / "keys" / "system.key").exists()
+    assert set(seen) == {"var/keys/system.key"}
+    # The settings last only for the run.
+    assert "EVISEAL_SYSTEM_KEY_FILE" not in os.environ
+
+
 def test_a_failed_step_reports_it_and_returns_1(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setattr(demo_setup, "REPO", tmp_path)
-    monkeypatch.setattr(demo_setup, "local_server_command", lambda: "eviseal-server")
+    local_run(tmp_path, monkeypatch)
     runner = FakeRunner(lambda _: (1, "Error: no database."))
     assert demo_setup.main(["--local"], run=runner) == 1
     assert "Setup stopped: eviseal-server db upgrade failed: Error: no database." in (
@@ -301,7 +357,8 @@ def docker_run(
     monkeypatch.setattr(demo_setup, "local_server_command", lambda: "eviseal-server")
     monkeypatch.setattr(demo_setup.sys, "platform", platform)
     started: list[str] = []
-    monkeypatch.setattr(demo_setup, "start_stack", lambda: started.append("up"))
+    monkeypatch.setattr(demo_setup, "docker_preflight", lambda fixer: started.append("checked"))
+    monkeypatch.setattr(demo_setup, "start_stack", lambda fixer: started.append("up"))
     monkeypatch.setattr(demo_setup, "wait_for_backend", lambda: started.append("waited"))
     # No Docker builds, downloads or uploads in these tests; the image steps have their own.
     monkeypatch.setattr(demo_setup, "prepare_images", lambda root, run: started.append("images"))
@@ -323,7 +380,7 @@ def test_a_docker_run_sets_up_env_keys_stack_and_seeds_in_the_container(
     runner, started = docker_run(tmp_path, monkeypatch, "darwin")
     assert demo_setup.main([], run=runner) == 0
     assert (tmp_path / ".env").exists()
-    assert started == ["up", "waited", "images"]
+    assert started == ["checked", "up", "waited", "images"]
     in_container = [c for c in runner.commands() if c[: len(IN_CONTAINER)] == list(IN_CONTAINER)]
     assert [c[len(IN_CONTAINER) :][:2] for c in in_container][:2] == [
         ["db", "upgrade"],
@@ -350,14 +407,13 @@ def test_on_linux_new_keys_stop_the_run_until_the_container_user_owns_them(
     assert started == []
     # The keys exist now, so the next run goes on to start the stack.
     assert demo_setup.main([], run=runner) == 0
-    assert started == ["up", "waited", "images"]
+    assert started == ["checked", "up", "waited", "images"]
 
 
 def test_a_failed_migration_stops_the_run_even_if_it_says_already(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setattr(demo_setup, "REPO", tmp_path)
-    monkeypatch.setattr(demo_setup, "local_server_command", lambda: "eviseal-server")
+    local_run(tmp_path, monkeypatch)
     runner = FakeRunner(lambda _: (1, 'Error: relation "users" already exists.'))
     assert demo_setup.main(["--local"], run=runner) == 1
     assert "db upgrade failed" in capsys.readouterr().err
@@ -519,8 +575,7 @@ def test_no_images_skips_the_image_step(tmp_path: Path, monkeypatch: pytest.Monk
 def test_new_passwords_are_saved_before_a_later_step_can_fail(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setattr(demo_setup, "REPO", tmp_path)
-    monkeypatch.setattr(demo_setup, "local_server_command", lambda: "eviseal-server")
+    local_run(tmp_path, monkeypatch)
 
     def bad_case(command: list[str]) -> Reply:
         if command[1:3] == ["cases", "create"]:
@@ -538,3 +593,382 @@ def test_new_passwords_are_saved_before_a_later_step_can_fail(
 
     assert demo_setup.main(["--local"], run=FakeRunner(exists_then_ok)) == 0
     assert known_passwords(tmp_path / demo_setup.LOCAL_ACCOUNTS_FILE) == saved
+
+
+# --- When Docker fails ------------------------------------------------------------------
+
+# Docker's own words, from a Windows run where Docker Desktop's engine was stopped,
+# and then from one where Docker couldn't run its credential helper.
+ENGINE_STOPPED = (
+    "failed to connect to the docker API at npipe:////./pipe/dockerDesktopLinuxEngine; check "
+    "if the path is correct and if the daemon is running: open //./pipe/dockerDesktopLinuxEngine: "
+    "The system cannot find the file specified."
+)
+NO_HELPER = (
+    '[+] up 0/1\nerror getting credentials - err: exec: "docker-credential-desktop": '
+    "executable file not found in %PATH%, out: ``"
+)
+CONFIG = Path("config.json")
+
+
+@pytest.mark.parametrize(
+    ("output", "key"),
+    [
+        (ENGINE_STOPPED, "daemon"),
+        (NO_HELPER, "credentials"),
+        ("Cannot connect to the Docker daemon at unix:///var/run/docker.sock.", "daemon"),
+        (
+            "permission denied while trying to connect to the Docker daemon socket at "
+            "unix:///var/run/docker.sock: dial unix /var/run/docker.sock: connect: permission "
+            "denied",
+            "permission",
+        ),
+        ("Bind for 127.0.0.1:8000 failed: port is already allocated", "port"),
+        ("toomanyrequests: You have reached your pull rate limit.", "rate_limit"),
+        ("dial tcp: lookup registry-1.docker.io: no such host", "network"),
+        ("write /var/lib/docker/tmp: no space left on device", "disk"),
+        ("unknown shorthand flag: 'd' in -d", "compose"),
+        # From a Windows runner, whose Docker runs Windows containers.
+        (
+            "no matching manifest for windows(10.0.26100)/amd64 in the manifest list entries",
+            "windows_containers",
+        ),
+    ],
+)
+def test_known_docker_failures_are_recognized(output: str, key: str) -> None:
+    problem = demo_setup.diagnose(output, "win32", CONFIG)
+    assert problem is not None
+    assert problem.key == key
+    assert problem.fix
+
+
+def test_an_unknown_docker_failure_is_not_guessed() -> None:
+    assert demo_setup.diagnose("something odd happened", "linux", CONFIG) is None
+
+
+def test_an_unmatched_quote_in_path_is_found() -> None:
+    path = r'C:\Windows;"C:\Program Files\Tool;C:\Program Files\Docker\Docker\resources\bin'
+    assert demo_setup.unmatched_quote_entry(path) == r'"C:\Program Files\Tool'
+    assert demo_setup.unmatched_quote_entry(r'C:\Windows;"C:\Program Files\Tool"') is None
+
+
+def docker_settings(tmp_path: Path, **settings: object) -> Path:
+    """A Docker settings file with ``settings``, and a context folder beside it."""
+    folder = tmp_path / "dot-docker"
+    (folder / "contexts" / "meta").mkdir(parents=True)
+    (folder / "contexts" / "meta" / "meta.json").write_text('{"Name": "desktop-linux"}')
+    config = folder / "config.json"
+    config.write_text(json.dumps(settings))
+    return config
+
+
+@pytest.fixture
+def clean_docker_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """PATH and DOCKER_CONFIG that a fix may change, restored after the test."""
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    monkeypatch.delenv("DOCKER_CONFIG", raising=False)
+
+
+@pytest.mark.usefixtures("clean_docker_env")
+def test_a_credential_helper_is_put_first_on_path_then_left_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tools = tmp_path / "Docker" / "resources" / "bin"
+    tools.mkdir(parents=True)
+    (tools / "docker-credential-desktop.exe").write_text("")
+    monkeypatch.setattr(demo_setup, "docker_tool_dirs", lambda platform: [tools])
+    config = docker_settings(
+        tmp_path,
+        credsStore="desktop",
+        auths={"https://index.docker.io/v1/": {}},
+        currentContext="desktop-linux",
+    )
+    fixer = demo_setup.DockerFixer(platform="win32", config_file=config)
+    assert fixer.helpers_hidden()
+
+    # First try: Docker's tools folder goes first on PATH.
+    assert fixer.apply("credentials")
+    assert os.environ["PATH"].split(os.pathsep)[0] == str(tools)
+
+    # Second try: Docker runs with settings that name no helper; the file itself stays.
+    assert fixer.apply("credentials")
+    copy = Path(os.environ["DOCKER_CONFIG"])
+    assert json.loads((copy / "config.json").read_text()) == {"currentContext": "desktop-linux"}
+    assert (copy / "contexts" / "meta" / "meta.json").exists()
+    assert json.loads(config.read_text())["credsStore"] == "desktop"
+
+    # Nothing is left to try.
+    assert not fixer.apply("credentials")
+    assert len(fixer.tried) == 2
+
+
+@pytest.mark.usefixtures("clean_docker_env")
+def test_an_unmatched_quote_hides_the_helper_from_docker_and_is_named(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    (tools / "docker-credential-desktop.exe").write_text("")
+    # Python finds the helper, but Docker would not: PATH has a stray quote before it.
+    monkeypatch.setenv("PATH", f'"C:\\Program Files\\Tool;{tools}')
+    monkeypatch.setattr(demo_setup, "docker_tool_dirs", lambda platform: [tools])
+    monkeypatch.setattr(demo_setup.shutil, "which", lambda name: str(tools / name))
+    fixer = demo_setup.DockerFixer(
+        platform="win32", config_file=docker_settings(tmp_path, credsStore="desktop")
+    )
+    assert fixer.helpers_hidden()
+    assert fixer.apply("credentials")
+    assert "unmatched double quote" in fixer.tried[0]
+    problem = demo_setup.diagnose(NO_HELPER, "win32", CONFIG)
+    assert problem is not None
+    assert "unmatched double quote" in problem.fix
+
+
+def test_settings_without_a_helper_need_no_fix(tmp_path: Path) -> None:
+    fixer = demo_setup.DockerFixer(platform="linux", config_file=docker_settings(tmp_path))
+    assert not fixer.helpers_hidden()
+    assert not fixer.apply("credentials")
+
+
+def test_a_stopped_engine_is_started_and_waited_for(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        demo_setup, "launch_docker_desktop", lambda platform: "Started Docker Desktop."
+    )
+    monkeypatch.setattr(demo_setup, "wait_for_engine", lambda seconds: True)
+    fixer = demo_setup.DockerFixer(platform="win32", config_file=CONFIG)
+    assert fixer.apply("daemon")
+    assert fixer.tried == ["Started Docker Desktop."]
+    assert not fixer.apply("daemon")
+
+
+def test_without_docker_desktop_the_engine_is_not_started(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(demo_setup, "launch_docker_desktop", lambda platform: None)
+    fixer = demo_setup.DockerFixer(platform="linux", config_file=CONFIG)
+    assert not fixer.apply("daemon")
+    assert fixer.tried == []
+
+
+def completed(code: int, text: str = "") -> subprocess.CompletedProcess[bytes]:
+    """A finished command: ``text`` on stdout if it succeeded, on stderr if it failed."""
+    out, err = (text.encode(), b"") if code == 0 else (b"", text.encode())
+    return subprocess.CompletedProcess([], code, out, err)
+
+
+def test_preflight_starts_a_stopped_engine_before_building(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        demo_setup.shutil, "which", lambda name: f"/bin/{name}" if name == "docker" else None
+    )
+    monkeypatch.setattr(
+        demo_setup, "launch_docker_desktop", lambda platform: "Started Docker Desktop."
+    )
+    monkeypatch.setattr(demo_setup, "wait_for_engine", lambda seconds: True)
+    asked: list[list[str]] = []
+
+    def capture(command: Sequence[str]) -> subprocess.CompletedProcess[bytes]:
+        asked.append(list(command))
+        if command[1] == "info":
+            # Stopped at first, running once Docker Desktop has started.
+            return completed(0, "linux") if len(asked) > 1 else completed(1, ENGINE_STOPPED)
+        return completed(0, "Docker Compose version v5")
+
+    fixer = demo_setup.DockerFixer(platform="win32", config_file=CONFIG)
+    demo_setup.docker_preflight(fixer, capture)
+    assert fixer.tried == ["Started Docker Desktop."]
+    assert [command[1] for command in asked] == ["info", "info", "compose"]
+
+
+def test_preflight_stops_when_docker_runs_windows_containers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        demo_setup.shutil, "which", lambda name: f"/bin/{name}" if name == "docker" else None
+    )
+    with pytest.raises(demo_setup.DockerError) as raised:
+        demo_setup.docker_preflight(
+            demo_setup.DockerFixer(platform="win32", config_file=CONFIG),
+            lambda command: completed(0, "windows"),
+        )
+    assert raised.value.fix is not None
+    assert "Switch to Linux containers" in raised.value.fix
+
+
+def test_preflight_without_docker_says_how_to_install_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(demo_setup.shutil, "which", lambda name: None)
+    monkeypatch.setattr(demo_setup, "docker_tool_dirs", lambda platform: [])
+    with pytest.raises(demo_setup.DockerError) as raised:
+        demo_setup.docker_preflight(demo_setup.DockerFixer(platform="win32", config_file=CONFIG))
+    assert raised.value.fix is not None
+    assert demo_setup.DOCKER_DOWNLOAD_URL in raised.value.fix
+
+
+def test_a_known_compose_failure_gets_its_fix_and_another_try(tmp_path: Path) -> None:
+    replies = iter([(1, NO_HELPER), (0, "Started")])
+    calls: list[list[str]] = []
+
+    def stream(command: Sequence[str]) -> tuple[int, str]:
+        calls.append(list(command))
+        return next(replies)
+
+    class Fixer(demo_setup.DockerFixer):
+        def put_helpers_first(self) -> bool:
+            self.tried.append("put the helper first")
+            return True
+
+    fixer = Fixer(platform="win32", config_file=CONFIG)
+    demo_setup.start_stack(fixer, stream)
+    assert len(calls) == 2
+    assert fixer.tried == ["put the helper first"]
+
+
+def test_an_unknown_compose_failure_stops_without_retrying() -> None:
+    calls: list[list[str]] = []
+
+    def stream(command: Sequence[str]) -> tuple[int, str]:
+        calls.append(list(command))
+        return 1, "something odd happened"
+
+    with pytest.raises(demo_setup.DockerError, match="docker compose up failed"):
+        demo_setup.start_stack(demo_setup.DockerFixer(platform="linux", config_file=CONFIG), stream)
+    assert len(calls) == 1
+
+
+def docker_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[bool]:
+    """A Docker run whose preflight fails, with the local run recording instead of serving."""
+    docker_run(tmp_path, monkeypatch, "darwin")
+    served = local_run(tmp_path, monkeypatch)
+    monkeypatch.setattr(demo_setup, "ensure_keys", lambda *args, **kwargs: [])
+
+    def preflight(fixer: demo_setup.DockerFixer) -> None:
+        fixer.tried.append("Started Docker Desktop.")
+        raise demo_setup.DockerError("Docker's engine isn't running.", "Start Docker Desktop.")
+
+    monkeypatch.setattr(demo_setup, "docker_preflight", preflight)
+    return served
+
+
+def test_when_docker_fails_the_user_may_go_on_without_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    served = docker_fails(tmp_path, monkeypatch)
+    assert demo_setup.main([], run=FakeRunner(), ask=lambda question: "y") == 0
+    assert served == [True]
+    assert (tmp_path / demo_setup.LOCAL_ACCOUNTS_FILE).exists()
+    report = capsys.readouterr().err
+    assert "What went wrong: Docker's engine isn't running." in report
+    assert "  - Started Docker Desktop." in report
+    assert "How to fix it: Start Docker Desktop." in report
+
+
+def test_when_docker_fails_and_the_user_says_no_the_run_stops(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    served = docker_fails(tmp_path, monkeypatch)
+    assert demo_setup.main([], run=FakeRunner(), ask=lambda question: "") == 1
+    assert served == []
+    assert "Stopped. Fix the problem above" in capsys.readouterr().err
+
+
+def test_without_a_terminal_a_docker_failure_stops_and_names_local(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    served = docker_fails(tmp_path, monkeypatch)
+    monkeypatch.setattr(demo_setup.sys, "stdin", io.StringIO(""))
+    assert demo_setup.main([], run=FakeRunner()) == 1
+    assert served == []
+    assert "demo_setup.py --local" in capsys.readouterr().err
+
+
+def test_a_backend_that_never_answers_shows_its_log(monkeypatch: pytest.MonkeyPatch) -> None:
+    def no_answer() -> None:
+        raise SetupError("The backend did not answer.")
+
+    monkeypatch.setattr(demo_setup, "wait_for_backend", no_answer)
+    with pytest.raises(demo_setup.DockerError) as raised:
+        demo_setup.wait_for_stack(lambda command: completed(0, "alembic: no such table"))
+    assert "alembic: no such table" in raised.value.details
+
+
+# --- Without Docker -----------------------------------------------------------------------
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="file modes")
+def test_keys_this_user_cannot_read_get_a_local_set(tmp_path: Path) -> None:
+    keys = tmp_path / demo_setup.KEY_DIR
+    keys.mkdir(parents=True)
+    assert demo_setup.local_key_dir(tmp_path) == demo_setup.KEY_DIR
+    (keys / "system.key").write_text("key")
+    (keys / "system.key").chmod(0)
+    try:
+        if os.access(keys / "system.key", os.R_OK):
+            pytest.skip("this user reads every file (root)")
+        assert demo_setup.local_key_dir(tmp_path) == demo_setup.LOCAL_KEY_DIR
+    finally:
+        (keys / "system.key").chmod(0o600)
+
+
+def test_local_settings_keep_the_users_own_and_restore_the_rest(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("EVISEAL_SYSTEM_KEY_FILE", "mine/system.key")
+    monkeypatch.delenv("EVISEAL_CHECKPOINT_KEY_FILE", raising=False)
+    with demo_setup.local_settings(Path("var/keys-local")):
+        assert os.environ["EVISEAL_SYSTEM_KEY_FILE"] == "mine/system.key"
+        assert os.environ["EVISEAL_CHECKPOINT_KEY_FILE"] == "var/keys-local/checkpoint.key"
+    assert os.environ["EVISEAL_SYSTEM_KEY_FILE"] == "mine/system.key"
+    assert "EVISEAL_CHECKPOINT_KEY_FILE" not in os.environ
+
+
+# --- A Python that has eviSeal ---------------------------------------------------------------
+
+
+def test_this_environment_can_run_the_demo() -> None:
+    # The test environment has eviSeal installed from this folder, with every extra.
+    assert demo_setup.missing_here(demo_setup.REPO) == []
+    assert demo_setup.bootstrap([]) is None
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no exec")
+def test_a_python_without_eviseal_becomes_the_run_in_venv(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(demo_setup, "REPO", tmp_path)
+    monkeypatch.delenv(demo_setup.BOOTSTRAP_FLAG, raising=False)
+    monkeypatch.setattr(demo_setup, "missing_here", lambda root: ["streamlit"])
+    monkeypatch.setattr(demo_setup, "venv_missing", lambda python: [])
+    python = demo_setup.venv_python(tmp_path)
+    python.parent.mkdir(parents=True)
+    python.write_text("")
+    replaced: list[tuple[object, list[str], dict[str, str]]] = []
+
+    def execve(path: object, args: list[str], env: dict[str, str]) -> None:
+        replaced.append((path, args, env))
+        raise SystemExit(0)
+
+    monkeypatch.setattr(demo_setup.os, "execve", execve)
+    monkeypatch.setattr(demo_setup.os, "chdir", lambda path: None)
+    with pytest.raises(SystemExit):
+        demo_setup.bootstrap(["--local"])
+    path, args, env = replaced[0]
+    assert path == python
+    assert args[0] == str(python)
+    assert args[-1] == "--local"
+    assert env[demo_setup.BOOTSTRAP_FLAG] == "1"
+
+
+def test_what_another_python_lacks_is_read_from_its_answer() -> None:
+    assert demo_setup.venv_missing(Path("python"), lambda command: completed(0, "")) == []
+    assert demo_setup.venv_missing(
+        Path("python"), lambda command: completed(0, "fastapi,streamlit\n")
+    ) == ["fastapi", "streamlit"]
+    # A Python too old to read the script at all.
+    assert demo_setup.venv_missing(Path("python"), lambda command: completed(1, "SyntaxError")) == [
+        "Python 3.12"
+    ]
+
+
+def test_without_any_new_enough_python_the_setup_says_where_to_get_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(demo_setup.shutil, "which", lambda name: None)
+    with pytest.raises(SetupError, match=r"python\.org"):
+        demo_setup.find_python(lambda command: completed(0, "/usr/bin/python3\nFalse"))

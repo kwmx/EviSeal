@@ -4,10 +4,11 @@ This guide starts the eviSeal pilot on your own computer and walks you through a
 
 ## What you need
 
-- Docker Desktop (Windows, macOS) or Docker Engine (Linux), running. Without Docker, see [Without Docker](#without-docker) for a smaller demo.
-- Python 3.12 or later, and Git.
-- The project set up as in [docs/setup.md](setup.md), steps 1 to 3 of "First-time setup", with the virtual environment active.
-- An internet connection the first time, to download a 2.2 MB test image from NIST.
+- Docker Desktop (Windows, macOS) or Docker Engine (Linux). Without Docker, see [Without Docker](#without-docker) for a smaller demo.
+- Python 3.12 or later.
+- An internet connection the first time, to install eviSeal's packages and download a 2.2 MB test image from NIST.
+
+Nothing else needs setting up first. You don't need to create or activate a virtual environment either.
 
 ## 1. Start the demo
 
@@ -17,7 +18,9 @@ From the repository root, run:
 python scripts/demo_setup.py
 ```
 
-The first run takes a few minutes while Docker builds the images. When it finishes, it prints `The demo is ready`.
+On Windows, `py scripts\demo_setup.py` works too.
+
+The first run takes a few minutes. It creates `.venv` and installs eviSeal into it, then Docker builds the images. When it finishes, it prints `The demo is ready`. Later runs use `.venv` on their own.
 
 The script:
 - creates the settings file and the server's signing keys;
@@ -28,6 +31,21 @@ The script:
 Running it again is safe. It keeps everything that already exists.
 
 On Linux, the first run stops after creating the keys and prints a `sudo chown` command. Run that command, then run the script again.
+
+### If Docker fails
+
+The script checks Docker before it builds anything, and fixes what it can for this run:
+
+- If Docker Desktop is installed but stopped, it starts it and waits for its engine.
+- If Docker's settings name a credential helper that Docker can't find, it puts Docker's tools folder first on PATH. If that doesn't help, it runs Docker without the helper. The demo's images are public, so they need no sign-in. On Windows it also names any PATH entry with a stray double quote, which hides later folders from Docker.
+
+Your own settings files are never changed. If Docker still fails, the script says what went wrong, what it tried and how to fix it, then asks:
+
+```text
+Set up the demo without Docker instead? It runs on this computer with a SQLite database. [y/N]
+```
+
+Answer `y` to carry on [without Docker](#without-docker). Press Enter to stop, fix the problem, and run the script again.
 
 ## 2. Sign in
 
@@ -98,35 +116,21 @@ Then run `python scripts/demo_setup.py` again. It makes new accounts with new pa
 
 ## Without Docker
 
-Without Docker you can still run a smaller demo: the same accounts and case, on a local SQLite database. It differs from the full demo in three ways:
+Without Docker you can still run a smaller demo: the same accounts and case, on a local SQLite database. Run:
 
-- No test images are registered for you. You register files by hand.
+```bash
+python scripts/demo_setup.py --local
+```
+
+The script creates the server's keys, the accounts and the case, then starts the backend and the web app and registers DFR-15 in the case. When it prints `The demo is ready`, open http://localhost:8501 and follow step 3 above, using the passwords from `var/demo/accounts-local.md`. The demo runs until you press Ctrl+C, which stops both programs. Their logs are in `var/demo/logs`.
+
+It differs from the full demo in three ways:
+
+- Only DFR-15 is registered for you. The synthetic image and `try-me.ext4` need `mkfs.ext4` to build (see below).
 - An ext4 image is indexed only if The Sleuth Kit (`fls`, `icat`, `istat`) and e2fsprogs (`debugfs`) are installed and on your PATH, for example on Linux or in WSL. Without them, eviSeal still stores and certifies the image but marks it **Not indexed**.
 - `scripts/show_inventory.py` reads through the Docker stack, so it doesn't work here.
 
-To run it:
-
-1. Create the server's signing keys and set the three key settings, as "Creating the server's signing keys" in [setup.md](setup.md) describes. In PowerShell, set the settings as that page shows.
-2. Create the accounts and the case:
-
-   ```bash
-   python scripts/demo_setup.py --local
-   ```
-
-   The passwords go to `var/demo/accounts-local.md`.
-3. In the same terminal, so the backend has the key settings, start it:
-
-   ```bash
-   eviseal-server serve
-   ```
-
-4. In a second terminal, with the virtual environment active, start the web app:
-
-   ```bash
-   streamlit run src/eviseal/frontend/app.py
-   ```
-
-5. Open http://localhost:8501 and follow step 3 above, using the passwords from `var/demo/accounts-local.md`. The evidence list starts empty, so register a file first.
+`--no-images` skips DFR-15. `--local --no-start` sets up the keys, accounts and case without starting anything.
 
 To get a test image without Docker, download DFR-15 and extract its partition with `fixtures/dfr15.py`, as [fixtures/README.md](../fixtures/README.md) explains. This works on any system. Building `synthetic-8mib.ext4` or `try-me.ext4` needs `mkfs.ext4`, so it only works on Linux or in WSL:
 
@@ -134,11 +138,13 @@ To get a test image without Docker, download DFR-15 and extract its partition wi
 python scripts/try_me_image.py var/demo/images
 ```
 
-To start over, stop both programs, delete `var/eviseal.db`, `var/demo/accounts-local.md` and the `evidence`, `uploads`, `indexing`, `handoff` and `checkpoints` folders under `var`, then run step 2 again. Keep `var/keys`.
+To start over, stop the demo with Ctrl+C, delete `var/eviseal.db`, `var/demo/accounts-local.md` and the `evidence`, `uploads`, `indexing`, `handoff` and `checkpoints` folders under `var`, then run the script again. Keep `var/keys` (or `var/keys-local`, which the script uses on Linux when the Docker setup has given `var/keys` to the container user).
 
 ## If something goes wrong
 
 - **Port 8000 or 8501 is in use.** Another program is using it. Stop that program, or stop an earlier demo with `docker compose down`.
 - **The download from NIST fails.** Run `python scripts/demo_setup.py --no-images` to set up everything except the images, and try again later.
 - **A password doesn't work.** After `docker compose down -v`, the old passwords are gone. Run the script again and use the new ones in `var/demo/accounts.md`.
+- **Docker fails.** See [If Docker fails](#if-docker-fails). The script prints what went wrong and how to fix it, and offers the demo without Docker.
+- **Installing eviSeal fails on the first run.** pip's output says why, most often a lost internet connection. Run the script again once it's fixed. If `.venv` is broken, delete the folder and run the script again.
 - **The script stops with an error.** It names the step that failed. Fix that, then run it again; it carries on from where it was.
