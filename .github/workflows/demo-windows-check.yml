@@ -55,6 +55,21 @@ jobs:
           python .github/demo-windows-check/local_run_check.py
           exit $LASTEXITCODE
 
+      - name: A stopped Docker engine is reported with its fix
+        run: |
+          Stop-Service docker -ErrorAction SilentlyContinue
+          python scripts/demo_setup.py --no-images *> stopped-run.log
+          $code = $LASTEXITCODE
+          Get-Content stopped-run.log
+          $said = Select-String -Path stopped-run.log -Pattern "its engine isn't running" -SimpleMatch -Quiet
+          if ($code -ne 1 -or -not $said) { exit 1 }
+          exit 0
+
+      - name: Start Docker's service for the next steps
+        run: |
+          Start-Service docker
+          docker info --format "{{.OSType}} {{.ServerVersion}}"
+
       - name: Docker running Windows containers is caught before building
         run: |
           python scripts/demo_setup.py --no-images *> docker-run.log
