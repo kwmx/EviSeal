@@ -1,0 +1,71 @@
+# Runs scripts/demo_setup.py on a Windows runner. Lives only on the
+# faisal/demo-windows-check branch, to test PR #90 on Windows; never merged.
+name: Demo setup on Windows (check)
+
+on:
+  push:
+    branches: [faisal/demo-windows-check]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      PYTHONUNBUFFERED: "1"
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: What this runner has
+        continue-on-error: true
+        run: |
+          docker version
+          docker info --format "{{.OSType}} {{.ServerVersion}}"
+          docker compose version
+          py -0p
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.11"
+
+      - name: First run from Python 3.11, with no .venv
+        id: old_python
+        continue-on-error: true
+        run: |
+          python --version
+          python scripts/demo_setup.py --local --no-start
+          exit $LASTEXITCODE
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Run again from Python 3.12
+        run: |
+          python scripts/demo_setup.py --local --no-start
+          exit $LASTEXITCODE
+
+      - name: The local demo starts, answers and stops on Ctrl+Break
+        run: |
+          python .github/demo-windows-check/local_run_check.py
+          exit $LASTEXITCODE
+
+      - name: Docker that can't run the stack gives the report and names --local
+        run: |
+          python scripts/demo_setup.py --no-images *> docker-run.log
+          $code = $LASTEXITCODE
+          Get-Content docker-run.log
+          Write-Output "Exit code: $code"
+          $named = Select-String -Path docker-run.log -Pattern "demo_setup.py --local" -SimpleMatch -Quiet
+          if ($code -ne 1 -or -not $named) { exit 1 }
+          exit 0
+
+      - name: A stray quote in PATH hides a credential helper from Docker
+        run: |
+          python .github/demo-windows-check/credential_check.py
+          exit $LASTEXITCODE
