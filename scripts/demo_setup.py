@@ -455,6 +455,13 @@ def bootstrap(argv: Sequence[str]) -> int | None:
     print(f"Carrying on with the Python in {VENV_DIR}.", flush=True)
     again = [str(python), str(Path(__file__).resolve()), *argv]
     environment = {**os.environ, BOOTSTRAP_FLAG: "1"}
+    if os.name != "nt":
+        # Become the run in .venv, so a signal sent to this process reaches the
+        # one that stops the backend and the web app.
+        os.chdir(REPO)
+        os.execve(python, again, environment)  # noqa: S606 - the .venv Python, no shell
+    # Windows has no exec: wait for the run in .venv instead. Ctrl+C, Ctrl+Break and
+    # closing the window reach every process in the console, so it stops on its own.
     process = subprocess.Popen(again, cwd=REPO, env=environment)  # noqa: S603
     while True:
         try:
