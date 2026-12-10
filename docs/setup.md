@@ -135,13 +135,15 @@ Ports bind to 127.0.0.1 only. Data persists in the `db-data` and `evidence-data`
 
 ## A demo in one step
 
-For a pilot demo or a manual test, one script runs the steps above and sets up a case with its team. [demo.md](demo.md) is the short version for running and showing the demo; this section has the details. Run it from the repository root with the virtual environment active:
+For a pilot demo or a manual test, one script runs the steps above and sets up a case with its team. [demo.md](demo.md) is the short version for running and showing the demo; this section has the details. Run it from the repository root with any Python 3.12 or later:
 
 ```bash
 python scripts/demo_setup.py
 ```
 
-It creates `.env` and the server keys if they are missing, builds and starts the stack, and applies the migrations. Then it creates four demo accounts with random passwords (an administrator, a seizing officer, a team lead and an investigator), the case `case-demo-001` with the last three on its team, and the recipient `receiving-lab`, allowed the full log. The usernames and passwords go to `var/demo/accounts.md`, which Git ignores and only you can read; the script never prints them. Sign in at http://localhost:8501 when it finishes.
+If that Python lacks eviSeal, the script creates `.venv` (with another Python 3.12 or later if it must, such as `py -3` on Windows), installs eviSeal into it with `requirements/constraints.txt`, and runs itself again there. Later runs go straight to `.venv`.
+
+It creates `.env` and the server keys if they are missing, checks Docker, builds and starts the stack, and applies the migrations. Before building, it starts Docker Desktop if it is stopped, and it gets around a credential helper Docker can't find. It puts Docker's tools folder first on PATH for the run, and if that isn't enough, it runs Docker with a copy of its settings that names no helper. If Docker still fails, it reports what went wrong, what it tried and how to fix it, and asks whether to run the demo without Docker (`--local`). Without a terminal to ask in, it stops and names `--local`. Then it creates four demo accounts with random passwords (an administrator, a seizing officer, a team lead and an investigator), the case `case-demo-001` with the last three on its team, and the recipient `receiving-lab`, allowed the full log. The usernames and passwords go to `var/demo/accounts.md`, which Git ignores and only you can read; the script never prints them. Sign in at http://localhost:8501 when it finishes.
 
 Last, the seizing officer registers two test images in the case, so they show in the evidence list:
 
@@ -165,7 +167,7 @@ Running it again is safe. It keeps everything that exists, including the passwor
 - `--case-id` and `--title` name another case.
 - `--no-start` uses the stack as it runs now, without rebuilding it.
 - `--no-images` skips the images, and with them the download from NIST.
-- `--local` sets up a backend run outside Docker instead: the migrations, the accounts and the case, on the database `EVISEAL_DATABASE_URL` names. Its passwords go to `var/demo/accounts-local.md`.
+- `--local` runs the demo without Docker. It creates the server keys, applies the migrations and creates the accounts and the case on the database `EVISEAL_DATABASE_URL` names (SQLite under `var` by default). Then it starts `eviseal-server serve` and the web app, registers DFR-15, and keeps both running until Ctrl+C. It sets the three key settings for the run unless you set them already. Its passwords go to `var/demo/accounts-local.md` and the programs' logs to `var/demo/logs`. With `--no-start`, it only sets up.
 
 On a Linux host, the first run stops after it creates the keys and prints the `chown` command from step 2. Run it, then run the script again.
 

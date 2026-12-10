@@ -50,7 +50,7 @@ Or run the whole stack in containers after copying `.env.example` to `.env` and 
 docker compose up --build
 ```
 
-For a demo, one script sets up `.env`, the server keys, the stack, four demo accounts, a case with its team and two test images, and writes the passwords to `var/demo/accounts.md`:
+For a demo, one script sets up `.env`, the server keys, the stack, four demo accounts, a case with its team and two test images, and writes the passwords to `var/demo/accounts.md`. It needs no setup first: run it with any Python 3.12 or later, and the first run installs eviSeal into `.venv` itself. If Docker fails, it says how to fix it and offers to run the demo without Docker instead:
 
 ```bash
 python scripts/demo_setup.py
