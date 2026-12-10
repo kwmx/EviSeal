@@ -55,14 +55,16 @@ jobs:
           python .github/demo-windows-check/local_run_check.py
           exit $LASTEXITCODE
 
-      - name: Docker that can't run the stack gives the report and names --local
+      - name: Docker running Windows containers is caught before building
         run: |
           python scripts/demo_setup.py --no-images *> docker-run.log
           $code = $LASTEXITCODE
           Get-Content docker-run.log
           Write-Output "Exit code: $code"
           $named = Select-String -Path docker-run.log -Pattern "demo_setup.py --local" -SimpleMatch -Quiet
-          if ($code -ne 1 -or -not $named) { exit 1 }
+          $fix = Select-String -Path docker-run.log -Pattern "Switch to Linux containers" -SimpleMatch -Quiet
+          $built = Select-String -Path docker-run.log -Pattern "Pulling" -SimpleMatch -Quiet
+          if ($code -ne 1 -or -not $named -or -not $fix -or $built) { exit 1 }
           exit 0
 
       - name: A stray quote in PATH hides a credential helper from Docker
