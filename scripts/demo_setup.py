@@ -161,7 +161,7 @@ CHECK_OPTION: Final = "--check-environment"
 PYTHON_DOWNLOAD_URL: Final = "https://www.python.org/downloads/"
 
 DOCKER_DOWNLOAD_URL: Final = "https://www.docker.com/products/docker-desktop/"
-DOCKER_INFO: Final = ("docker", "info", "--format", "{{.ServerVersion}}")
+DOCKER_INFO: Final = ("docker", "info", "--format", "{{.OSType}}")
 COMPOSE_UP: Final = ("docker", "compose", "up", "--build", "-d")
 # How long to wait for Docker Desktop to start, and for one docker command to answer.
 DOCKER_START_SECONDS: Final = 180
@@ -589,6 +589,10 @@ DOCKER_PATTERNS: Final = (
     ("disk", r"no space left on device|not enough space on the disk"),
     ("wsl", r"wsl ?2? (installation is incomplete|kernel|needs updating|is not installed)"),
     (
+        "windows_containers",
+        r"no matching manifest for windows|image operating system \"linux\" cannot be used",
+    ),
+    (
         "compose",
         r"'compose' is not a docker command|unknown command:? \"?docker compose"
         r"|unknown shorthand flag: 'd' in -d",
@@ -660,6 +664,12 @@ def known_problems(platform: str, config_file: Path) -> dict[str, KnownProblem]:
             "wsl",
             "Docker Desktop needs WSL 2, and it isn't ready.",
             f"Run wsl --update in PowerShell, restart Docker Desktop, {again}",
+        ),
+        KnownProblem(
+            "windows_containers",
+            "Docker is running Windows containers, and the demo's images are Linux images.",
+            "Right-click the Docker Desktop icon in the taskbar and choose Switch to Linux "
+            f"containers, wait until the engine is running, {again}",
         ),
         KnownProblem(
             "compose",
@@ -998,6 +1008,10 @@ def docker_preflight(fixer: DockerFixer, capture: Capture = capture_command) -> 
         unsure = problem is None or problem.key == "daemon"
         if not (unsure and fixer.apply("daemon")):
             raise as_problem(problem, "docker info", output, shown=False)
+        info = capture(DOCKER_INFO)
+    if info.returncode == 0 and output_text(info).lower() == "windows":
+        problem = known_problems(fixer.platform, fixer.config_file)["windows_containers"]
+        raise DockerError(problem.summary, problem.fix)
     # Fix a hidden credential helper now, instead of after a failed download.
     if fixer.helpers_hidden():
         fixer.apply("credentials")
@@ -1302,7 +1316,7 @@ def synthetic_image(root: Path, run: Runner) -> Path:
             root, [("fixtures", "/app/fixtures")], "python fixtures/ext4_image.py"
         )
         build_in_backend_image(root, run, command, SYNTHETIC_IMAGE.name)
-        print(f"Built {SYNTHETIC_IMAGE}.")
+        print(f"Built {SYNTHETIC_IMAGE.as_posix()}.")
     return image
 
 
@@ -1314,7 +1328,7 @@ def try_me_image(root: Path, run: Runner) -> Path:
         mounts = [("scripts", "/app/scripts:ro"), (IMAGES_DIR.as_posix(), "/out")]
         command = in_backend_image(root, mounts, "python scripts/try_me_image.py /out")
         build_in_backend_image(root, run, command, TRY_ME_IMAGE.name)
-        print(f"Built {TRY_ME_IMAGE} and its expected listing.")
+        print(f"Built {TRY_ME_IMAGE.as_posix()} and its expected listing.")
     return image
 
 
@@ -1388,7 +1402,7 @@ def dfr15_partition(root: Path, opener: Opener = open_url) -> Path:
     finally:
         full.unlink(missing_ok=True)
         sys.path.remove(str(root / "fixtures"))
-    print(f"Extracted {DFR15_PARTITION} and checked its SHA-256.")
+    print(f"Extracted {DFR15_PARTITION.as_posix()} and checked its SHA-256.")
     return target
 
 

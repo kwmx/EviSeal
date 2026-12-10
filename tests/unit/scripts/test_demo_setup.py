@@ -628,6 +628,11 @@ CONFIG = Path("config.json")
         ("dial tcp: lookup registry-1.docker.io: no such host", "network"),
         ("write /var/lib/docker/tmp: no space left on device", "disk"),
         ("unknown shorthand flag: 'd' in -d", "compose"),
+        # From a Windows runner, whose Docker runs Windows containers.
+        (
+            "no matching manifest for windows(10.0.26100)/amd64 in the manifest list entries",
+            "windows_containers",
+        ),
     ],
 )
 def test_known_docker_failures_are_recognized(output: str, key: str) -> None:
@@ -744,7 +749,9 @@ def test_without_docker_desktop_the_engine_is_not_started(monkeypatch: pytest.Mo
 
 
 def completed(code: int, text: str = "") -> subprocess.CompletedProcess[bytes]:
-    return subprocess.CompletedProcess([], code, text.encode() if code == 0 else b"", text.encode())
+    """A finished command: ``text`` on stdout if it succeeded, on stderr if it failed."""
+    out, err = (text.encode(), b"") if code == 0 else (b"", text.encode())
+    return subprocess.CompletedProcess([], code, out, err)
 
 
 def test_preflight_starts_a_stopped_engine_before_building(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -759,12 +766,30 @@ def test_preflight_starts_a_stopped_engine_before_building(monkeypatch: pytest.M
 
     def capture(command: Sequence[str]) -> subprocess.CompletedProcess[bytes]:
         asked.append(list(command))
-        return completed(1, ENGINE_STOPPED) if command[1] == "info" else completed(0, "v5")
+        if command[1] == "info":
+            # Stopped at first, running once Docker Desktop has started.
+            return completed(0, "linux") if len(asked) > 1 else completed(1, ENGINE_STOPPED)
+        return completed(0, "Docker Compose version v5")
 
     fixer = demo_setup.DockerFixer(platform="win32", config_file=CONFIG)
     demo_setup.docker_preflight(fixer, capture)
     assert fixer.tried == ["Started Docker Desktop."]
-    assert [command[1] for command in asked] == ["info", "compose"]
+    assert [command[1] for command in asked] == ["info", "info", "compose"]
+
+
+def test_preflight_stops_when_docker_runs_windows_containers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        demo_setup.shutil, "which", lambda name: f"/bin/{name}" if name == "docker" else None
+    )
+    with pytest.raises(demo_setup.DockerError) as raised:
+        demo_setup.docker_preflight(
+            demo_setup.DockerFixer(platform="win32", config_file=CONFIG),
+            lambda command: completed(0, "windows"),
+        )
+    assert raised.value.fix is not None
+    assert "Switch to Linux containers" in raised.value.fix
 
 
 def test_preflight_without_docker_says_how_to_install_it(monkeypatch: pytest.MonkeyPatch) -> None:
