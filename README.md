@@ -64,6 +64,8 @@ docs/setup.md covers Windows, Fedora and macOS in more detail.
 
 Start with [docs/README.md](docs/README.md). New team members should read the architecture, conventions and plan before opening a first pull request. [CONTRIBUTING.md](CONTRIBUTING.md) describes the branch, commit and review workflow, and [SECURITY.md](SECURITY.md) explains how to handle keys and report a security problem.
 
+eviSeal is released under the MIT license in [LICENSE](LICENSE), and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) lists the licenses of the packages, tools and test data it uses.
+
 ## Status
 
 The pilot build is complete. Every task in [docs/plan.md](docs/plan.md) is merged, and no stub that raises `NotBuiltError` is left. CI runs the tests on Linux and Windows, and the database tests on SQLite, PostgreSQL 17 and MySQL 8.4.
