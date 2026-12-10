@@ -927,6 +927,34 @@ def test_this_environment_can_run_the_demo() -> None:
     assert demo_setup.bootstrap([]) is None
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no exec")
+def test_a_python_without_eviseal_becomes_the_run_in_venv(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(demo_setup, "REPO", tmp_path)
+    monkeypatch.delenv(demo_setup.BOOTSTRAP_FLAG, raising=False)
+    monkeypatch.setattr(demo_setup, "missing_here", lambda root: ["streamlit"])
+    monkeypatch.setattr(demo_setup, "venv_missing", lambda python: [])
+    python = demo_setup.venv_python(tmp_path)
+    python.parent.mkdir(parents=True)
+    python.write_text("")
+    replaced: list[tuple[object, list[str], dict[str, str]]] = []
+
+    def execve(path: object, args: list[str], env: dict[str, str]) -> None:
+        replaced.append((path, args, env))
+        raise SystemExit(0)
+
+    monkeypatch.setattr(demo_setup.os, "execve", execve)
+    monkeypatch.setattr(demo_setup.os, "chdir", lambda path: None)
+    with pytest.raises(SystemExit):
+        demo_setup.bootstrap(["--local"])
+    path, args, env = replaced[0]
+    assert path == python
+    assert args[0] == str(python)
+    assert args[-1] == "--local"
+    assert env[demo_setup.BOOTSTRAP_FLAG] == "1"
+
+
 def test_what_another_python_lacks_is_read_from_its_answer() -> None:
     assert demo_setup.venv_missing(Path("python"), lambda command: completed(0, "")) == []
     assert demo_setup.venv_missing(
