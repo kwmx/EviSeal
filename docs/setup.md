@@ -14,8 +14,8 @@ This page gets a working eviSeal environment on Windows, Fedora or macOS. The te
 1. Clone the repository and enter it.
 
    ```bash
-   git clone git@github.com:kwmx/eviSeal.git
-   cd eviSeal
+   git clone https://github.com/kwmx/EviSeal.git
+   cd EviSeal
    ```
 
 2. Create and activate a virtual environment.

@@ -70,4 +70,4 @@ The pilot build is complete. Every task in [docs/plan.md](docs/plan.md) is merge
 
 Each of the 51 A4 scenarios has a marked test. Two are reported as Not run, each with its reason: P2b, because no record format proves that one transfer replaced another (#41), and P6, because every pilot package carries its exhibits inside the ZIP (#30).
 
-Next come the build freeze, the paired runs against ProofTrail, the blinded H1 to H8 batch and the Fedora repeat. [docs/plan.md](docs/plan.md) has the dates. To try the pilot, see [docs/demo.md](docs/demo.md).
+The build was frozen at the tag `a4-build-freeze`. The paired runs against ProofTrail, the timing runs and the blinded H1 to H8 batch are in [evaluation/runs](evaluation/runs) (#87), and the Fedora repeat is in #88. The summaries are [summary-windows.md](evaluation/runs/summary-windows.md), [summary-heldout-windows.md](evaluation/runs/summary-heldout-windows.md) and [summary-fedora.md](evaluation/runs/summary-fedora.md). To try the pilot, see [docs/demo.md](docs/demo.md).
