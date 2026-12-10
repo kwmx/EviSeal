@@ -455,10 +455,13 @@ def bootstrap(argv: Sequence[str]) -> int | None:
     print(f"Carrying on with the Python in {VENV_DIR}.", flush=True)
     again = [str(python), str(Path(__file__).resolve()), *argv]
     environment = {**os.environ, BOOTSTRAP_FLAG: "1"}
-    try:
-        return subprocess.run(again, cwd=REPO, env=environment, check=False).returncode  # noqa: S603
-    except KeyboardInterrupt:
-        return 130
+    process = subprocess.Popen(again, cwd=REPO, env=environment)  # noqa: S603
+    while True:
+        try:
+            return process.wait()
+        except KeyboardInterrupt:
+            # The run in .venv gets Ctrl+C too and stops its programs; wait for it.
+            continue
 
 
 # ---------------------------------------------------------------------------
@@ -1594,12 +1597,12 @@ def watch(services: Sequence[LocalService]) -> int:
 
 @contextlib.contextmanager
 def stop_on_signals() -> Iterator[None]:
-    """Treat SIGTERM, and SIGHUP where it exists, like Ctrl+C while the demo runs.
+    """Treat SIGTERM, SIGHUP and Windows' Ctrl+Break like Ctrl+C while the demo runs.
 
     So the backend and the web app stop with this script, instead of running on
-    without it.
+    without it. Each signal is handled only where the system has it.
     """
-    names = ("SIGTERM", "SIGHUP")
+    names = ("SIGTERM", "SIGHUP", "SIGBREAK")
     numbers = [getattr(signal, name) for name in names if hasattr(signal, name)]
 
     def interrupt(number: int, frame: object) -> None:
