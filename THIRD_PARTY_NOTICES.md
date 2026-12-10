@@ -2,7 +2,7 @@
 
 eviSeal's own code is under the MIT license in [LICENSE](LICENSE).
 
-The tables below list the third-party software and test data eviSeal uses, with each one's license. Entries marked "to confirm" could not be confirmed from the project's own license file or official page.
+The tables below list the third-party software and test data eviSeal uses, with each one's license as the project's own license file, source headers or official page states it.
 
 ## Python packages
 
@@ -33,7 +33,7 @@ The direct dependencies in `pyproject.toml`, including every extra. Versions are
 
 | Tool | Where it is used | License | Source |
 | --- | --- | --- | --- |
-| The Sleuth Kit (`fls`, `icat`) | Backend image, Debian package `sleuthkit` | The core code is under the IBM Public License or the Common Public License. The page does not name `fls` and `icat`, so their license is to confirm. | [sleuthkit.org licenses](https://www.sleuthkit.org/sleuthkit/licenses.php) |
+| The Sleuth Kit 4.12.1 (`fls`, `icat`, `istat`) | Backend image, Debian trixie package `sleuthkit` 4.12.1, run by `src/eviseal/core/ext4.py` | Each tool's source header in 4.12.1 states its license: `fls` and `istat` are under the Common Public License 1.0, and `icat` is under the IBM Public License. TSK's README says the file system tools in `tools/fstools` are released under the IBM open source license and the Common Public License. | 4.12.1 headers: [fls.cpp](https://github.com/sleuthkit/sleuthkit/blob/sleuthkit-4.12.1/tools/fstools/fls.cpp), [icat.cpp](https://github.com/sleuthkit/sleuthkit/blob/sleuthkit-4.12.1/tools/fstools/icat.cpp), [istat.cpp](https://github.com/sleuthkit/sleuthkit/blob/sleuthkit-4.12.1/tools/fstools/istat.cpp); [TSK README, License](https://github.com/sleuthkit/sleuthkit/blob/develop-4.1x/README.md#license) |
 | e2fsprogs (`debugfs`) | Backend image, Debian package `e2fsprogs` | GNU General Public License version 2, except the `lib/ext2fs` and `lib/e2p` libraries (GNU Library General Public License version 2) and a few other libraries listed in the NOTICE | [e2fsprogs NOTICE](https://github.com/tytso/e2fsprogs/blob/master/NOTICE) |
 | Python image `python:3.12-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016` | `docker/backend.Dockerfile`, `docker/frontend.Dockerfile` | Python is under the Python Software Foundation License Version 2. The image also contains other software under other licenses. | [Python license](https://docs.python.org/3/license.html), [image page](https://hub.docker.com/_/python) |
 | PostgreSQL image `postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73` | `docker-compose.yml` | PostgreSQL is under the PostgreSQL License. The image also contains other software under other licenses. | [PostgreSQL license](https://www.postgresql.org/about/licence/), [image docs](https://github.com/docker-library/docs/blob/master/postgres/README.md) |
@@ -45,4 +45,4 @@ The direct dependencies in `pyproject.toml`, including every extra. Versions are
 
 | Data | Where it is used | Source | Terms |
 | --- | --- | --- | --- |
-| NIST CFReDS DFR-15 (ext4 partition) | `fixtures/dfr15.py` and the evaluation runs. The image is not in the repository; each user downloads it. | [CFReDS DFR test images](https://cfreds-archive.nist.gov/dfr-test-images.html) | The DFR page states no terms. NIST's [fair use statement](https://www.nist.gov/open/copyright-fair-use-and-licensing-statements-srd-data-software-and-technical-series-publications) says other NIST data and works are generally not subject to copyright protection in the United States, and asks users to acknowledge NIST as the source. Whether DFR-15 is a NIST work covered by that statement is to confirm. |
+| NIST CFReDS DFR-15 (ext4 partition) | `fixtures/dfr15.py` and the evaluation runs. The image is not in the repository; each user downloads it. | [CFReDS DFR test images](https://cfreds-archive.nist.gov/dfr-test-images.html) | NIST's [Fair Use of Other NIST Data/Works](https://www.nist.gov/open/copyright-fair-use-and-licensing-statements-srd-data-software-and-technical-series-publications#data) terms apply. They grant the right to "print, publish, prepare derivative works and distribute the NIST data", and to modify it. Modified works should note the date and nature of the change, and users must explicitly acknowledge NIST as the source. Credit: NIST CFReDS. |
